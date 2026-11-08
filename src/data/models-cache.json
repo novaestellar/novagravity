@@ -1,0 +1,140 @@
+{
+  "tab_jump_flash_lite_preview": {
+    "displayName": "tab_jump_flash_lite_preview",
+    "maxTokens": 16384,
+    "maxOutputTokens": 4096,
+    "quota": "100%",
+    "resetTime": "N/A"
+  },
+  "claude-opus-4-6-thinking": {
+    "displayName": "Claude Opus 4.6 (Thinking)",
+    "maxTokens": 250000,
+    "maxOutputTokens": 64000,
+    "quota": "100%",
+    "resetTime": "2026-11-08T19:48:36Z"
+  },
+  "chat_23310": {
+    "displayName": "chat_23310",
+    "maxTokens": 32768,
+    "quota": "100%",
+    "resetTime": "N/A"
+  },
+  "gemini-2.5-flash-lite": {
+    "displayName": "Gemini 3.5 Flash Lite",
+    "maxTokens": 1048576,
+    "maxOutputTokens": 65535,
+    "quota": "100%",
+    "resetTime": "2026-11-08T19:48:36Z"
+  },
+  "gemini-3.1-flash-image": {
+    "displayName": "Gemini 3.1 Flash Image",
+    "maxTokens": 65536,
+    "maxOutputTokens": 65536,
+    "quota": "100%",
+    "resetTime": "2026-11-08T19:48:36Z"
+  },
+  "gemini-3.8-flash-low": {
+    "displayName": "Gemini 3.8 Flash (Low)",
+    "maxTokens": 1048576,
+    "maxOutputTokens": 65536,
+    "quota": "100%",
+    "resetTime": "2026-11-08T19:48:36Z"
+  },
+  "gemini-4-argon-disabled": {
+    "displayName": "Gemini 4 Argon",
+    "maxTokens": 1048576,
+    "maxOutputTokens": 65536,
+    "quota": "N/A",
+    "resetTime": "N/A"
+  },
+  "gemini-2.5-flash-thinking": {
+    "displayName": "Gemini 3.5 Flash Lite",
+    "maxTokens": 1048576,
+    "maxOutputTokens": 65535,
+    "quota": "100%",
+    "resetTime": "2026-11-08T19:48:36Z"
+  },
+  "gemini-3.5-flash-lite": {
+    "displayName": "Gemini 3.5 Flash Lite",
+    "maxTokens": 1048576,
+    "maxOutputTokens": 65535,
+    "quota": "100%",
+    "resetTime": "2026-11-08T19:48:36Z"
+  },
+  "gemini-3.1-flash-lite": {
+    "displayName": "Gemini 3.1 Flash Lite",
+    "maxTokens": 1048576,
+    "maxOutputTokens": 65535,
+    "quota": "100%",
+    "resetTime": "2026-11-08T19:48:36Z"
+  },
+  "gemini-3.8-flash-tiered": {
+    "displayName": "gemini-3.8-flash-tiered",
+    "maxTokens": 1048576,
+    "maxOutputTokens": 65536,
+    "quota": "100%",
+    "resetTime": "2026-11-08T19:48:36Z"
+  },
+  "gemini-3.8-flash-medium": {
+    "displayName": "Gemini 3.8 Flash (Medium)",
+    "maxTokens": 1048576,
+    "maxOutputTokens": 65536,
+    "quota": "100%",
+    "resetTime": "2026-11-08T19:48:36Z"
+  },
+  "gpt-oss-120b-medium": {
+    "displayName": "GPT-OSS 120B (Medium)",
+    "maxTokens": 131072,
+    "maxOutputTokens": 32768,
+    "quota": "100%",
+    "resetTime": "2026-11-08T19:48:36Z"
+  },
+  "gemini-3.8-flash-high": {
+    "displayName": "Gemini 3.8 Flash (High)",
+    "maxTokens": 1048576,
+    "maxOutputTokens": 65536,
+    "quota": "100%",
+    "resetTime": "2026-11-08T19:48:36Z"
+  },
+  "gemini-3-flash": {
+    "displayName": "Gemini 3 Flash",
+    "maxTokens": 1048576,
+    "maxOutputTokens": 65536,
+    "quota": "100%",
+    "resetTime": "2026-11-08T19:48:36Z"
+  },
+  "gemini-2.5-pro": {
+    "displayName": "Gemini 2.5 Pro",
+    "maxTokens": 1048576,
+    "maxOutputTokens": 65535,
+    "quota": "100%",
+    "resetTime": "2026-11-08T19:48:36Z"
+  },
+  "tab_flash_lite_preview": {
+    "displayName": "tab_flash_lite_preview",
+    "maxTokens": 16384,
+    "maxOutputTokens": 4096,
+    "quota": "100%",
+    "resetTime": "N/A"
+  },
+  "chat_20706": {
+    "displayName": "chat_20706",
+    "maxTokens": 16384,
+    "quota": "100%",
+    "resetTime": "N/A"
+  },
+  "gemini-2.5-flash": {
+    "displayName": "Gemini 3.5 Flash Lite",
+    "maxTokens": 1048576,
+    "maxOutputTokens": 65535,
+    "quota": "100%",
+    "resetTime": "2026-11-08T19:48:36Z"
+  },
+  "claude-sonnet-4-6": {
+    "displayName": "Claude Sonnet 4.6 (Thinking)",
+    "maxTokens": 250000,
+    "maxOutputTokens": 64000,
+    "quota": "100%",
+    "resetTime": "2026-11-08T19:48:36Z"
+  }
+}

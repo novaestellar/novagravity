@@ -50,6 +50,23 @@ export async function readPluginStatus({ configDir } = {}) {
   const dir = configDir || path.join(os.homedir(), '.config', 'opencode');
   const accountsFile = path.join(dir, 'antigravity-accounts.json');
 
+  let models = [];
+  try {
+    const cacheFile = path.resolve('src/data/models-cache.json');
+    const rawCache = await fs.readFile(cacheFile, 'utf-8');
+    const parsedCache = JSON.parse(rawCache);
+    models = Object.entries(parsedCache).map(([id, info]) => ({
+      id,
+      displayName: info.displayName || id,
+      maxTokens: info.maxTokens || 0,
+      maxOutputTokens: info.maxOutputTokens || 0,
+      quota: info.quota || 'N/A',
+      resetTime: info.resetTime || 'N/A'
+    }));
+  } catch {
+    // Model cache optional
+  }
+
   try {
     const raw = await fs.readFile(accountsFile, 'utf-8');
     const parsed = JSON.parse(raw);
@@ -78,7 +95,7 @@ export async function readPluginStatus({ configDir } = {}) {
       checkedAt: new Date().toISOString(),
       activeIndex: typeof parsed.activeIndex === 'number' ? parsed.activeIndex : 0,
       accounts,
-      models: []
+      models
     };
   } catch (err) {
     return {
@@ -86,8 +103,8 @@ export async function readPluginStatus({ configDir } = {}) {
       source: accountsFile,
       checkedAt: new Date().toISOString(),
       accounts: [],
-      models: [],
-      warning: `Unable to read or parse plugin accounts vault: ${err.message}`
+      models,
+      warning: `Gagal membaca vault akun OpenCode: ${err.message}`
     };
   }
 }

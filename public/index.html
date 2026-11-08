@@ -7,6 +7,12 @@
   <link rel="icon" type="image/png" sizes="64x64" href="assets/brand/icon-64.png">
   <link rel="apple-touch-icon" href="assets/brand/icon-192.png">
   <link rel="stylesheet" href="assets/app.css">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('novagravity_theme') || 'dark';
+      document.documentElement.setAttribute('data-theme', saved);
+    })();
+  </script>
 </head>
 <body>
   <div id="app">
@@ -28,8 +34,9 @@
     <div class="content">
       <header class="topbar">
         <div class="page-title" id="pageTitle">overview</div>
-        <div style="display:flex; align-items:center; gap:12px;">
+        <div style="display:flex; align-items:center; gap:10px;">
           <span id="gatewayStatusBadge" class="badge badge-ok">plugin connected</span>
+          <button class="theme-toggle-btn" onclick="toggleTheme()" id="themeBtn">🌓 theme</button>
           <button class="btn btn-muted" onclick="loadData()">↻ refresh</button>
         </div>
       </header>
@@ -43,7 +50,7 @@
           </div>
           <div class="kpi">
             <div class="label">gateway catalog</div>
-            <div class="value" id="kpiModels">19 models</div>
+            <div class="value" id="kpiModels">20 models</div>
             <div class="sub">google cloud code unified</div>
           </div>
           <div class="kpi">

@@ -1,55 +1,88 @@
 @font-face {
   font-family: 'Nunito';
   font-style: normal;
-  font-weight: 400 700;
+  font-weight: 300 800;
   font-display: swap;
   src: url('fonts/Nunito-latin.woff2') format('woff2');
 }
 @font-face {
   font-family: 'Quicksand';
   font-style: normal;
-  font-weight: 500 700;
+  font-weight: 400 700;
   font-display: swap;
   src: url('fonts/Quicksand-latin.woff2') format('woff2');
 }
 
 :root {
-  --bg: #F5F7FA;
-  --card: #FFFFFF;
-  --surface-hi: #EBF0F7;
-  --surface-press: #DFE6F0;
-  --outline: #D0D7E2;
-  --outline-soft: #E2E8F0;
-
-  --primary: #5B3BA2;
-  --primary-light: #9B7AE0;
-  --primary-tint: #F3EFFC;
-  --nav-on: #E8E2F7;
-  --nav-on-fg: #3E2475;
-
-  --text: #191E24;
-  --text-muted: #5A6472;
-  --ok: #146C2E;
-  --ok-bg: #E6F4EA;
-  --fail: #B3261E;
-  --fail-bg: #FCEEEE;
-  --warn: #8A6414;
-  --warn-bg: #FDF0E0;
-
+  --radius: 14px;
+  --background: #f4f6f8;
+  --foreground: #1e2229;
+  --card: #ffffff;
+  --card-foreground: #1e2229;
+  --ink-2: #4a5260;
+  --ink-3: #6b7585;
+  --primary: #6c4dbb;
+  --primary-foreground: #ffffff;
+  --secondary: #edf1f5;
+  --secondary-foreground: #4a5260;
+  --muted: #edf1f5;
+  --muted-foreground: #6b7585;
+  --accent: #ede7fb;
+  --accent-foreground: #4a3a78;
+  --destructive: #be4436;
+  --border: #e2e7ee;
+  --outline-soft: #e2e7ee;
+  --surface-hi: #edf1f5;
+  --surface-press: #ede7fb;
+  --text: #1e2229;
+  --text-muted: #6b7585;
+  --ok: #146c2e;
+  --ok-bg: #e6f4ea;
+  --fail: #b3261e;
+  --fail-bg: #fceeee;
+  --warn: #8a6414;
+  --warn-bg: #fdf0e0;
   --sb-w: 240px;
   --topbar-h: 56px;
   --r-card: 16px;
   --r-pill: 999px;
-  --shadow: 0 1px 3px rgba(60,64,67,.08), 0 4px 12px rgba(60,48,90,.05);
-
+  --shadow: 0 1px 3px rgba(0, 0, 0, 0.05), 0 2px 6px rgba(0, 0, 0, 0.04);
   --sans: 'Nunito', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --display: 'Quicksand', 'Nunito', sans-serif;
+}
+
+[data-theme="dark"] {
+  --background: #16121e;
+  --foreground: #f3effa;
+  --card: #221c2d;
+  --card-foreground: #f3effa;
+  --ink-2: #cfc6e0;
+  --ink-3: #9e94b5;
+  --primary: #8b6ad8;
+  --primary-foreground: #ffffff;
+  --secondary: #1f1a29;
+  --secondary-foreground: #cfc6e0;
+  --muted: #1f1a29;
+  --muted-foreground: #9e94b5;
+  --accent: #2e2542;
+  --accent-foreground: #c9aef7;
+  --destructive: #ff9a87;
+  --border: #2d253b;
+  --outline-soft: #2d253b;
+  --surface-hi: #1f1a29;
+  --surface-press: #2e2542;
+  --text: #f3effa;
+  --text-muted: #9e94b5;
+  --ok-bg: rgba(20, 108, 46, 0.2);
+  --fail-bg: rgba(179, 38, 30, 0.2);
+  --warn-bg: rgba(201, 154, 58, 0.2);
+  --shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body {
   font-family: var(--sans);
-  background: var(--bg);
+  background: var(--background);
   color: var(--text);
   font-size: 14px;
   line-height: 1.55;
@@ -60,14 +93,14 @@ body {
 
 .sidebar {
   width: var(--sb-w);
-  background: var(--bg);
+  background: var(--card);
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
   position: sticky;
   top: 0;
   height: 100vh;
-  border-right: 1px solid var(--outline-soft);
+  border-right: 1px solid var(--border);
 }
 
 .brand-row {
@@ -75,7 +108,7 @@ body {
   align-items: center;
   gap: 10px;
   padding: 8px 10px 16px;
-  border-bottom: 1px solid var(--outline-soft);
+  border-bottom: 1px solid var(--border);
 }
 .brand-name {
   font-family: var(--display);
@@ -102,13 +135,13 @@ body {
   color: var(--text);
   font-weight: 600;
   font-size: 13.5px;
-  transition: background 0.15s;
+  transition: background 0.15s, color 0.15s;
 }
 .sidebar nav button:hover { background: var(--surface-press); }
 .sidebar nav button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .sidebar nav button.active {
-  background: var(--nav-on);
-  color: var(--nav-on-fg);
+  background: var(--accent);
+  color: var(--accent-foreground);
 }
 
 .content {
@@ -120,8 +153,8 @@ body {
 
 .topbar {
   height: var(--topbar-h);
-  background: var(--bg);
-  border-bottom: 1px solid var(--outline-soft);
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -153,8 +186,9 @@ main {
   border-radius: var(--r-card);
   padding: 18px 20px;
   box-shadow: var(--shadow);
+  border: 1px solid var(--border);
 }
-.kpi .label { color: var(--text-muted); font-size: 12px; font-weight: 600; text-transform: uppercase; }
+.kpi .label { color: var(--text-muted); font-size: 12px; font-weight: 600; text-transform: lowercase; }
 .kpi .value { font-size: 26px; font-weight: 700; color: var(--text); margin-top: 4px; }
 .kpi .sub { color: var(--text-muted); font-size: 12px; margin-top: 2px; }
 
@@ -163,6 +197,7 @@ main {
   border-radius: var(--r-card);
   padding: 22px 24px;
   box-shadow: var(--shadow);
+  border: 1px solid var(--border);
   margin-bottom: 20px;
 }
 .panel h2 {
@@ -176,8 +211,8 @@ main {
 }
 
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
-th { text-align: left; color: var(--text-muted); padding: 10px 12px; border-bottom: 1px solid var(--outline-soft); font-weight: 600; }
-td { padding: 12px; border-bottom: 1px solid var(--outline-soft); }
+th { text-align: left; color: var(--text-muted); padding: 10px 12px; border-bottom: 1px solid var(--border); font-weight: 600; }
+td { padding: 12px; border-bottom: 1px solid var(--border); }
 
 .badge {
   display: inline-block;
@@ -205,16 +240,28 @@ td { padding: 12px; border-bottom: 1px solid var(--outline-soft); }
 .btn-muted {
   background: var(--surface-hi);
   color: var(--text);
+  border: 1px solid var(--border);
 }
 
 .warning-box {
   background: var(--warn-bg);
-  border: 1px solid #f6d498;
+  border: 1px solid var(--border);
   color: var(--warn);
   padding: 12px 16px;
   border-radius: 10px;
   font-size: 13px;
   margin-bottom: 16px;
+}
+
+.theme-toggle-btn {
+  background: var(--surface-hi);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 6px 12px;
+  border-radius: var(--r-pill);
+  font-size: 12px;
+  cursor: pointer;
+  font-weight: 600;
 }
 
 @media (max-width: 800px) {

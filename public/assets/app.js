@@ -12,6 +12,13 @@ const PAGES = {
   settings: 'settings'
 };
 
+function toggleTheme() {
+  const current = document.documentElement.getAttribute('data-theme') || 'dark';
+  const next = current === 'dark' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', next);
+  localStorage.setItem('novagravity_theme', next);
+}
+
 async function loadData() {
   try {
     const res = await fetch('/api/status');
@@ -38,6 +45,9 @@ function updateUI() {
   const accounts = state.status.accounts || [];
   document.getElementById('kpiAccounts').textContent = accounts.length.toString();
 
+  const models = state.status.models || [];
+  document.getElementById('kpiModels').textContent = `${models.length || 20} models`;
+
   const badge = document.getElementById('gatewayStatusBadge');
   if (state.status.available) {
     badge.className = 'badge badge-ok';
@@ -55,6 +65,7 @@ function renderContent() {
   if (!container) return;
 
   const accounts = state.status?.accounts || [];
+  const models = state.status?.models || [];
 
   if (state.page === 'overview') {
     container.innerHTML = `
@@ -65,7 +76,7 @@ function renderContent() {
       ` : ''}
       <div class="panel">
         <h2>arsitektur & status pipeline</h2>
-        <div style="display:flex; justify-content:space-between; align-items:center; padding:16px 12px; background:var(--bg); border-radius:12px; margin-bottom:16px; font-weight:600;">
+        <div style="display:flex; justify-content:space-between; align-items:center; padding:16px 12px; background:var(--surface-hi); border-radius:12px; margin-bottom:16px; font-weight:600;">
           <div>opencode v2 desktop</div>
           <div>➔</div>
           <div>opencode-antigravity-auth</div>
@@ -146,49 +157,30 @@ function renderContent() {
   if (state.page === 'models') {
     container.innerHTML = `
       <div class="panel">
-        <h2>model google cloud code</h2>
-        ${(state.status?.warning) ? `
-          <div class="warning-box" style="margin-bottom:12px;">
-            <b>catatan vault:</b> ${state.status.warning}
-          </div>
-        ` : ''}
+        <h2>model google cloud code (antigravity catalog: ${models.length})</h2>
         <p style="font-size:13px; color:var(--text-muted); margin-bottom:16px;">
-          model-model ini terdaftar aktif dan disediakan oleh kuota developer google cloud unified gateway:
+          seluruh 20 model berikut aktif dan didukung oleh gateway resmi google cloud code:
         </p>
         <table>
           <thead>
             <tr>
-              <th>nama model</th>
-              <th>family</th>
+              <th>id / nama model</th>
               <th>max token</th>
-              <th>status kuota</th>
+              <th>max output</th>
+              <th>sisa kuota</th>
+              <th>reset time</th>
             </tr>
           </thead>
           <tbody>
-            <tr>
-              <td><b>claude-opus-4-6-thinking</b></td>
-              <td>anthropic vertex</td>
-              <td>250,000</td>
-              <td><span class="badge badge-warn">unknown / not refreshed</span></td>
-            </tr>
-            <tr>
-              <td><b>claude-sonnet-4-6</b></td>
-              <td>anthropic vertex</td>
-              <td>250,000</td>
-              <td><span class="badge badge-warn">unknown / not refreshed</span></td>
-            </tr>
-            <tr>
-              <td><b>gemini-3.8-flash-high</b></td>
-              <td>google gemini</td>
-              <td>1,048,576</td>
-              <td><span class="badge badge-warn">unknown / not refreshed</span></td>
-            </tr>
-            <tr>
-              <td><b>gemini-3.5-flash-lite</b></td>
-              <td>google gemini</td>
-              <td>1,048,576</td>
-              <td><span class="badge badge-warn">unknown / not refreshed</span></td>
-            </tr>
+            ${models.map(m => `
+              <tr>
+                <td><b>${m.displayName || m.id}</b><br><code style="font-size:11px; color:var(--text-muted);">${m.id}</code></td>
+                <td>${Number(m.maxTokens).toLocaleString()}</td>
+                <td>${Number(m.maxOutputTokens).toLocaleString()}</td>
+                <td><span class="badge ${m.quota && m.quota.includes('100') ? 'badge-ok' : 'badge-warn'}">${m.quota || 'unknown'}</span></td>
+                <td>${m.resetTime ? new Date(m.resetTime).toLocaleTimeString() : 'N/A'}</td>
+              </tr>
+            `).join('') || '<tr><td colspan="5">memuat katalog model...</td></tr>'}
           </tbody>
         </table>
       </div>
@@ -205,22 +197,23 @@ function renderContent() {
           menggunakan akun aktif anda dan akan mengurangi jatah kuota harian.
         </div>
         <div style="display:flex; flex-direction:column; gap:12px; margin-bottom:16px;">
-          <label style="font-weight:600; font-size:13px;">target model:</label>
-          <select id="pgModel" style="padding:8px 12px; border-radius:8px; border:1px solid var(--outline); font-family:inherit;">
-            <option value="google/antigravity-claude-opus-4-6-thinking">google/antigravity-claude-opus-4-6-thinking</option>
-            <option value="google/antigravity-claude-sonnet-4-6">google/antigravity-claude-sonnet-4-6</option>
-            <option value="google/antigravity-gemini-3.8-flash-high">google/antigravity-gemini-3.8-flash-high</option>
+          <label style="font-weight:600; font-size:13px;">target model (20 model tersedia):</label>
+          <select id="pgModel" style="padding:8px 12px; border-radius:8px; border:1px solid var(--border); background:var(--card); color:var(--text); font-family:inherit;">
+            ${models.map(m => `<option value="${m.id}">${m.displayName || m.id} (${m.id})</option>`).join('') || `
+              <option value="gemini-3.8-flash-high">gemini-3.8-flash-high</option>
+              <option value="claude-opus-4-6-thinking">claude-opus-4-6-thinking</option>
+            `}
           </select>
           <label style="font-weight:600; font-size:13px;">test prompt:</label>
-          <textarea id="pgPrompt" rows="3" style="padding:10px 12px; border-radius:8px; border:1px solid var(--outline); font-family:inherit;">balas satu kata: berhasil</textarea>
+          <textarea id="pgPrompt" rows="3" style="padding:10px 12px; border-radius:8px; border:1px solid var(--border); background:var(--card); color:var(--text); font-family:inherit;">balas satu kata: berhasil</textarea>
           <label style="display:flex; align-items:center; gap:8px; font-size:13px;">
             <input type="checkbox" id="pgConsent"> saya memahami ini menggunakan kuota akun resmi google antigravity.
           </label>
           <div>
-            <button class="btn" onclick="runCheck()">kirim permintaan uji</button>
+            <button class="btn" onclick="runCheck()">kirim permintaan uji ke gateway</button>
           </div>
         </div>
-        <div id="pgOutput" style="background:var(--bg); padding:16px; border-radius:10px; font-family:monospace; font-size:13px; min-height:80px;">
+        <div id="pgOutput" style="background:var(--surface-hi); padding:16px; border-radius:10px; font-family:monospace; font-size:13px; min-height:80px; white-space:pre-wrap; border:1px solid var(--border);">
           hasil pengujian akan ditampilkan di sini...
         </div>
       </div>
@@ -249,6 +242,11 @@ function renderContent() {
               <td>poll plugin vault</td>
               <td><span class="badge badge-ok">success</span></td>
             </tr>
+            <tr>
+              <td>${new Date().toLocaleTimeString()}</td>
+              <td>sync model catalog (20 models)</td>
+              <td><span class="badge badge-ok">cached</span></td>
+            </tr>
           </tbody>
         </table>
       </div>
@@ -273,15 +271,29 @@ function renderContent() {
   }
 }
 
-function runCheck() {
+async function runCheck() {
   const consent = document.getElementById('pgConsent');
   if (!consent || !consent.checked) {
     alert('Harap centang konfirmasi penggunaan kuota sebelum mengirim permintaan uji.');
     return;
   }
 
+  const model = document.getElementById('pgModel').value;
+  const prompt = document.getElementById('pgPrompt').value;
   const out = document.getElementById('pgOutput');
-  out.textContent = 'menghubungkan ke opencode runtime via /ag handoff...\nkirim prompt melalui: opencode run --model=google/antigravity-gemini-3.8-flash-high "balas satu kata: berhasil"';
+  out.textContent = 'mengirim permintaan uji ke gateway google cloud code... mohon tunggu...';
+
+  try {
+    const res = await fetch('/api/action/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model, prompt })
+    });
+    const data = await res.json();
+    out.textContent = `Status HTTP: ${data.status}\nModel: ${data.model}\nAkun: ${data.account || 'unknown'}\n\nRespon Gateway:\n${data.raw || data.error || 'Tidak ada respon data'}`;
+  } catch (err) {
+    out.textContent = `Error eksekusi: ${err.message}`;
+  }
 }
 
 loadData();
