@@ -105,6 +105,7 @@ body {
   transition: background 0.15s;
 }
 .sidebar nav button:hover { background: var(--surface-press); }
+.sidebar nav button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .sidebar nav button.active {
   background: var(--nav-on);
   color: var(--nav-on-fg);

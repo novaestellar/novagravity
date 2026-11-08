@@ -155,29 +155,34 @@ function renderContent() {
             </tr>
           </thead>
           <tbody>
+            ${(state.status?.warning) ? `
+              <div class="warning-box" style="margin-bottom:12px;">
+                <b>Catatan Vault:</b> ${state.status.warning}
+              </div>
+            ` : ''}
             <tr>
               <td><b>Claude Opus 4.6 (Thinking)</b></td>
               <td>Anthropic Vertex</td>
               <td>250,000</td>
-              <td><span class="badge badge-ok">100% Remaining</span></td>
+              <td><span class="badge badge-warn">Unknown / Not Refreshed</span></td>
             </tr>
             <tr>
               <td><b>Claude Sonnet 4.6 (Thinking)</b></td>
               <td>Anthropic Vertex</td>
               <td>250,000</td>
-              <td><span class="badge badge-ok">100% Remaining</span></td>
+              <td><span class="badge badge-warn">Unknown / Not Refreshed</span></td>
             </tr>
             <tr>
               <td><b>Gemini 3.8 Flash High</b></td>
               <td>Google Gemini</td>
               <td>1,048,576</td>
-              <td><span class="badge badge-ok">100% Remaining</span></td>
+              <td><span class="badge badge-warn">Unknown / Not Refreshed</span></td>
             </tr>
             <tr>
               <td><b>Gemini 3.5 Flash Lite</b></td>
               <td>Google Gemini</td>
               <td>1,048,576</td>
-              <td><span class="badge badge-ok">100% Remaining</span></td>
+              <td><span class="badge badge-warn">Unknown / Not Refreshed</span></td>
             </tr>
           </tbody>
         </table>
