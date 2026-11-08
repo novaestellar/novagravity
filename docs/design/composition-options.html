@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <title>novagravity Visual Composition Options</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0b0f19; color: #f8fafc; margin: 0; padding: 24px; }
+    h1 { font-size: 20px; color: #38bdf8; margin-bottom: 8px; }
+    p.sub { color: #cbd5e1; font-size: 13px; margin-top: 0; margin-bottom: 24px; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+    .card { background: #131c2e; border: 1px solid #1e293b; border-radius: 12px; padding: 16px; display: flex; flex-direction: column; }
+    .card.selected { border-color: #38bdf8; box-shadow: 0 0 0 2px rgba(56,189,248,0.2); }
+    .card h2 { font-size: 16px; margin: 0 0 8px; color: #f1f5f9; display: flex; justify-content: space-between; }
+    .card p { font-size: 12.5px; color: #cbd5e1; line-height: 1.5; margin-bottom: 12px; }
+    .preview { background: #090d16; border: 1px solid #1e293b; border-radius: 8px; height: 380px; padding: 12px; position: relative; overflow: hidden; display: flex; }
+    .sb { width: 50px; background: #101726; border-right: 1px solid #1e293b; border-radius: 4px; display: flex; flex-direction: column; align-items: center; padding: 8px 0; gap: 8px; }
+    .sb-dot { width: 20px; height: 20px; border-radius: 50%; background: #38bdf8; margin-bottom: 12px; }
+    .sb-item { width: 24px; height: 16px; background: #1e293b; border-radius: 4px; }
+    .sb-item.active { background: #38bdf8; }
+    .main-pane { flex: 1; padding-left: 12px; display: flex; flex-direction: column; gap: 8px; }
+    .top-bar { height: 32px; background: #101726; border-radius: 4px; display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; font-size: 11px; color: #cbd5e1; }
+    .mock-row { display: flex; gap: 8px; }
+    .mock-box { flex: 1; background: #151f33; border-radius: 6px; padding: 8px; border: 1px solid #1e293b; font-size: 10px; color: #cbd5e1; }
+    .mock-box b { color: #f1f5f9; display: block; font-size: 13px; margin-top: 2px; }
+    .mock-chart { height: 100px; background: #151f33; border-radius: 6px; border: 1px solid #1e293b; display: flex; align-items: flex-end; padding: 8px; gap: 6px; }
+    .bar { flex: 1; background: #38bdf8; border-radius: 2px 2px 0 0; }
+    .badge { font-size: 11px; padding: 4px 8px; border-radius: 4px; font-weight: 600; }
+    .badge-rec { background: rgba(56,189,248,0.2); color: #38bdf8; }
+  </style>
+</head>
+<body>
+  <h1>novagravity: 3 Pilihan Tata Letak Komposisi (Workbench Style)</h1>
+  <p class="sub">Mengadaptasi efisiensi operasional NovaGemini dengan aksen kosmik NovaGravity.</p>
+
+  <div class="grid">
+    <!-- Opsi A -->
+    <div class="card selected">
+      <h2>Opsi A: Classic NovaGemini <span class="badge badge-rec">Rekomendasi</span></h2>
+      <p>Sidebar vertikal di kiri, topbar tipis dengan indikator status gateway, baris KPI ringkas di atas, diikuti perbandingan kuota model (bar chart) dan tabel pemantauan akun di bawah.</p>
+      <div class="preview">
+        <div class="sb">
+          <div class="sb-dot"></div>
+          <div class="sb-item active"></div>
+          <div class="sb-item"></div>
+          <div class="sb-item"></div>
+          <div class="sb-item"></div>
+        </div>
+        <div class="main-pane">
+          <div class="top-bar">
+            <span>novagravity / Overview</span>
+            <span style="color:#34d399;">● Gateway Connected</span>
+          </div>
+          <div class="mock-row">
+            <div class="mock-box">Accounts<b>3 Active</b></div>
+            <div class="mock-box">Models<b>19 Ready</b></div>
+            <div class="mock-box">Min Quota<b>94%</b></div>
+          </div>
+          <div class="mock-chart">
+            <div class="bar" style="height:90%;"></div>
+            <div class="bar" style="height:85%;"></div>
+            <div class="bar" style="height:100%;"></div>
+            <div class="bar" style="height:60%;"></div>
+          </div>
+          <div class="mock-box" style="flex:1;">
+            <b>Accounts & Quota Table</b>
+            <div style="margin-top:6px; height:8px; background:#1e293b; border-radius:2px;"></div>
+            <div style="margin-top:4px; height:8px; background:#1e293b; border-radius:2px;"></div>
+            <div style="margin-top:4px; height:8px; background:#1e293b; border-radius:2px;"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Opsi B -->
+    <div class="card">
+      <h2>Opsi B: Pipeline & Operations First</h2>
+      <p>Fokus utama pada diagram status pipa data (OpenCode → Plugin → Gateway) dan log latensi real-time. KPI dan kuota ditaruh di kolom samping kanan.</p>
+      <div class="preview">
+        <div class="sb">
+          <div class="sb-dot"></div>
+          <div class="sb-item"></div>
+          <div class="sb-item active"></div>
+          <div class="sb-item"></div>
+        </div>
+        <div class="main-pane">
+          <div class="top-bar">
+            <span>Pipeline Monitor</span>
+            <span style="color:#34d399;">● 127.0.0.1:7155</span>
+          </div>
+          <div class="mock-box" style="height:90px; border-color:#38bdf8;">
+            <b style="color:#38bdf8;">Unified Gateway Pipeline</b>
+            <div style="margin-top:10px; display:flex; justify-content:space-between; font-size:11px;">
+              <span>OpenCode V2</span> → <span>Plugin Antigravity</span> → <span>Google Cloud Code</span>
+            </div>
+          </div>
+          <div class="mock-row" style="flex:1;">
+            <div class="mock-box" style="flex:2;"><b>Gateway Responses (Recent)</b></div>
+            <div class="mock-box" style="flex:1;"><b>Quotas</b><br><span style="color:#38bdf8;">Opus: 94%</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Opsi C -->
+    <div class="card">
+      <h2>Opsi C: Split Model Workbench</h2>
+      <p>Layar terbagi dua seimbang: sisi kiri memuat seluruh kartu akun dan tombol aksi cepat; sisi kanan langsung membuka tab Model Check & Playground interaktif.</p>
+      <div class="preview">
+        <div class="sb">
+          <div class="sb-dot"></div>
+          <div class="sb-item active"></div>
+          <div class="sb-item"></div>
+        </div>
+        <div class="main-pane">
+          <div class="top-bar"><span>Model Workbench</span></div>
+          <div class="mock-row" style="flex:1;">
+            <div class="mock-box">
+              <b>Account Pool</b>
+              <div style="margin-top:6px; font-size:11px;">1. babangbebeng... (Active)</div>
+              <div style="margin-top:4px; font-size:11px;">2. test-account-2</div>
+            </div>
+            <div class="mock-box" style="background:#0f172a;">
+              <b style="color:#38bdf8;">Playground & Test</b>
+              <div style="margin-top:6px; font-size:11px;">Model: claude-opus-4-6</div>
+              <div style="margin-top:8px; height:40px; background:#1e293b; border-radius:4px;"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

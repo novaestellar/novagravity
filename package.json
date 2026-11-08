@@ -1,0 +1,10 @@
+{
+  "name": "novagravity",
+  "version": "1.0.0",
+  "description": "Local Antigravity account, model, and quota operations dashboard for OpenCode",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test"
+  }
+}
