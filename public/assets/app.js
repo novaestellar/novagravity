@@ -58,6 +58,11 @@ function renderContent() {
 
   if (state.page === 'overview') {
     container.innerHTML = `
+      ${(state.status?.warning) ? `
+        <div class="warning-box" style="margin-bottom:16px;">
+          <b>Peringatan Vault Akun:</b> ${state.status.warning}
+        </div>
+      ` : ''}
       <div class="panel">
         <h2>Architecture & Status Pipeline</h2>
         <div style="display:flex; justify-content:space-between; align-items:center; padding:16px 8px; background:var(--bg); border-radius:12px; margin-bottom:16px; font-weight:600;">
@@ -142,6 +147,11 @@ function renderContent() {
     container.innerHTML = `
       <div class="panel">
         <h2>Supported Cloud Code Models</h2>
+        ${(state.status?.warning) ? `
+          <div class="warning-box" style="margin-bottom:12px;">
+            <b>Catatan Vault:</b> ${state.status.warning}
+          </div>
+        ` : ''}
         <p style="font-size:13px; color:var(--text-muted); margin-bottom:16px;">
           Model-model ini terdaftar aktif dan disediakan oleh kuota developer Google Cloud Unified Gateway:
         </p>
@@ -155,11 +165,6 @@ function renderContent() {
             </tr>
           </thead>
           <tbody>
-            ${(state.status?.warning) ? `
-              <div class="warning-box" style="margin-bottom:12px;">
-                <b>Catatan Vault:</b> ${state.status.warning}
-              </div>
-            ` : ''}
             <tr>
               <td><b>Claude Opus 4.6 (Thinking)</b></td>
               <td>Anthropic Vertex</td>
