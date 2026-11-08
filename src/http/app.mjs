@@ -1,0 +1,70 @@
+import { handleStatus } from '../routes/status.mjs';
+import { handleAction } from '../routes/actions.mjs';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+export function createApp({ statusAdapter, actionAdapter, publicDir } = {}) {
+  const pub = publicDir || path.resolve('public');
+
+  return async function app(req, res) {
+    const url = new URL(req.url, 'http://127.0.0.1');
+
+    if (url.pathname === '/api/health') {
+      try {
+        const s = await statusAdapter();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            dashboard: 'ok',
+            plugin: s.available ? 'available' : 'unavailable',
+            checkedAt: new Date().toISOString()
+          })
+        );
+      } catch {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            dashboard: 'ok',
+            plugin: 'unavailable',
+            checkedAt: new Date().toISOString()
+          })
+        );
+      }
+      return;
+    }
+
+    if (url.pathname === '/api/status') {
+      handleStatus(req, res, { statusAdapter });
+      return;
+    }
+
+    if (url.pathname.startsWith('/api/action/')) {
+      handleAction(req, res, { actionAdapter });
+      return;
+    }
+
+    // Static asset fallback
+    const targetFile = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
+    const filePath = path.join(pub, targetFile);
+
+    try {
+      const data = await fs.readFile(filePath);
+      const ext = path.extname(filePath);
+      const mime =
+        ext === '.html'
+          ? 'text/html; charset=utf-8'
+          : ext === '.css'
+          ? 'text/css'
+          : ext === '.js'
+          ? 'application/javascript'
+          : ext === '.svg'
+          ? 'image/svg+xml'
+          : 'application/octet-stream';
+      res.writeHead(200, { 'Content-Type': mime });
+      res.end(data);
+    } catch {
+      res.writeHead(404, { 'Content-Type': 'text/plain' });
+      res.end('Not Found');
+    }
+  };
+}

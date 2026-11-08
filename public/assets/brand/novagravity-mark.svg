@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+  <defs>
+    <radialGradient id="spaceGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.25"/>
+      <stop offset="100%" stop-color="#818cf8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="orbitGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="60%" stop-color="#818cf8"/>
+      <stop offset="100%" stop-color="#c084fc"/>
+    </linearGradient>
+  </defs>
+  <!-- Outer Badge Ring -->
+  <circle cx="60" cy="60" r="56" fill="#111726" stroke="#1e293b" stroke-width="2"/>
+  <circle cx="60" cy="60" r="52" fill="url(#spaceGlow)"/>
+
+  <!-- Orbital Rings (Gravity Field) -->
+  <ellipse cx="60" cy="60" rx="44" ry="18" fill="none" stroke="url(#orbitGrad)" stroke-width="2.5" transform="rotate(-25 60 60)"/>
+  <ellipse cx="60" cy="60" rx="44" ry="14" fill="none" stroke="#38bdf8" stroke-dasharray="3 4" stroke-width="1.2" transform="rotate(35 60 60)" opacity="0.6"/>
+
+  <!-- Center Core / Planet -->
+  <circle cx="60" cy="60" r="16" fill="#1e293b" stroke="#38bdf8" stroke-width="2"/>
+  <circle cx="56" cy="56" r="4" fill="#38bdf8" opacity="0.8"/>
+
+  <!-- Orbiting Satellites -->
+  <circle cx="28" cy="46" r="3.5" fill="#38bdf8"/>
+  <circle cx="92" cy="74" r="3.5" fill="#c084fc"/>
+</svg>
