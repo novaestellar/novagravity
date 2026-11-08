@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="id">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -7,10 +7,13 @@
   <link rel="icon" type="image/png" sizes="64x64" href="assets/brand/icon-64.png">
   <link rel="apple-touch-icon" href="assets/brand/icon-192.png">
   <link rel="stylesheet" href="assets/app.css">
+  <script src="assets/chart.umd.min.js"></script>
   <script>
     (function() {
-      const saved = localStorage.getItem('novagravity_theme') || 'dark';
-      document.documentElement.setAttribute('data-theme', saved);
+      const savedTheme = localStorage.getItem('novagravity_theme') || 'dark';
+      document.documentElement.setAttribute('data-theme', savedTheme);
+      const savedLang = localStorage.getItem('novagravity_lang') || 'en';
+      document.documentElement.setAttribute('data-lang', savedLang);
     })();
   </script>
 </head>
@@ -22,12 +25,24 @@
         <span class="brand-name">novagravity</span>
       </div>
       <nav id="nav">
-        <button data-page="overview" class="active" onclick="switchPage('overview')">overview</button>
-        <button data-page="accounts" onclick="switchPage('accounts')">accounts</button>
-        <button data-page="models" onclick="switchPage('models')">models & quotas</button>
-        <button data-page="playground" onclick="switchPage('playground')">model check</button>
-        <button data-page="activity" onclick="switchPage('activity')">activity</button>
-        <button data-page="settings" onclick="switchPage('settings')">settings</button>
+        <button data-page="overview" class="active" onclick="switchPage('overview')">
+          <span data-i18n="nav_overview">overview</span>
+        </button>
+        <button data-page="accounts" onclick="switchPage('accounts')">
+          <span data-i18n="nav_accounts">accounts</span>
+        </button>
+        <button data-page="models" onclick="switchPage('models')">
+          <span data-i18n="nav_models">models & quotas</span>
+        </button>
+        <button data-page="playground" onclick="switchPage('playground')">
+          <span data-i18n="nav_playground">model check</span>
+        </button>
+        <button data-page="activity" onclick="switchPage('activity')">
+          <span data-i18n="nav_activity">activity</span>
+        </button>
+        <button data-page="settings" onclick="switchPage('settings')">
+          <span data-i18n="nav_settings">settings</span>
+        </button>
       </nav>
     </aside>
 
@@ -36,7 +51,8 @@
         <div class="page-title" id="pageTitle">overview</div>
         <div style="display:flex; align-items:center; gap:10px;">
           <span id="gatewayStatusBadge" class="badge badge-ok">plugin connected</span>
-          <button class="theme-toggle-btn" onclick="toggleTheme()" id="themeBtn">🌓 theme</button>
+          <button class="nav-ctrl-btn" onclick="toggleLang()" id="langBtn">文/EN</button>
+          <button class="nav-ctrl-btn" onclick="toggleTheme()" id="themeBtn">🌓 theme</button>
           <button class="btn btn-muted" onclick="loadData()">↻ refresh</button>
         </div>
       </header>
@@ -44,22 +60,22 @@
       <main id="mainView">
         <div class="kpi-row">
           <div class="kpi">
-            <div class="label">accounts in pool</div>
+            <div class="label" data-i18n="kpi_accounts">accounts in pool</div>
             <div class="value" id="kpiAccounts">-</div>
             <div class="sub">opencode antigravity vault</div>
           </div>
           <div class="kpi">
-            <div class="label">gateway catalog</div>
-            <div class="value" id="kpiModels">20 models</div>
+            <div class="label" data-i18n="kpi_models">active models</div>
+            <div class="value" id="kpiModels">16 models</div>
             <div class="sub">google cloud code unified</div>
           </div>
           <div class="kpi">
-            <div class="label">quota snapshot</div>
-            <div class="value" id="kpiQuota">unknown</div>
-            <div class="sub">awaiting gateway sync</div>
+            <div class="label" data-i18n="kpi_quota">quota health</div>
+            <div class="value" id="kpiQuota">100%</div>
+            <div class="sub">highest priority pool</div>
           </div>
           <div class="kpi">
-            <div class="label">bound host</div>
+            <div class="label" data-i18n="kpi_bound">bound host</div>
             <div class="value" style="font-size:20px; margin-top:8px;">127.0.0.1:7155</div>
             <div class="sub">localhost only</div>
           </div>

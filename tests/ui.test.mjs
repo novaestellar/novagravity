@@ -26,5 +26,5 @@ test('app_js_includes_all_six_views', async () => {
 test('playground_warns_before_quota_use', async () => {
   const js = await fs.readFile('public/assets/app.js', 'utf-8');
   assert.ok(js.includes('pgConsent'));
-  assert.ok(js.includes('peringatan kuota'));
+  assert.ok(js.includes('quota_warning'));
 });

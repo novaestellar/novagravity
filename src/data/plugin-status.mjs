@@ -55,14 +55,26 @@ export async function readPluginStatus({ configDir } = {}) {
     const cacheFile = path.resolve('src/data/models-cache.json');
     const rawCache = await fs.readFile(cacheFile, 'utf-8');
     const parsedCache = JSON.parse(rawCache);
-    models = Object.entries(parsedCache).map(([id, info]) => ({
-      id,
-      displayName: info.displayName || id,
-      maxTokens: info.maxTokens || 0,
-      maxOutputTokens: info.maxOutputTokens || 0,
-      quota: info.quota || 'N/A',
-      resetTime: info.resetTime || 'N/A'
-    }));
+    
+    // Filter out internal preview artifacts (chat_*, tab_*, tiered) and clean up display
+    models = Object.entries(parsedCache)
+      .filter(([id]) => !id.startsWith('chat_') && !id.startsWith('tab_') && !id.includes('-tiered'))
+      .map(([id, info]) => {
+        let cleanName = info.displayName || id;
+        if (id === 'gemini-4-argon-disabled') cleanName = 'Gemini 4 Argon (Ultra/Paid Pro)';
+        if (id === 'gemini-2.5-flash-thinking') cleanName = 'Gemini 3.5 Flash Thinking';
+        if (id === 'gemini-2.5-flash-lite') cleanName = 'Gemini 3.5 Flash Lite';
+        if (id === 'gemini-2.5-flash') cleanName = 'Gemini 3.5 Flash';
+
+        return {
+          id,
+          displayName: cleanName,
+          maxTokens: Number(info.maxTokens) || (id.includes('claude') ? 250000 : 1048576),
+          maxOutputTokens: Number(info.maxOutputTokens) || 64000,
+          quota: info.quota || 'N/A',
+          resetTime: (info.resetTime && info.resetTime !== 'N/A') ? info.resetTime : null
+        };
+      });
   } catch {
     // Model cache optional
   }
