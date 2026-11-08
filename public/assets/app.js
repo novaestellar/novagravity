@@ -4,12 +4,12 @@ let state = {
 };
 
 const PAGES = {
-  overview: 'Overview',
-  accounts: 'Accounts',
-  models: 'Models & Quotas',
-  playground: 'Model Check / Playground',
-  activity: 'Activity & Diagnostics',
-  settings: 'Settings & Runtime'
+  overview: 'overview',
+  accounts: 'accounts',
+  models: 'models & quotas',
+  playground: 'model check',
+  activity: 'activity',
+  settings: 'settings'
 };
 
 async function loadData() {
@@ -41,10 +41,10 @@ function updateUI() {
   const badge = document.getElementById('gatewayStatusBadge');
   if (state.status.available) {
     badge.className = 'badge badge-ok';
-    badge.textContent = 'Plugin Connected';
+    badge.textContent = 'plugin connected';
   } else {
     badge.className = 'badge badge-fail';
-    badge.textContent = 'Plugin Vault Stale';
+    badge.textContent = 'plugin vault stale';
   }
 
   renderContent();
@@ -60,44 +60,44 @@ function renderContent() {
     container.innerHTML = `
       ${(state.status?.warning) ? `
         <div class="warning-box" style="margin-bottom:16px;">
-          <b>Peringatan Vault Akun:</b> ${state.status.warning}
+          <b>peringatan vault akun:</b> ${state.status.warning}
         </div>
       ` : ''}
       <div class="panel">
-        <h2>Architecture & Status Pipeline</h2>
-        <div style="display:flex; justify-content:space-between; align-items:center; padding:16px 8px; background:var(--bg); border-radius:12px; margin-bottom:16px; font-weight:600;">
-          <div>OpenCode V2 Desktop</div>
+        <h2>arsitektur & status pipeline</h2>
+        <div style="display:flex; justify-content:space-between; align-items:center; padding:16px 12px; background:var(--bg); border-radius:12px; margin-bottom:16px; font-weight:600;">
+          <div>opencode v2 desktop</div>
           <div>➔</div>
           <div>opencode-antigravity-auth</div>
           <div>➔</div>
-          <div style="color:var(--ok);">Google Cloud Code (Antigravity)</div>
+          <div style="color:var(--ok);">google cloud code (antigravity)</div>
         </div>
         <p style="font-size:12.5px; color:var(--text-muted); line-height:1.5;">
-          Dashboard novagravity bertindak sebagai penampil status lokal dan peraga operasional.
-          Seluruh otentikasi, perputaran token, dan kuota dieksekusi langsung oleh plugin internal OpenCode.
+          dashboard novagravity bertindak sebagai penampil status lokal dan peraga operasional.
+          seluruh otentikasi, perputaran token, dan kuota dieksekusi langsung oleh plugin internal opencode.
         </p>
       </div>
 
       <div class="panel">
-        <h2>Active Account Summary</h2>
+        <h2>ringkasan akun aktif</h2>
         <table>
           <thead>
             <tr>
-              <th>Account Email</th>
-              <th>Status</th>
-              <th>Project ID</th>
-              <th>Aksi Resmi</th>
+              <th>email akun</th>
+              <th>status</th>
+              <th>project id</th>
+              <th>aksi resmi</th>
             </tr>
           </thead>
           <tbody>
             ${accounts.map(a => `
               <tr>
-                <td><b>${a.email || 'Unknown'}</b></td>
-                <td><span class="badge ${a.enabled ? 'badge-ok' : 'badge-fail'}">${a.enabled ? 'Enabled' : 'Disabled'}</span></td>
+                <td><b>${a.email || 'unknown'}</b></td>
+                <td><span class="badge ${a.enabled ? 'badge-ok' : 'badge-fail'}">${a.enabled ? 'enabled' : 'disabled'}</span></td>
                 <td><code>${a.projectId || 'aicode-consumers'}</code></td>
-                <td><button class="btn btn-muted" onclick="alert('Buka terminal OpenCode dan ketik /ag untuk mengelola akun ini.')">Buka /ag</button></td>
+                <td><button class="btn btn-muted" onclick="alert('Buka terminal OpenCode dan ketik /ag untuk mengelola akun ini.')">buka /ag</button></td>
               </tr>
-            `).join('') || '<tr><td colspan="4" style="text-align:center; color:var(--text-muted);">Belum ada akun terdaftar di vault.</td></tr>'}
+            `).join('') || '<tr><td colspan="4" style="text-align:center; color:var(--text-muted);">belum ada akun terdaftar di vault.</td></tr>'}
           </tbody>
         </table>
       </div>
@@ -109,33 +109,33 @@ function renderContent() {
     container.innerHTML = `
       <div class="panel">
         <h2>
-          Accounts Pool Management
-          <button class="btn" onclick="alert('Jalankan: opencode auth login google atau ketik /ag di OpenCode untuk login akun Google baru.')">+ Login Akun Baru</button>
+          manajemen pool akun
+          <button class="btn" onclick="alert('Jalankan: opencode auth login google atau ketik /ag di OpenCode untuk login akun Google baru.')">+ login akun baru</button>
         </h2>
         <div class="warning-box">
-          <b>Keamanan Akun:</b> Kredensial dan refresh token dikelola secara eksklusif oleh plugin OpenCode.
-          Dashboard tidak pernah menyimpan client secret atau menulis ulang file vault secara langsung.
+          <b>keamanan akun:</b> kredensial dan refresh token dikelola secara eksklusif oleh plugin opencode.
+          dashboard tidak pernah menyimpan client secret atau menulis ulang file vault secara langsung.
         </div>
         <table>
           <thead>
             <tr>
-              <th>Email</th>
-              <th>Status</th>
-              <th>Project</th>
-              <th>Aksi</th>
+              <th>email</th>
+              <th>status</th>
+              <th>project</th>
+              <th>aksi</th>
             </tr>
           </thead>
           <tbody>
             ${accounts.map(a => `
               <tr>
                 <td>${a.email}</td>
-                <td><span class="badge ${a.enabled ? 'badge-ok' : 'badge-warn'}">${a.enabled ? 'Active' : 'Disabled'}</span></td>
+                <td><span class="badge ${a.enabled ? 'badge-ok' : 'badge-warn'}">${a.enabled ? 'active' : 'disabled'}</span></td>
                 <td>${a.projectId || 'aicode-consumers'}</td>
                 <td>
-                  <button class="btn btn-muted" onclick="alert('Gunakan perintah /ag di OpenCode untuk mengubah status akun ini.')">Kelola di OpenCode</button>
+                  <button class="btn btn-muted" onclick="alert('Gunakan perintah /ag di OpenCode untuk mengubah status akun ini.')">kelola di opencode</button>
                 </td>
               </tr>
-            `).join('') || '<tr><td colspan="4">Tidak ada akun.</td></tr>'}
+            `).join('') || '<tr><td colspan="4">tidak ada akun.</td></tr>'}
           </tbody>
         </table>
       </div>
@@ -146,48 +146,48 @@ function renderContent() {
   if (state.page === 'models') {
     container.innerHTML = `
       <div class="panel">
-        <h2>Supported Cloud Code Models</h2>
+        <h2>model google cloud code</h2>
         ${(state.status?.warning) ? `
           <div class="warning-box" style="margin-bottom:12px;">
-            <b>Catatan Vault:</b> ${state.status.warning}
+            <b>catatan vault:</b> ${state.status.warning}
           </div>
         ` : ''}
         <p style="font-size:13px; color:var(--text-muted); margin-bottom:16px;">
-          Model-model ini terdaftar aktif dan disediakan oleh kuota developer Google Cloud Unified Gateway:
+          model-model ini terdaftar aktif dan disediakan oleh kuota developer google cloud unified gateway:
         </p>
         <table>
           <thead>
             <tr>
-              <th>Model Name</th>
-              <th>Family</th>
-              <th>Max Tokens</th>
-              <th>Quota Info</th>
+              <th>nama model</th>
+              <th>family</th>
+              <th>max token</th>
+              <th>status kuota</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td><b>Claude Opus 4.6 (Thinking)</b></td>
-              <td>Anthropic Vertex</td>
+              <td><b>claude-opus-4-6-thinking</b></td>
+              <td>anthropic vertex</td>
               <td>250,000</td>
-              <td><span class="badge badge-warn">Unknown / Not Refreshed</span></td>
+              <td><span class="badge badge-warn">unknown / not refreshed</span></td>
             </tr>
             <tr>
-              <td><b>Claude Sonnet 4.6 (Thinking)</b></td>
-              <td>Anthropic Vertex</td>
+              <td><b>claude-sonnet-4-6</b></td>
+              <td>anthropic vertex</td>
               <td>250,000</td>
-              <td><span class="badge badge-warn">Unknown / Not Refreshed</span></td>
+              <td><span class="badge badge-warn">unknown / not refreshed</span></td>
             </tr>
             <tr>
-              <td><b>Gemini 3.8 Flash High</b></td>
-              <td>Google Gemini</td>
+              <td><b>gemini-3.8-flash-high</b></td>
+              <td>google gemini</td>
               <td>1,048,576</td>
-              <td><span class="badge badge-warn">Unknown / Not Refreshed</span></td>
+              <td><span class="badge badge-warn">unknown / not refreshed</span></td>
             </tr>
             <tr>
-              <td><b>Gemini 3.5 Flash Lite</b></td>
-              <td>Google Gemini</td>
+              <td><b>gemini-3.5-flash-lite</b></td>
+              <td>google gemini</td>
               <td>1,048,576</td>
-              <td><span class="badge badge-warn">Unknown / Not Refreshed</span></td>
+              <td><span class="badge badge-warn">unknown / not refreshed</span></td>
             </tr>
           </tbody>
         </table>
@@ -199,29 +199,29 @@ function renderContent() {
   if (state.page === 'playground') {
     container.innerHTML = `
       <div class="panel">
-        <h2>Model Check & Playground</h2>
+        <h2>model check & playground</h2>
         <div class="warning-box">
-          ⚠️ <b>Peringatan Kuota:</b> Uji coba prompt ini akan langsung menghubungi Google Cloud Code Gateway
-          menggunakan akun aktif Anda dan akan mengurangi jatah kuota harian.
+          ⚠️ <b>peringatan kuota:</b> uji coba prompt ini akan langsung menghubungi google cloud code gateway
+          menggunakan akun aktif anda dan akan mengurangi jatah kuota harian.
         </div>
         <div style="display:flex; flex-direction:column; gap:12px; margin-bottom:16px;">
-          <label style="font-weight:600; font-size:13px;">Target Model:</label>
+          <label style="font-weight:600; font-size:13px;">target model:</label>
           <select id="pgModel" style="padding:8px 12px; border-radius:8px; border:1px solid var(--outline); font-family:inherit;">
             <option value="google/antigravity-claude-opus-4-6-thinking">google/antigravity-claude-opus-4-6-thinking</option>
             <option value="google/antigravity-claude-sonnet-4-6">google/antigravity-claude-sonnet-4-6</option>
             <option value="google/antigravity-gemini-3.8-flash-high">google/antigravity-gemini-3.8-flash-high</option>
           </select>
-          <label style="font-weight:600; font-size:13px;">Test Prompt:</label>
-          <textarea id="pgPrompt" rows="3" style="padding:10px 12px; border-radius:8px; border:1px solid var(--outline); font-family:inherit;">Balas satu kata: BERHASIL</textarea>
+          <label style="font-weight:600; font-size:13px;">test prompt:</label>
+          <textarea id="pgPrompt" rows="3" style="padding:10px 12px; border-radius:8px; border:1px solid var(--outline); font-family:inherit;">balas satu kata: berhasil</textarea>
           <label style="display:flex; align-items:center; gap:8px; font-size:13px;">
-            <input type="checkbox" id="pgConsent"> Saya memahami ini menggunakan kuota akun resmi Google Antigravity.
+            <input type="checkbox" id="pgConsent"> saya memahami ini menggunakan kuota akun resmi google antigravity.
           </label>
           <div>
-            <button class="btn" onclick="runCheck()">Kirim Permintaan Uji</button>
+            <button class="btn" onclick="runCheck()">kirim permintaan uji</button>
           </div>
         </div>
         <div id="pgOutput" style="background:var(--bg); padding:16px; border-radius:10px; font-family:monospace; font-size:13px; min-height:80px;">
-          Hasil pengujian akan ditampilkan di sini...
+          hasil pengujian akan ditampilkan di sini...
         </div>
       </div>
     `;
@@ -231,23 +231,23 @@ function renderContent() {
   if (state.page === 'activity') {
     container.innerHTML = `
       <div class="panel">
-        <h2>Dashboard Local Activity</h2>
+        <h2>aktivitas lokal dashboard</h2>
         <p style="font-size:13px; color:var(--text-muted); margin-bottom:16px;">
-          Mencatat aktivitas pemeriksaan yang dilakukan melalui antarmuka novagravity lokal:
+          mencatat aktivitas pemeriksaan yang dilakukan melalui antarmuka novagravity lokal:
         </p>
         <table>
           <thead>
             <tr>
-              <th>Timestamp</th>
-              <th>Action</th>
-              <th>Result</th>
+              <th>waktu</th>
+              <th>aksi</th>
+              <th>hasil</th>
             </tr>
           </thead>
           <tbody>
             <tr>
               <td>${new Date().toLocaleTimeString()}</td>
-              <td>Poll Plugin Vault</td>
-              <td><span class="badge badge-ok">Success</span></td>
+              <td>poll plugin vault</td>
+              <td><span class="badge badge-ok">success</span></td>
             </tr>
           </tbody>
         </table>
@@ -259,13 +259,13 @@ function renderContent() {
   if (state.page === 'settings') {
     container.innerHTML = `
       <div class="panel">
-        <h2>Settings & Runtime Architecture</h2>
+        <h2>pengaturan & runtime</h2>
         <div style="display:flex; flex-direction:column; gap:12px; font-size:13.5px; line-height:1.6;">
-          <div><b>App Name:</b> novagravity</div>
-          <div><b>Local Binding:</b> 127.0.0.1:7155 (Localhost only)</div>
-          <div><b>Integration Mode:</b> Read-Only Vault Sync + Official OpenCode /ag Handoff</div>
-          <div><b>Target Plugin:</b> opencode-antigravity-auth@2.1.2</div>
-          <div><b>Gateway Host:</b> daily-cloudcode-pa.googleapis.com</div>
+          <div><b>nama aplikasi:</b> novagravity</div>
+          <div><b>binding lokal:</b> 127.0.0.1:7155 (localhost only)</div>
+          <div><b>mode integrasi:</b> read-only vault sync + official opencode /ag handoff</div>
+          <div><b>plugin target:</b> opencode-antigravity-auth@2.1.2</div>
+          <div><b>host gateway:</b> daily-cloudcode-pa.googleapis.com</div>
         </div>
       </div>
     `;
@@ -281,8 +281,7 @@ function runCheck() {
   }
 
   const out = document.getElementById('pgOutput');
-  out.textContent = 'Menghubungkan ke OpenCode runtime via /ag handoff...\nKirim prompt melalui: opencode run --model=google/antigravity-gemini-3.8-flash-high "Balas satu kata: BERHASIL"';
+  out.textContent = 'menghubungkan ke opencode runtime via /ag handoff...\nkirim prompt melalui: opencode run --model=google/antigravity-gemini-3.8-flash-high "balas satu kata: berhasil"';
 }
 
-// Inisialisasi awal
 loadData();

@@ -4,56 +4,57 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>novagravity</title>
-  <link rel="icon" href="assets/brand/favicon.svg" type="image/svg+xml">
+  <link rel="icon" type="image/png" sizes="64x64" href="assets/brand/icon-64.png">
+  <link rel="apple-touch-icon" href="assets/brand/icon-192.png">
   <link rel="stylesheet" href="assets/app.css">
 </head>
 <body>
   <div id="app">
     <aside class="sidebar">
       <div class="brand-row">
-        <img src="assets/brand/novagravity-mark.svg" alt="novagravity" width="32" height="32">
+        <img src="assets/brand/icon-64.png" alt="novagravity" width="32" height="32">
         <span class="brand-name">novagravity</span>
       </div>
       <nav id="nav">
-        <button data-page="overview" class="active" onclick="switchPage('overview')">Overview</button>
-        <button data-page="accounts" onclick="switchPage('accounts')">Accounts</button>
-        <button data-page="models" onclick="switchPage('models')">Models & Quotas</button>
-        <button data-page="playground" onclick="switchPage('playground')">Model Check</button>
-        <button data-page="activity" onclick="switchPage('activity')">Activity</button>
-        <button data-page="settings" onclick="switchPage('settings')">Settings</button>
+        <button data-page="overview" class="active" onclick="switchPage('overview')">overview</button>
+        <button data-page="accounts" onclick="switchPage('accounts')">accounts</button>
+        <button data-page="models" onclick="switchPage('models')">models & quotas</button>
+        <button data-page="playground" onclick="switchPage('playground')">model check</button>
+        <button data-page="activity" onclick="switchPage('activity')">activity</button>
+        <button data-page="settings" onclick="switchPage('settings')">settings</button>
       </nav>
     </aside>
 
     <div class="content">
       <header class="topbar">
-        <div class="page-title" id="pageTitle">Overview</div>
+        <div class="page-title" id="pageTitle">overview</div>
         <div style="display:flex; align-items:center; gap:12px;">
-          <span id="gatewayStatusBadge" class="badge badge-ok">Plugin Active</span>
-          <button class="btn btn-muted" onclick="loadData()">↻ Refresh</button>
+          <span id="gatewayStatusBadge" class="badge badge-ok">plugin connected</span>
+          <button class="btn btn-muted" onclick="loadData()">↻ refresh</button>
         </div>
       </header>
 
       <main id="mainView">
         <div class="kpi-row">
           <div class="kpi">
-            <div class="label">Accounts in Pool</div>
+            <div class="label">accounts in pool</div>
             <div class="value" id="kpiAccounts">-</div>
-            <div class="sub">OpenCode Antigravity Vault</div>
+            <div class="sub">opencode antigravity vault</div>
           </div>
           <div class="kpi">
-            <div class="label">Gateway Catalog</div>
-            <div class="value" id="kpiModels">19 Models</div>
-            <div class="sub">Google Cloud Code Unified</div>
+            <div class="label">gateway catalog</div>
+            <div class="value" id="kpiModels">19 models</div>
+            <div class="sub">google cloud code unified</div>
           </div>
           <div class="kpi">
-            <div class="label">Quota Snapshot</div>
-            <div class="value" id="kpiQuota">Unknown</div>
-            <div class="sub">Not Refreshed (Awaiting Gateway Sync)</div>
+            <div class="label">quota snapshot</div>
+            <div class="value" id="kpiQuota">unknown</div>
+            <div class="sub">awaiting gateway sync</div>
           </div>
           <div class="kpi">
-            <div class="label">Bound Host</div>
+            <div class="label">bound host</div>
             <div class="value" style="font-size:20px; margin-top:8px;">127.0.0.1:7155</div>
-            <div class="sub">Localhost Only</div>
+            <div class="sub">localhost only</div>
           </div>
         </div>
 

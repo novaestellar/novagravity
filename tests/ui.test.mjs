@@ -8,9 +8,9 @@ test('renders_lowercase_product_brand', async () => {
   assert.equal(html.includes('NovaGravity'), false);
 });
 
-test('renders_local_favicon', async () => {
+test('renders_novamini_favicon', async () => {
   const html = await fs.readFile('public/index.html', 'utf-8');
-  assert.ok(html.includes('assets/brand/favicon.svg'));
+  assert.ok(html.includes('assets/brand/icon-64.png'));
 });
 
 test('app_js_includes_all_six_views', async () => {
@@ -26,5 +26,5 @@ test('app_js_includes_all_six_views', async () => {
 test('playground_warns_before_quota_use', async () => {
   const js = await fs.readFile('public/assets/app.js', 'utf-8');
   assert.ok(js.includes('pgConsent'));
-  assert.ok(js.includes('Peringatan Kuota'));
+  assert.ok(js.includes('peringatan kuota'));
 });
