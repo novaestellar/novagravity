@@ -449,6 +449,13 @@ async function handleClearLogs() {
 
 /* ----------------------------- NovaMini Visual Charts ----------------------------- */
 
+function familyLabel(family) {
+  if (family === 'claude') return 'claude';
+  if (family === 'gemini-pro') return 'gemini pro';
+  if (family === 'gemini-flash') return 'gemini flash';
+  return family || 'other';
+}
+
 function rateGroupLabel(g) {
   if (g.modelId) return g.displayName || g.modelId;
   if (g.family === 'claude') return t('family_claude');
@@ -836,6 +843,7 @@ function switchPage(page) {
     btn.classList.toggle('on', btn.dataset.page === page);
   });
   renderContent();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 applyTranslations();
