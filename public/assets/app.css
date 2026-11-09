@@ -15,29 +15,29 @@
 
 :root {
   --radius: 14px;
-  --background: #f8f6fb;
-  --foreground: #2e2733;
+  --background: #f6f4fa;
+  --foreground: #251e30;
   --card: #ffffff;
-  --card-foreground: #2e2733;
+  --card-foreground: #251e30;
   --ink-2: #574f5f;
   --ink-3: #77707f;
 
-  /* novamini exact lilac palette */
+  /* novamini exact lilac palette with high-contrast crisp borders */
   --primary: #6c4dbb;
   --primary-foreground: #ffffff;
-  --secondary: #f7f0e6;
-  --secondary-foreground: #574f5f;
-  --muted: #f7f0e6;
-  --muted-foreground: #77707f;
+  --secondary: #f2edf8;
+  --secondary-foreground: #4a3e5c;
+  --muted: #f2edf8;
+  --muted-foreground: #5e536e;
   --accent: #ede7fb;
   --accent-foreground: #4a3a78;
   --destructive: #be4436;
-  --border: #f0e7dc;
-  --outline-soft: #f0e7dc;
-  --surface-hi: #f7f0e6;
-  --surface-press: #ede7fb;
-  --text: #2e2733;
-  --text-muted: #574f5f;
+  --border: #dcd3eb;
+  --outline-soft: #dcd3eb;
+  --surface-hi: #f2edf8;
+  --surface-press: #e5dcf5;
+  --text: #251e30;
+  --text-muted: #5e536e;
 
   --ok: #1e6648;
   --ok-bg: #e2f5ec;

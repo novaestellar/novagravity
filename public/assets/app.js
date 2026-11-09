@@ -54,7 +54,13 @@ const UI_TEXT = {
     activity_title: 'Dashboard Request Audit', activity_note: 'Real requests executed through this dashboard interface.', time: 'time', event: 'event', result: 'result', ok: 'success', fail: 'failed',
     settings_title: 'Runtime Configuration & Preferences', app_name: 'App Name', local_binding: 'Local Binding', integration: 'Integration', plugin: 'Plugin Package', gateway: 'Gateway Host',
     settings_primary_acc: 'Primary Active Account', settings_default_model: 'Default Playground Model', settings_temp: 'Generation Temperature', settings_max_tokens: 'Max Output Tokens',
-    settings_save_btn: 'Save Settings', settings_saved: 'Settings saved successfully!', settings_clear_logs: 'Clear Activity Logs', settings_cleared: 'Activity logs cleared.',
+    settings_rot_strat: 'Rotation Algorithm', settings_sched_mode: 'Rate-Limit Scheduling Mode',
+    settings_sched_balance: 'Balance (Switch immediately on rate limit - Recommended for multi-account)',
+    settings_sched_cache: 'Cache-First (Wait for same account to recover)',
+    settings_sched_perf: 'Performance-First (Round-robin across all accounts)',
+    settings_soft_quota: 'Soft Quota Threshold (100% = Use Full Quota)',
+    settings_switch_first: 'Switch to next account immediately on first rate limit',
+    settings_save_btn: 'Save Settings', settings_saved: 'Settings saved successfully! OpenCode configuration updated.', settings_clear_logs: 'Clear Activity Logs', settings_cleared: 'Activity logs cleared.',
     load_error: 'Failed to load status', no_response: 'No response from model.', policy_title: 'Google Cloud Code Policy Notice'
   },
   zh: {
@@ -98,7 +104,13 @@ const UI_TEXT = {
     activity_title: '面板请求审计', activity_note: '通过本面板执行的真实请求记录。', time: '时间', event: '事件', result: '结果', ok: '成功', fail: '失败',
     settings_title: '运行时配置与偏好设置', app_name: '应用名称', local_binding: '本地监听', integration: '集成方式', plugin: '插件包', gateway: '网关地址',
     settings_primary_acc: '当前主用账号', settings_default_model: '默认测试模型', settings_temp: '采样温度 (Temperature)', settings_max_tokens: '最大输出令牌',
-    settings_save_btn: '保存设置', settings_saved: '设置已成功保存！', settings_clear_logs: '清空活动日志', settings_cleared: '活动日志已清空。',
+    settings_rot_strat: '账号轮换算法', settings_sched_mode: '速率限制调度模式',
+    settings_sched_balance: 'Balance 均衡模式（遭遇限流立即切换账号 - 推荐多账号使用）',
+    settings_sched_cache: 'Cache-First 缓存优先（等待同一账号恢复）',
+    settings_sched_perf: 'Performance-First 性能优先（全账号轮询分流）',
+    settings_soft_quota: '软配额保护阈值（100% = 允许用尽全部配额）',
+    settings_switch_first: '首次遭遇限流立即切换至下一个账号',
+    settings_save_btn: '保存设置', settings_saved: '设置已成功保存！已同步至 OpenCode 运行时。', settings_clear_logs: '清空活动日志', settings_cleared: '活动日志已清空。',
     load_error: '无法加载状态', no_response: '模型未返回内容。', policy_title: 'Google Cloud Code 政策公告'
   }
 };
@@ -425,13 +437,26 @@ async function saveSettings() {
   const defaultModel = document.getElementById('setDefModel')?.value;
   const temperature = parseFloat(document.getElementById('setTemp')?.value || '0.4');
   const maxOutputTokens = parseInt(document.getElementById('setMaxTok')?.value || '2048', 10);
+  const account_selection_strategy = document.getElementById('setRotStrat')?.value || 'hybrid';
+  const scheduling_mode = document.getElementById('setSchedMode')?.value || 'balance';
+  const soft_quota_threshold_percent = parseInt(document.getElementById('setSoftQuota')?.value || '100', 10);
+  const switch_on_first_rate_limit = document.getElementById('setSwitchFirst')?.checked ?? true;
+
   const saveBtn = document.getElementById('saveSettingsBtn');
   if (saveBtn) saveBtn.disabled = true;
 
   const res = await getJson('/api/action/settings', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ defaultModel, temperature, maxOutputTokens })
+    body: JSON.stringify({
+      defaultModel,
+      temperature,
+      maxOutputTokens,
+      account_selection_strategy,
+      scheduling_mode,
+      soft_quota_threshold_percent,
+      switch_on_first_rate_limit
+    })
   });
   if (saveBtn) saveBtn.disabled = false;
   if (res.ok) {
@@ -772,18 +797,24 @@ function renderSettings() {
   const temp = state.settings?.temperature ?? 0.4;
   const maxTok = state.settings?.maxOutputTokens ?? 2048;
 
+  const plugin = state.settings?.pluginConfig || {};
+  const rotStrat = plugin.account_selection_strategy || 'hybrid';
+  const schedMode = plugin.scheduling_mode || 'balance';
+  const softQuota = plugin.soft_quota_threshold_percent ?? 100;
+  const switchFirst = plugin.switch_on_first_rate_limit !== false;
+
   return `
     <div class="panel">
       <h2>${t('settings_title')}</h2>
       <div class="kv" style="margin-bottom:20px;">
         <div><span class="muted">${t('app_name')}</span><b>novagravity</b></div>
-        <div><span class="muted">${t('local_binding')}</span><b>127.0.0.1:7155</b></div>
+        <div><span class="muted">${t('local_binding')}</span><b>127.0.0.1:7155 (headless)</b></div>
         <div><span class="muted">${t('integration')}</span><b>opencode-antigravity-auth v2.1.2</b></div>
         <div><span class="muted">${t('gateway')}</span><b>daily-cloudcode-pa.googleapis.com</b></div>
       </div>
 
       <div style="border-top:1px solid var(--border); padding-top:20px;">
-        <h3 style="font-family:var(--display); font-size:15px; margin-bottom:14px;">Operational Preferences</h3>
+        <h3 style="font-family:var(--display); font-size:16px; margin-bottom:16px; color:var(--primary);">OpenCode Antigravity Rotation &amp; Scheduling</h3>
         
         <div class="form-col">
           <label>${t('settings_primary_acc')}</label>
@@ -791,6 +822,38 @@ function renderSettings() {
             ${accounts.map((a, i) => `<option value="${i}" ${i === (state.status?.activeIndex ?? 0) ? 'selected' : ''}>${a.email} (${a.enabled ? 'Active' : 'Disabled'})</option>`).join('')}
           </select>
 
+          <label>${t('settings_rot_strat')}</label>
+          <select id="setRotStrat">
+            <option value="hybrid" ${rotStrat === 'hybrid' ? 'selected' : ''}>hybrid (Health score + Token bucket + LRU - Recommended)</option>
+            <option value="round-robin" ${rotStrat === 'round-robin' ? 'selected' : ''}>round-robin (Rotate evenly across all active accounts)</option>
+            <option value="sticky" ${rotStrat === 'sticky' ? 'selected' : ''}>sticky (Stay on primary until full exhaustion)</option>
+          </select>
+
+          <label>${t('settings_sched_mode')}</label>
+          <select id="setSchedMode">
+            <option value="balance" ${schedMode === 'balance' ? 'selected' : ''}>${t('settings_sched_balance')}</option>
+            <option value="cache_first" ${schedMode === 'cache_first' ? 'selected' : ''}>${t('settings_sched_cache')}</option>
+            <option value="performance_first" ${schedMode === 'performance_first' ? 'selected' : ''}>${t('settings_sched_perf')}</option>
+          </select>
+
+          <label>${t('settings_soft_quota')}</label>
+          <select id="setSoftQuota">
+            <option value="100" ${softQuota === 100 ? 'selected' : ''}>100% (Use full quota without early artificial cutoff)</option>
+            <option value="90" ${softQuota === 90 ? 'selected' : ''}>90% (Soft cooldown at 10% remaining)</option>
+            <option value="80" ${softQuota === 80 ? 'selected' : ''}>80% (Soft cooldown at 20% remaining)</option>
+          </select>
+
+          <label class="check" style="margin-top:4px;">
+            <input type="checkbox" id="setSwitchFirst" ${switchFirst ? 'checked' : ''}>
+            ${t('settings_switch_first')}
+          </label>
+        </div>
+      </div>
+
+      <div style="border-top:1px solid var(--border); padding-top:20px; margin-top:16px;">
+        <h3 style="font-family:var(--display); font-size:16px; margin-bottom:16px; color:var(--primary);">Dashboard &amp; Model Check Defaults</h3>
+        
+        <div class="form-col">
           <label>${t('settings_default_model')}</label>
           <select id="setDefModel">
             ${models.map((m) => `<option value="${m.id}" ${m.id === defModel ? 'selected' : ''}>${m.displayName} (${m.id})</option>`).join('')}
@@ -807,7 +870,7 @@ function renderSettings() {
             <option value="8192" ${maxTok === 8192 ? 'selected' : ''}>8,192 tokens</option>
           </select>
 
-          <div style="display:flex; gap:10px; margin-top:8px;">
+          <div style="display:flex; gap:10px; margin-top:12px;">
             <button class="btn" id="saveSettingsBtn" onclick="saveSettings()">${t('settings_save_btn')}</button>
             <button class="btn btn-muted" onclick="handleClearLogs()">${t('settings_clear_logs')}</button>
           </div>

@@ -20,8 +20,28 @@ import { appendActivity, readActivity, summarizeActivity, clearActivity } from '
 
 const CONFIG_DIR = path.join(os.homedir(), '.config', 'opencode');
 const VAULT_FILE = path.join(CONFIG_DIR, 'antigravity-accounts.json');
+const PLUGIN_CONFIG_FILE = path.join(CONFIG_DIR, 'antigravity.json');
 const MODELS_CACHE = path.resolve('src/data/models-cache.json');
 const SETTINGS_FILE = path.resolve('src/data/settings.json');
+
+async function readPluginConfig() {
+  try {
+    const raw = await fs.readFile(PLUGIN_CONFIG_FILE, 'utf-8');
+    return JSON.parse(raw);
+  } catch {
+    return {
+      account_selection_strategy: 'hybrid',
+      scheduling_mode: 'balance',
+      soft_quota_threshold_percent: 100,
+      switch_on_first_rate_limit: true,
+      max_rate_limit_wait_seconds: 300
+    };
+  }
+}
+
+async function writePluginConfig(cfg) {
+  await fs.writeFile(PLUGIN_CONFIG_FILE, JSON.stringify(cfg, null, 2), 'utf-8');
+}
 
 async function readSettings() {
   try {
@@ -418,9 +438,11 @@ export async function handleAction(req, res) {
     if (url.pathname === '/api/action/settings') {
       if (req.method === 'GET') {
         const settings = await readSettings();
+        const pluginConfig = await readPluginConfig();
         const vault = await readVault().catch(() => ({ accounts: [], activeIndex: 0 }));
         json(res, 200, {
           ...settings,
+          pluginConfig,
           activeIndex: vault.activeIndex || 0,
           accounts: (vault.accounts || []).map((a, i) => ({
             index: i,
@@ -441,11 +463,25 @@ export async function handleAction(req, res) {
           defaultModel: body.defaultModel || current.defaultModel,
           temperature: typeof body.temperature === 'number' ? body.temperature : current.temperature,
           maxOutputTokens: typeof body.maxOutputTokens === 'number' ? body.maxOutputTokens : current.maxOutputTokens,
-          rotationStrategy: body.rotationStrategy || current.rotationStrategy,
           autoSyncInterval: typeof body.autoSyncInterval === 'number' ? body.autoSyncInterval : current.autoSyncInterval
         };
         await writeSettings(updated);
-        json(res, 200, { ok: true, settings: updated });
+
+        const currentPlugin = await readPluginConfig();
+        const updatedPlugin = {
+          ...currentPlugin,
+          account_selection_strategy: body.account_selection_strategy || currentPlugin.account_selection_strategy,
+          scheduling_mode: body.scheduling_mode || currentPlugin.scheduling_mode,
+          soft_quota_threshold_percent: typeof body.soft_quota_threshold_percent === 'number'
+            ? body.soft_quota_threshold_percent
+            : currentPlugin.soft_quota_threshold_percent,
+          switch_on_first_rate_limit: body.switch_on_first_rate_limit !== undefined
+            ? Boolean(body.switch_on_first_rate_limit)
+            : currentPlugin.switch_on_first_rate_limit
+        };
+        await writePluginConfig(updatedPlugin);
+
+        json(res, 200, { ok: true, settings: updated, pluginConfig: updatedPlugin });
         return;
       }
     }
