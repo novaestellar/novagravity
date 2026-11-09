@@ -206,21 +206,40 @@ async function refreshModelsCache() {
 const OAUTH_PORT = 51121;
 let oauthServer = null;
 
-function oauthResultPage({ ok, title, body }) {
-  const tone = ok ? '#8b6ad8' : '#ff9a87';
+function decodeState(state) {
+  const normalized = state.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized.padEnd(normalized.length + ((4 - (normalized.length % 4)) % 4), '=');
+  const json = Buffer.from(padded, 'base64').toString('utf8');
+  const parsed = JSON.parse(json);
+  return {
+    verifier: parsed.verifier,
+    projectId: parsed.projectId || ''
+  };
+}
+
+function oauthResultPage({ ok, title, email, message }) {
+  const checkColor = ok ? '#6fdca6' : '#ff9a87';
+  const icon = ok ? '✓' : '✕';
   return `<!DOCTYPE html>
-<html lang="id"><head><meta charset="utf-8"><title>novagravity</title></head>
-<body style="font-family:-apple-system,'Segoe UI',sans-serif;background:#16121e;color:#f3effa;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
-  <div style="background:#221c2d;border:1px solid #2d253b;border-radius:16px;padding:32px;max-width:420px;text-align:center">
-    <h2 style="margin:0 0 12px;color:${tone}">${title}</h2>
-    <p style="color:#cfc6e0;font-size:14px;line-height:1.6;margin:0 0 18px">${body}</p>
-    <button onclick="window.close()" style="background:#8b6ad8;color:#fff;border:0;padding:10px 20px;border-radius:999px;font-weight:600;cursor:pointer">tutup tab</button>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>${escapeHtml(title)} - novagravity</title>
+</head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #16121e; color: #f3effa; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0;">
+  <div style="background: #221c2d; border: 1px solid #352c46; border-radius: 18px; padding: 36px 40px; max-width: 440px; text-align: center; box-shadow: 0 8px 32px rgba(0,0,0,0.5);">
+    <div style="width: 52px; height: 52px; border-radius: 50%; background: ${ok ? 'rgba(111, 220, 166, 0.15)' : 'rgba(255, 154, 135, 0.15)'}; color: ${checkColor}; display: flex; align-items: center; justify-content: center; margin: 0 auto 16px; font-size: 26px; font-weight: bold;">${icon}</div>
+    <h2 style="margin: 0 0 10px; font-size: 20px; color: #ffffff;">${escapeHtml(title)}</h2>
+    <p style="color: #cfc6e0; font-size: 14px; line-height: 1.6; margin: 0 0 24px;">${email ? `<b>${escapeHtml(email)}</b> is now connected to your novagravity account pool.` : escapeHtml(message || '')}</p>
+    <button onclick="window.close()" style="background: #8b6ad8; color: #ffffff; border: 0; padding: 10px 24px; border-radius: 999px; font-weight: 700; font-size: 14px; cursor: pointer;">Close Window</button>
   </div>
-</body></html>`;
+</body>
+</html>`;
 }
 
 async function handleOAuthCallback(req, res) {
-  const url = new URL(req.url, `http://127.0.0.1:${OAUTH_PORT}`);
+  const host = req.headers.host || 'localhost:7155';
+  const url = new URL(req.url, `http://${host}`);
   const code = url.searchParams.get('code');
   const state = url.searchParams.get('state');
   const error = url.searchParams.get('error');
@@ -230,8 +249,8 @@ async function handleOAuthCallback(req, res) {
     res.end(
       oauthResultPage({
         ok: false,
-        title: 'login dibatalkan',
-        body: `Google mengembalikan: ${error || 'kode otorisasi tidak ada'}. Coba lagi dari dashboard.`
+        title: 'Connection Cancelled',
+        message: `Google returned: ${error || 'Authorization code was not provided'}. You may close this window and try again.`
       })
     );
     return;
@@ -239,28 +258,59 @@ async function handleOAuthCallback(req, res) {
 
   try {
     const bridge = await pluginBridge();
-    const exchanged = await bridge.exchangeAntigravity(code, state);
-    if (exchanged.type !== 'success') {
-      throw new Error(exchanged.error || 'Pertukaran token gagal');
+    let verifier = '';
+    let projectId = '';
+    try {
+      const decoded = decodeState(state);
+      verifier = decoded.verifier;
+      projectId = decoded.projectId;
+    } catch {}
+
+    const redirectUri = host.includes('51121')
+      ? bridge.redirectUri
+      : `http://${host}/oauth-callback`;
+
+    const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+        'User-Agent': 'google-api-nodejs-client/9.15.1'
+      },
+      body: new URLSearchParams({
+        client_id: bridge.clientId,
+        client_secret: bridge.clientSecret,
+        code,
+        grant_type: 'authorization_code',
+        redirect_uri: redirectUri,
+        code_verifier: verifier
+      })
+    });
+
+    if (!tokenResponse.ok) {
+      const errText = await tokenResponse.text();
+      throw new Error(`Token exchange failed: ${errText}`);
     }
+
+    const tokenPayload = await tokenResponse.json();
+    const userInfoResponse = await fetch('https://www.googleapis.com/oauth2/v1/userinfo?alt=json', {
+      headers: {
+        Authorization: `Bearer ${tokenPayload.access_token}`,
+        'User-Agent': 'google-api-nodejs-client/9.15.1'
+      }
+    });
+
+    const userInfo = userInfoResponse.ok ? await userInfoResponse.json() : {};
+    const email = userInfo.email || 'unknown';
 
     let vault = { version: 4, accounts: [], activeIndex: 0 };
-    try {
-      vault = await readVault();
-    } catch {
-      // vault will be created
-    }
+    try { vault = await readVault(); } catch {}
     if (!Array.isArray(vault.accounts)) vault.accounts = [];
-
-    const email = exchanged.email || 'unknown';
-    const refreshToken = String(exchanged.refresh || '').split('|')[0];
-    const projectId = exchanged.projectId || '';
 
     const next = {
       id: crypto.createHash('sha256').update(email).digest('hex').slice(0, 24),
       email,
-      refreshToken,
-      projectId,
+      refreshToken: tokenPayload.refresh_token,
+      projectId: projectId || 'aicode-consumers',
       enabled: true,
       addedAt: Date.now(),
       lastUsed: 0
@@ -270,18 +320,15 @@ async function handleOAuthCallback(req, res) {
     if (index >= 0) vault.accounts[index] = { ...vault.accounts[index], ...next };
     else vault.accounts.push(next);
 
-    vault.activeIndex = Math.max(
-      0,
-      vault.accounts.findIndex((item) => item.email === email)
-    );
     await writeVault(vault);
+    await appendActivity({ kind: 'oauth-add', ok: true, status: 200, account: email });
 
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(
       oauthResultPage({
         ok: true,
-        title: 'akun terhubung',
-        body: `<b>${email}</b> sudah masuk ke pool novagravity. Tutup tab ini dan klik refresh di dashboard.`
+        title: 'Account Connected Successfully',
+        email
       })
     );
   } catch (err) {
@@ -289,15 +336,10 @@ async function handleOAuthCallback(req, res) {
     res.end(
       oauthResultPage({
         ok: false,
-        title: 'gagal menyimpan akun',
-        body: String(err.message || err).replace(/[<>]/g, '')
+        title: 'Failed to Save Account',
+        message: String(err.message || err).replace(/[<>]/g, '')
       })
     );
-  } finally {
-    setTimeout(() => {
-      oauthServer?.close();
-      oauthServer = null;
-    }, 3000);
   }
 }
 
@@ -331,6 +373,12 @@ export async function handleAction(req, res) {
   const url = new URL(req.url, 'http://127.0.0.1');
 
   try {
+    // 0. OAuth callback on dashboard port 7155
+    if (url.pathname === '/oauth-callback') {
+      await handleOAuthCallback(req, res);
+      return;
+    }
+
     // 1. Account eligibility + one-click Google verification link.
     if (url.pathname === '/api/action/verify-status' && req.method === 'GET') {
       const result = await buildVerifyStatus({ force: url.searchParams.get('force') === '1' });
@@ -338,15 +386,27 @@ export async function handleAction(req, res) {
       return;
     }
 
-    // 2. Official Antigravity OAuth (opens Google, callback lands on 51121).
+    // 2. Official Antigravity OAuth (opens Google, callback lands directly on port 7155).
     if (url.pathname === '/api/action/oauth-start' && req.method === 'GET') {
       const bridge = await pluginBridge();
-      const authorization = await bridge.authorizeAntigravity();
-      const listening = await ensureOAuthListener();
+      const verifier = crypto.randomBytes(32).toString('base64url');
+      const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+      const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+      authUrl.searchParams.set('client_id', bridge.clientId);
+      authUrl.searchParams.set('response_type', 'code');
+      authUrl.searchParams.set('redirect_uri', 'http://localhost:7155/oauth-callback');
+      authUrl.searchParams.set('scope', bridge.scopes.join(' '));
+      authUrl.searchParams.set('code_challenge', challenge);
+      authUrl.searchParams.set('code_challenge_method', 'S256');
+      authUrl.searchParams.set('state', Buffer.from(JSON.stringify({ verifier, projectId: '' })).toString('base64url'));
+      authUrl.searchParams.set('access_type', 'offline');
+      authUrl.searchParams.set('prompt', 'consent select_account');
+
+      ensureOAuthListener().catch(() => {});
+
       json(res, 200, {
-        url: authorization.url,
-        redirectUri: bridge.redirectUri,
-        listening: listening ? `http://127.0.0.1:${OAUTH_PORT}/oauth-callback` : null,
+        url: authUrl.toString(),
+        redirectUri: 'http://localhost:7155/oauth-callback',
         manualExchangeAvailable: true
       });
       return;
