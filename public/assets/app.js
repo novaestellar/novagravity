@@ -1,10 +1,11 @@
-/* novagravity dashboard — local, read-first UI over the official OpenCode plugin */
+/* novagravity dashboard — authentic NovaMini UI over the official OpenCode Antigravity plugin */
 
 const state = {
   page: 'overview',
   status: null,
   verification: null,
   activity: null,
+  settings: null,
   loading: false,
   charts: { rate: null, usage: null }
 };
@@ -15,43 +16,51 @@ const UI_TEXT = {
   en: {
     overview: 'overview', accounts: 'accounts', models: 'models & quotas', playground: 'model check', activity: 'activity', settings: 'settings',
     nav_overview: 'overview', nav_accounts: 'accounts', nav_models: 'models & quotas', nav_playground: 'model check', nav_activity: 'activity', nav_settings: 'settings',
-    plugin_connected: 'plugin connected', plugin_stale: 'vault unavailable', refresh: '↻ refresh', theme: '🌓 theme', language: 'EN / 中文',
+    plugin_connected: 'plugin connected', plugin_stale: 'vault unavailable', refresh: 'Refresh', theme: 'Theme', language: 'EN / 中文',
     verification_badge: 'verification required',
     kpi_accounts: 'accounts in pool', kpi_accounts_sub: 'opencode antigravity vault',
     kpi_models: 'active models', kpi_models_sub: 'google cloud code gateway catalog',
     kpi_quota: 'lowest remaining quota', kpi_quota_sub: 'model family rate limit',
     kpi_requests: 'model checks today', kpi_requests_sub: 'real requests from this dashboard',
     verified_ok: 'account verified',
-    verify_title: 'account needs Google verification',
-    verify_body: 'Google asks for a one-time confirmation for this account. The confirmation itself must be completed on Google\u2019s page (sign-in + verification), but the link opens directly from this dashboard.',
-    verify_open: 'open verification', verify_check: 're-check', verify_checking: 'checking…', verify_done: 'verified, no action needed',
-    add_account: '+ connect account', oauth_wait: 'waiting for Google to return the account… keep this tab open.',
-    rate_title: 'rate limit per model family', rate_sub: 'remaining quota per model from Google Cloud Code + Gemini CLI',
-    rate_empty: 'no quota data yet. press refresh.',
-    usage_title: 'model check usage', usage_sub: 'real request count per model sent from this dashboard',
-    usage_empty: 'no requests yet. run a model check to fill this chart.',
+    verify_title: 'Account requires Google Verification',
+    verify_body: 'Google requires a one-time verification confirmation for this account. Complete verification on Google\'s page, then return and re-check.',
+    verify_open: 'Open Verification', verify_check: 'Re-check Status', verify_checking: 'Checking…', verify_done: 'Verified, no action required.',
+    add_account: '+ Connect Account',
+    add_modal_title: 'Connect Google Antigravity Account',
+    add_modal_step1: '1. Click "Authorize with Google" to open the Google OAuth grant.',
+    add_modal_step2: '2. If the browser redirects to localhost:51121 and shows "This site can\'t be reached" (common on Windows due to reserved port range), copy the entire redirected URL from the browser address bar and paste it below:',
+    add_modal_btn: 'Authorize with Google',
+    add_modal_paste_placeholder: 'Paste full callback URL (e.g. http://localhost:51121/oauth-callback?code=...)',
+    add_modal_exchange_btn: 'Complete Connection',
+    add_modal_close: 'Close',
+    add_modal_success: 'Account connected successfully!',
+    rate_title: 'Rate Limit per Model Family', rate_sub: 'Real remaining quota from Google Cloud Code & Gemini CLI',
+    rate_empty: 'No quota data available. Click refresh.',
+    usage_title: 'Model Check Usage Trend', usage_sub: 'Total requests and token activity initiated from this dashboard',
+    usage_empty: 'No requests yet. Run a model check to populate this chart.',
     reset_in: 'resets in', reset_unknown: 'reset unknown',
-    request_count: 'requests', token_count: 'tokens used', quota_notice: 'Note: Claude models share one quota bucket; Gemini CLI quota is shown per model.',
-    gateway_refresh: 'sync live quotas', gateway_refreshed: 'gateway data refreshed',
+    request_count: 'requests', token_count: 'tokens used', quota_notice: 'Note: Claude models share a unified Pro quota pool; Gemini CLI quota is tracked per model.',
+    gateway_refresh: 'Sync Live Quotas', gateway_refreshed: 'Gateway data refreshed successfully',
     family_claude: 'claude · shared quota', family_gemini_pro: 'gemini pro · shared quota', family_gemini_flash: 'gemini flash · shared quota', family_other: 'other',
-    argon_notice: 'Gemini 4 Argon appears in Google’s catalog but is marked unavailable for this account plan. The test button will not send a disabled model.',
-    model_alias_note: 'Google’s legacy display name is preserved; the original gateway ID is shown below it.',
-    not_verified_chat: 'The account is verified, but the gateway still rejected this request. Refresh status and try again.',
-    rate_all_full: 'The gateway reports 100% because no request has been served yet. This number drops once account verification completes and model checks succeed.',
-    rate_partial: 'The lowest remaining quota is shown as the safe limit for that model family.',
-    accounts_summary: 'account pool summary', email: 'email', status: 'status', project: 'project', action: 'action', no_accounts: 'No accounts in the OpenCode vault yet.',
-    accounts_title: 'account pool', enabled: 'active', disabled: 'disabled', tier: 'plan',
-    model_catalog: 'antigravity model catalog', model_id: 'model', family: 'family', max_tokens: 'max tokens', output_tokens: 'max output', quota: 'remaining quota', reset: 'reset', note: 'note', disabled_tag: 'unavailable',
-    playground_title: 'model check & playground', quota_warning: 'This test sends a real request to Google Cloud Code and consumes the active account quota.', target_model: 'target model', prompt: 'test prompt', consent: 'I understand this is a real request that consumes Antigravity quota.', send_test: 'send test', refresh_models: '↻ refresh catalog', result_placeholder: 'Test output will appear here.', latency: 'latency', tokens: 'tokens', thought: 'thinking process',
-    activity_title: 'dashboard activity', activity_note: 'Only requests sent from this dashboard. Not full OpenCode history.', time: 'time', event: 'event', result: 'result', ok: 'ok', fail: 'failed',
-    settings_title: 'runtime & settings', app_name: 'app name', local_binding: 'local binding', integration: 'integration', plugin: 'plugin', gateway: 'gateway', credential: 'credentials',
-    credential_note: 'client id, client secret, and tokens are read from the official plugin package. No credential is stored in this repo.',
-    load_error: 'failed to load status', no_response: 'no response', policy_title: 'google notice'
+    argon_notice: 'Gemini 4 Argon is listed in Google\'s catalog but marked unavailable for standard Pro plan tiers. Test queries to Argon return 404.',
+    model_alias_note: 'Legacy Google model aliases are preserved; canonical gateway route IDs are shown below each title.',
+    rate_all_full: 'Gateway reports 100% because no request has been served yet. Quota will decrement once requests are processed.',
+    rate_partial: 'The lowest remaining quota is displayed as the safe boundary for that model family.',
+    accounts_summary: 'Account Pool Summary', email: 'email', status: 'status', project: 'project', action: 'action', no_accounts: 'No accounts registered in OpenCode vault.',
+    accounts_title: 'Account Pool', enabled: 'active', disabled: 'disabled', tier: 'plan', set_active: 'Set Active', active_badge: 'Active Primary',
+    model_catalog: 'Antigravity Model Catalog', model_id: 'model', family: 'family', max_tokens: 'max tokens', output_tokens: 'max output', quota: 'remaining quota', reset: 'reset', note: 'note', disabled_tag: 'unavailable',
+    playground_title: 'Model Check & Playground', quota_warning: 'Quota Notice: This test sends a live request to Google Cloud Code and consumes quota from the selected account.', target_model: 'target model', prompt: 'test prompt', consent: 'I understand this sends a live request and consumes Antigravity quota.', send_test: 'Send Test Request', refresh_models: '↻ Refresh Catalog', result_placeholder: 'Test response will appear here.', latency: 'latency', tokens: 'tokens', thought: 'thinking process',
+    activity_title: 'Dashboard Request Audit', activity_note: 'Real requests executed through this dashboard interface.', time: 'time', event: 'event', result: 'result', ok: 'success', fail: 'failed',
+    settings_title: 'Runtime Configuration & Preferences', app_name: 'App Name', local_binding: 'Local Binding', integration: 'Integration', plugin: 'Plugin Package', gateway: 'Gateway Host',
+    settings_primary_acc: 'Primary Active Account', settings_default_model: 'Default Playground Model', settings_temp: 'Generation Temperature', settings_max_tokens: 'Max Output Tokens',
+    settings_save_btn: 'Save Settings', settings_saved: 'Settings saved successfully!', settings_clear_logs: 'Clear Activity Logs', settings_cleared: 'Activity logs cleared.',
+    load_error: 'Failed to load status', no_response: 'No response from model.', policy_title: 'Google Cloud Code Policy Notice'
   },
   zh: {
     overview: '概览', accounts: '账号', models: '模型与配额', playground: '模型测试', activity: '活动记录', settings: '设置',
     nav_overview: '概览', nav_accounts: '账号', nav_models: '模型与配额', nav_playground: '模型测试', nav_activity: '活动记录', nav_settings: '设置',
-    plugin_connected: '插件已连接', plugin_stale: '账户库不可用', refresh: '↻ 刷新', theme: '🌓 主题', language: '中文 / EN',
+    plugin_connected: '插件已连接', plugin_stale: '账户库不可用', refresh: '刷新', theme: '主题', language: '中文 / EN',
     verification_badge: '需要验证',
     kpi_accounts: '账号池', kpi_accounts_sub: 'OpenCode Antigravity 账户库',
     kpi_models: '可用模型', kpi_models_sub: 'Google Cloud Code 网关目录',
@@ -59,30 +68,38 @@ const UI_TEXT = {
     kpi_requests: '今日模型测试', kpi_requests_sub: '来自本面板的真实请求',
     verified_ok: '账号已验证',
     verify_title: '账号需要 Google 验证',
-    verify_body: 'Google 要求对该账号进行一次确认。确认必须在 Google 页面完成（登录 + 验证），但链接可直接从本面板打开。',
-    verify_open: '打开验证', verify_check: '重新检查', verify_checking: '检查中…', verify_done: '已验证，无需操作',
-    add_account: '+ 连接账号', oauth_wait: '等待 Google 返回账号…请保持此标签页打开。',
-    rate_title: '按模型系列的速率限制', rate_sub: '来自 Google Cloud Code + Gemini CLI 的逐模型剩余配额',
+    verify_body: 'Google 要求对该账号进行一次安全确认。请在 Google 页面完成确认后返回并重新检查。',
+    verify_open: '打开验证链接', verify_check: '重新检查状态', verify_checking: '检查中…', verify_done: '已验证，无需操作。',
+    add_account: '+ 连接账号',
+    add_modal_title: '连接 Google Antigravity 账号',
+    add_modal_step1: '1. 点击“前往 Google 授权”在浏览器中完成登录并授权。',
+    add_modal_step2: '2. 若浏览器跳转至 localhost:51121 并提示“无法访问此网站”（Windows 常见端口占用），请直接复制浏览器地址栏的完整 URL 并粘贴至下方：',
+    add_modal_btn: '前往 Google 授权',
+    add_modal_paste_placeholder: '粘贴重定向完整网址（例如：http://localhost:51121/oauth-callback?code=...）',
+    add_modal_exchange_btn: '完成连接并保存',
+    add_modal_close: '关闭',
+    add_modal_success: '账号已成功连接！',
+    rate_title: '模型系列速率限制', rate_sub: '来自 Google Cloud Code 和 Gemini CLI 的实时剩余配额',
     rate_empty: '暂无配额数据，请点击刷新。',
-    usage_title: '模型测试用量', usage_sub: '本面板发送的真实请求数（按模型）',
+    usage_title: '模型测试用量趋势', usage_sub: '从此面板发起的请求数及令牌活动趋势',
     usage_empty: '暂无请求。运行一次模型测试即可填充图表。',
-    reset_in: '重置于', reset_unknown: '重置时间未知',
-    request_count: '请求数', token_count: '已用令牌', quota_notice: '注意：Claude 模型共享一个配额桶；Gemini CLI 配额按模型显示。',
-    gateway_refresh: '同步实时配额', gateway_refreshed: '网关数据已刷新',
+    reset_in: '重置倒计时', reset_unknown: '重置时间未知',
+    request_count: '请求数', token_count: '已用令牌', quota_notice: '注意：Claude 模型共享一个统一 Pro 配额桶；Gemini CLI 配额按具体模型显示。',
+    gateway_refresh: '同步实时配额', gateway_refreshed: '网关数据已成功刷新',
     family_claude: 'claude · 共享配额', family_gemini_pro: 'gemini pro · 共享配额', family_gemini_flash: 'gemini flash · 共享配额', family_other: '其他',
-    argon_notice: 'Gemini 4 Argon 虽在 Google 目录中，但对当前账号套餐标记为 unavailable。测试按钮不会发送已禁用模型。',
-    model_alias_note: '保留 Google 提供的旧显示名称；原始网关 ID 显示在名称下方。',
-    not_verified_chat: '账号已验证，但网关仍拒绝请求。请刷新状态后重试。',
-    rate_all_full: '网关显示 100%，因为尚未处理任何请求。账号验证完成且模型测试成功后该数值才会下降。',
+    argon_notice: 'Gemini 4 Argon 虽在 Google 目录中，但对当前 Pro 套餐标记为不可用，测试请求将返回 404。',
+    model_alias_note: '保留旧版显示名称；底层真实网关 ID 显示在下方。',
+    rate_all_full: '网关显示 100%，因为尚未处理任何请求。处理请求后数值会动态更新。',
     rate_partial: '以最低剩余配额作为该模型系列的安全上限。',
-    accounts_summary: '账户池摘要', email: '邮箱', status: '状态', project: '项目', action: '操作', no_accounts: 'OpenCode 账户库中还没有账号。',
-    accounts_title: '账户池', enabled: '启用', disabled: '停用', tier: '套餐',
-    model_catalog: 'Antigravity 模型目录', model_id: '模型', family: '系列', max_tokens: '最大令牌', output_tokens: '最大输出', quota: '剩余配额', reset: '重置', note: '提示', disabled_tag: '不可用',
-    playground_title: '模型测试', quota_warning: '此测试会向 Google Cloud Code 发送真实请求并消耗当前账号配额。', target_model: '目标模型', prompt: '测试提示词', consent: '我了解这是真实请求并会消耗 Antigravity 配额。', send_test: '发送测试', refresh_models: '↻ 刷新目录', result_placeholder: '测试结果将在此显示。', latency: '延迟', tokens: '令牌', thought: '思考过程',
-    activity_title: '面板活动', activity_note: '仅包含本面板发送的请求，不是完整 OpenCode 历史。', time: '时间', event: '事件', result: '结果', ok: '成功', fail: '失败',
-    settings_title: '运行时与设置', app_name: '应用名称', local_binding: '本地监听', integration: '集成', plugin: '插件', gateway: '网关', credential: '凭证',
-    credential_note: 'client id、client secret 和令牌均从官方插件包读取。本仓库不保存任何凭证。',
-    load_error: '无法加载状态', no_response: '无响应', policy_title: 'Google 公告'
+    accounts_summary: '账户池摘要', email: '邮箱', status: '状态', project: '项目', action: '操作', no_accounts: '账户库中暂无账号。',
+    accounts_title: '账户池', enabled: '启用', disabled: '停用', tier: '套餐', set_active: '设为主账号', active_badge: '当前主账号',
+    model_catalog: 'Antigravity 模型目录', model_id: '模型', family: '系列', max_tokens: '最大令牌', output_tokens: '最大输出', quota: '剩余配额', reset: '重置时间', note: '提示', disabled_tag: '不可用',
+    playground_title: '模型测试', quota_warning: '配额提示：此测试会向 Google Cloud Code 发送真实请求并消耗选中账号的配额。', target_model: '目标模型', prompt: '测试提示词', consent: '我了解这是真实请求并会消耗 Antigravity 配额。', send_test: '发送测试请求', refresh_models: '↻ 刷新目录', result_placeholder: '测试结果将在此显示。', latency: '延迟', tokens: '令牌', thought: '思考过程',
+    activity_title: '面板请求审计', activity_note: '通过本面板执行的真实请求记录。', time: '时间', event: '事件', result: '结果', ok: '成功', fail: '失败',
+    settings_title: '运行时配置与偏好设置', app_name: '应用名称', local_binding: '本地监听', integration: '集成方式', plugin: '插件包', gateway: '网关地址',
+    settings_primary_acc: '当前主用账号', settings_default_model: '默认测试模型', settings_temp: '采样温度 (Temperature)', settings_max_tokens: '最大输出令牌',
+    settings_save_btn: '保存设置', settings_saved: '设置已成功保存！', settings_clear_logs: '清空活动日志', settings_cleared: '活动日志已清空。',
+    load_error: '无法加载状态', no_response: '模型未返回内容。', policy_title: 'Google Cloud Code 政策公告'
   }
 };
 
@@ -97,12 +114,35 @@ function escapeHtml(value) {
   }[ch]));
 }
 
-function langLabel() {
-  const lang = document.documentElement.getAttribute('data-lang') || 'en';
-  return lang === 'en' ? 'EN / 中文' : '中文 / EN';
+/* --------------------------- Theme & Language --------------------------- */
+
+function updateThemeIcon() {
+  const theme = document.documentElement.getAttribute('data-theme') || 'dark';
+  const iconSpan = document.getElementById('themeIcon');
+  if (!iconSpan) return;
+  if (theme === 'dark') {
+    // Show Sun icon to indicate clicking will switch to Light
+    iconSpan.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="theme-sun"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>`;
+  } else {
+    // Show Moon icon to indicate clicking will switch to Dark
+    iconSpan.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="theme-moon"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path></svg>`;
+  }
 }
 
-/* --------------------------- i18n & theme --------------------------- */
+function toggleTheme() {
+  const current = document.documentElement.getAttribute('data-theme') || 'dark';
+  const next = current === 'dark' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', next);
+  if (next === 'dark') {
+    document.documentElement.classList.add('dark');
+  } else {
+    document.documentElement.classList.remove('dark');
+  }
+  localStorage.setItem('novagravity_theme', next);
+  updateThemeIcon();
+  if (state.charts.rate) renderRateChart();
+  if (state.charts.usage) renderUsageChart();
+}
 
 function cycleLang() {
   const current = document.documentElement.getAttribute('data-lang') || 'en';
@@ -117,25 +157,17 @@ function applyTranslations() {
   document.querySelectorAll('[data-i18n]').forEach((el) => {
     el.textContent = t(el.dataset.i18n);
   });
-  document.getElementById('themeBtn').textContent = t('theme');
-  document.getElementById('langBtn').textContent = langLabel();
-  document.getElementById('refreshBtn').textContent = t('refresh');
+  const currentLang = document.documentElement.getAttribute('data-lang') || 'en';
+  const langText = document.getElementById('langText');
+  if (langText) langText.textContent = currentLang === 'en' ? 'EN' : '中文';
   document.querySelectorAll('#nav button').forEach((btn) => {
     const span = btn.querySelector('span');
     if (span) span.textContent = t(`nav_${btn.dataset.page}`);
   });
-  document.getElementById('pageTitle').textContent = t(state.page);
+  updateThemeIcon();
 }
 
-function toggleTheme() {
-  const current = document.documentElement.getAttribute('data-theme') || 'dark';
-  const next = current === 'dark' ? 'light' : 'dark';
-  document.documentElement.setAttribute('data-theme', next);
-  localStorage.setItem('novagravity_theme', next);
-  renderContent();
-}
-
-/* ------------------------------ data ------------------------------ */
+/* ------------------------------ Data Fetching ------------------------------ */
 
 async function getJson(url, options) {
   const res = await fetch(url, options);
@@ -146,42 +178,18 @@ async function getJson(url, options) {
 
 async function loadAll({ silent = false } = {}) {
   if (!silent) state.loading = true;
-  const [status, activity] = await Promise.all([
+  const [status, activity, settings] = await Promise.all([
     getJson('/api/status').catch((err) => ({ error: err.message })),
-    getJson('/api/action/activity').catch(() => ({ entries: [], summary: null }))
+    getJson('/api/action/activity').catch(() => ({ entries: [], summary: null })),
+    getJson('/api/action/settings').catch(() => null)
   ]);
   state.status = status;
   state.activity = activity;
+  state.settings = settings;
   state.verification = await getJson('/api/action/verify-status').catch((err) => ({ error: err.message }));
   state.loading = false;
   updateKpis();
   renderContent();
-}
-
-function requestBanner() {
-  if (!state.verification) return '';
-  if (state.verification.needsVerification) {
-    return `<div class="panel verify-panel">
-      <h2>${t('verify_title')}</h2>
-      <p class="muted" style="margin-bottom:14px">${t('verify_body')}</p>
-      <div class="row">
-        <button class="btn" onclick="openVerification()">${t('verify_open')}</button>
-        <button class="btn btn-muted" onclick="recheckVerification(this)">${t('verify_check')}</button>
-        <span class="badge badge-warn">${escapeHtml(state.verification.message || 'VALIDATION_REQUIRED')}</span>
-      </div>
-      ${state.verification.paidTier ? `<p class="muted small" style="margin-top:12px">${t('tier')}: ${escapeHtml(state.verification.paidTier)}${state.verification.currentTier ? ` · ${escapeHtml(state.verification.currentTier)}` : ''}</p>` : ''}
-    </div>`;
-  }
-  return '';
-}
-
-function noticeBanner() {
-  const notices = state.status?.notices || [];
-  if (!notices.length) return '';
-  return `<div class="panel notice-panel">
-    <h2>${t('policy_title')}</h2>
-    ${notices.map((n) => `<p class="small" style="margin-bottom:8px"><b>${escapeHtml(n.title || 'Notice')}</b> — ${escapeHtml(n.text)}</p>`).join('')}
-  </div>`;
 }
 
 function updateKpis() {
@@ -192,25 +200,59 @@ function updateKpis() {
   const worst = groups.reduce((min, g) => (min === null || g.remainingFraction < min ? g.remainingFraction : min), null);
   const summary = state.activity?.summary;
 
-  document.getElementById('kpiAccounts').textContent = String(accounts.length);
-  document.getElementById('kpiModels').textContent = String(enabled.length);
-  document.getElementById('kpiQuota').textContent = worst === null ? '—' : `${Math.round(worst * 100)}%`;
-  document.getElementById('kpiRequests').textContent = String(summary?.total ?? 0);
+  const kpiAcc = document.getElementById('kpiAccounts');
+  const kpiMod = document.getElementById('kpiModels');
+  const kpiQ = document.getElementById('kpiQuota');
+  const kpiReq = document.getElementById('kpiRequests');
+
+  if (kpiAcc) kpiAcc.textContent = String(accounts.length);
+  if (kpiMod) kpiMod.textContent = String(enabled.length);
+  if (kpiQ) kpiQ.textContent = worst === null ? '—' : `${Math.round(worst * 100)}%`;
+  if (kpiReq) kpiReq.textContent = String(summary?.total ?? 0);
 
   const badge = document.getElementById('gatewayStatusBadge');
-  if (state.verification?.needsVerification) {
-    badge.className = 'badge badge-warn';
-    badge.textContent = t('verification_badge');
-  } else if (state.status?.available) {
-    badge.className = 'badge badge-ok';
-    badge.textContent = t('plugin_connected');
-  } else {
-    badge.className = 'badge badge-fail';
-    badge.textContent = t('plugin_stale');
+  if (badge) {
+    if (state.verification?.needsVerification) {
+      badge.className = 'nc-band-badge is-warn';
+      badge.textContent = t('verification_badge');
+    } else if (state.status?.available) {
+      badge.className = 'nc-band-badge';
+      badge.textContent = t('plugin_connected');
+    } else {
+      badge.className = 'nc-band-badge is-fail';
+      badge.textContent = t('plugin_stale');
+    }
   }
 }
 
-/* ----------------------------- actions ----------------------------- */
+/* ----------------------------- Countdown Timer ----------------------------- */
+
+function resetText(iso) {
+  if (!iso) return t('reset_unknown');
+  const target = Date.parse(iso);
+  const diff = target - Date.now();
+  if (!Number.isFinite(diff)) return t('reset_unknown');
+  const targetDate = new Date(target);
+  const timeStr = targetDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (diff <= 0) return `${t('reset_in')} 0m (${timeStr})`;
+  const minutes = Math.round(diff / 60000);
+  const hours = Math.floor(minutes / 60);
+  const remMinutes = minutes % 60;
+  const isZh = (document.documentElement.getAttribute('data-lang') || 'en') === 'zh';
+  const duration = isZh
+    ? `${hours > 0 ? `${hours}小时` : ''}${remMinutes}分`
+    : `${hours > 0 ? `${hours}h ` : ''}${remMinutes}m`;
+  return `${t('reset_in')} ${duration} (${timeStr})`;
+}
+
+// Live timer tick
+setInterval(() => {
+  document.querySelectorAll('[data-reset-time]').forEach((el) => {
+    el.textContent = resetText(el.getAttribute('data-reset-time'));
+  });
+}, 15000);
+
+/* ----------------------------- UI Actions ----------------------------- */
 
 function openVerification() {
   const url = state.verification?.verificationUrl;
@@ -222,38 +264,120 @@ function openVerification() {
 }
 
 async function recheckVerification(btn) {
-  if (btn) btn.textContent = t('verify_checking');
+  if (btn) btn.disabled = true;
   state.verification = await getJson('/api/action/verify-status?force=1');
+  if (btn) btn.disabled = false;
   updateKpis();
   renderContent();
 }
 
-async function connectAccount(btn) {
-  if (btn) btn.disabled = true;
-  const data = await getJson('/api/action/oauth-start');
-  if (data.error) {
-    alert(data.error);
-    if (btn) btn.disabled = false;
+let activeOAuthUrl = '';
+
+async function startAddAccount() {
+  const res = await getJson('/api/action/oauth-start');
+  if (res.error) {
+    alert(res.error);
     return;
   }
-  window.open(data.url, '_blank', 'noopener');
-  const timer = setInterval(async () => {
-    await loadAll({ silent: true });
-    if ((state.status?.accounts || []).length > 0) clearInterval(timer);
-  }, 4000);
-  setTimeout(() => clearInterval(timer), 120000);
+  activeOAuthUrl = res.url;
+  showAddAccountModal();
+  window.open(res.url, '_blank', 'noopener');
+}
+
+function showAddAccountModal() {
+  let modal = document.getElementById('accountModal');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'accountModal';
+    modal.className = 'modal-backdrop';
+    document.body.appendChild(modal);
+  }
+  modal.innerHTML = `
+    <div class="modal-content">
+      <h2 style="font-family:var(--display); font-size:18px; margin-bottom:12px;">${t('add_modal_title')}</h2>
+      <p class="small muted" style="margin-bottom:8px;">${t('add_modal_step1')}</p>
+      <div style="margin-bottom:14px;">
+        <button class="btn small-btn" onclick="window.open('${activeOAuthUrl}', '_blank', 'noopener')">${t('add_modal_btn')}</button>
+      </div>
+      <p class="small muted" style="margin-bottom:8px;">${t('add_modal_step2')}</p>
+      <div class="form-col" style="margin-bottom:16px;">
+        <input type="text" id="pasteCallbackInput" placeholder="${escapeHtml(t('add_modal_paste_placeholder'))}">
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:8px;">
+        <button class="btn btn-muted small-btn" onclick="closeAddAccountModal()">${t('add_modal_close')}</button>
+        <button class="btn small-btn" id="exchangeBtn" onclick="submitCallbackUrl()">${t('add_modal_exchange_btn')}</button>
+      </div>
+    </div>
+  `;
+  modal.style.display = 'flex';
+}
+
+function closeAddAccountModal() {
+  const modal = document.getElementById('accountModal');
+  if (modal) modal.style.display = 'none';
+}
+
+async function submitCallbackUrl() {
+  const input = document.getElementById('pasteCallbackInput');
+  const btn = document.getElementById('exchangeBtn');
+  const val = input?.value.trim();
+  if (!val) {
+    input?.focus();
+    return;
+  }
+  btn.disabled = true;
+  const res = await getJson('/api/action/exchange-code', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url: val })
+  });
+  btn.disabled = false;
+  if (res.ok) {
+    alert(t('add_modal_success'));
+    closeAddAccountModal();
+    await loadAll();
+  } else {
+    alert(res.error || 'Failed to exchange token');
+  }
+}
+
+async function setActiveAccount(index) {
+  const res = await getJson('/api/action/set-active-account', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ index })
+  });
+  if (res.ok) {
+    await loadAll();
+  } else {
+    alert(res.error || 'Failed to set active account');
+  }
+}
+
+async function toggleAccountEnabled(email, enabled) {
+  const res = await getJson('/api/action/toggle-account', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, enabled })
+  });
+  if (res.ok) {
+    await loadAll();
+  } else {
+    alert(res.error || 'Failed to toggle account');
+  }
 }
 
 async function refreshCatalog(btn) {
   if (btn) btn.disabled = true;
-  if (btn) btn.textContent = '…';
-  const data = await getJson('/api/action/refresh-models', { method: 'POST' });
+  await getJson('/api/action/refresh-models', { method: 'POST' });
   if (btn) btn.disabled = false;
-  if (btn) btn.textContent = t('refresh_models');
-  if (data.error) {
-    alert(data.error);
-    return;
-  }
+  await loadAll({ silent: true });
+}
+
+async function refreshRateLimits(btn) {
+  if (btn) btn.disabled = true;
+  await getJson('/api/action/refresh-rate-limits', { method: 'POST' });
+  if (btn) btn.disabled = false;
   await loadAll({ silent: true });
 }
 
@@ -290,60 +414,47 @@ async function runCheck() {
   out.classList.toggle('is-error', !data.ok);
 
   if (data.usage) {
-    const input = data.usage.promptTokenCount ?? data.usage.input_tokens ?? '—';
-    const output = data.usage.candidatesTokenCount ?? data.usage.output_tokens ?? '—';
+    const input = data.usage.promptTokenCount ?? '—';
+    const output = data.usage.candidatesTokenCount ?? '—';
     meta.textContent = `${t('latency')}: ${data.ms ?? '—'} ms · ${t('tokens')}: ${input} → ${output}`;
   }
+  await loadAll({ silent: true });
+}
 
-  if (data.verificationUrl) {
-    state.verification = {
-      ...(state.verification || {}),
-      account: data.account,
-      needsVerification: true,
-      verificationUrl: data.verificationUrl,
-      message: data.error
-    };
-    updateKpis();
-    renderContent();
+async function saveSettings() {
+  const defaultModel = document.getElementById('setDefModel')?.value;
+  const temperature = parseFloat(document.getElementById('setTemp')?.value || '0.4');
+  const maxOutputTokens = parseInt(document.getElementById('setMaxTok')?.value || '2048', 10);
+  const saveBtn = document.getElementById('saveSettingsBtn');
+  if (saveBtn) saveBtn.disabled = true;
+
+  const res = await getJson('/api/action/settings', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ defaultModel, temperature, maxOutputTokens })
+  });
+  if (saveBtn) saveBtn.disabled = false;
+  if (res.ok) {
+    alert(t('settings_saved'));
+    await loadAll();
   }
-  await loadAll({ silent: true });
 }
 
-/* ----------------------------- charts ----------------------------- */
-
-function familyLabel(family) {
-  const key = family === 'claude'
-    ? 'family_claude'
-    : family === 'gemini-pro'
-      ? 'family_gemini_pro'
-      : family === 'gemini-flash'
-        ? 'family_gemini_flash'
-        : 'family_other';
-  return t(key);
+async function handleClearLogs() {
+  if (!confirm('Clear all dashboard activity logs?')) return;
+  await getJson('/api/action/clear-activity', { method: 'POST' });
+  alert(t('settings_cleared'));
+  await loadAll();
 }
 
-function rateGroupLabel(group) {
-  if (group.family === 'claude') return t('family_claude');
-  if (group.modelId && group.displayName) return group.displayName;
-  return familyLabel(group.family);
-}
+/* ----------------------------- NovaMini Visual Charts ----------------------------- */
 
-async function refreshRateLimits(btn) {
-  if (btn) { btn.disabled = true; btn.textContent = '…'; }
-  const data = await getJson('/api/action/refresh-rate-limits', { method: 'POST' });
-  if (btn) { btn.disabled = false; btn.textContent = t('gateway_refresh'); }
-  if (data.error) { alert(data.error); return; }
-  await loadAll({ silent: true });
-}
-
-function resetText(iso) {
-  if (!iso) return t('reset_unknown');
-  const diff = Date.parse(iso) - Date.now();
-  if (!Number.isFinite(diff)) return t('reset_unknown');
-  if (diff <= 0) return t('reset_in') + ' 0m';
-  const minutes = Math.round(diff / 60000);
-  const hours = Math.floor(minutes / 60);
-  return `${t('reset_in')} ${hours > 0 ? `${hours}j ` : ''}${minutes % 60}m`;
+function rateGroupLabel(g) {
+  if (g.modelId) return g.displayName || g.modelId;
+  if (g.family === 'claude') return t('family_claude');
+  if (g.family === 'gemini-pro') return t('family_gemini_pro');
+  if (g.family === 'gemini-flash') return t('family_gemini_flash');
+  return t('family_other');
 }
 
 function renderRateChart() {
@@ -365,11 +476,11 @@ function renderRateChart() {
       labels: groups.map(rateGroupLabel),
       datasets: [{
         label: t('quota'),
-        data: groups.map((g) => Math.round((g.remainingFraction ?? 0) * 100)),
+        data: groups.map((g) => Math.round((g.remainingFraction ?? 1) * 100)),
         backgroundColor: primary,
-        hoverBackgroundColor: primary,
+        hoverBackgroundColor: '#8b6ad8',
         borderRadius: 8,
-        barThickness: 26
+        barThickness: 22
       }]
     },
     options: {
@@ -377,7 +488,7 @@ function renderRateChart() {
       responsive: true,
       maintainAspectRatio: false,
       scales: {
-        x: { beginAtZero: true, max: 100, grid: { color: 'rgba(128,128,128,0.15)' }, ticks: { color: ink, callback: (v) => `${v}%` } },
+        x: { beginAtZero: true, max: 100, grid: { color: 'rgba(128,128,128,0.12)' }, ticks: { color: ink, callback: (v) => `${v}%` } },
         y: { grid: { display: false }, ticks: { color: ink } }
       },
       plugins: {
@@ -390,9 +501,14 @@ function renderRateChart() {
       }
     }
   });
+
   const legend = document.getElementById('rateLegend');
   if (legend) {
-    legend.innerHTML = groups.map((g) => `<div class="legend-row"><span>${escapeHtml(rateGroupLabel(g))} · ${t('request_count')}: ${g.modelCount}</span><span class="muted">${resetText(g.resetTime)}</span></div>`).join('');
+    legend.innerHTML = groups.map((g) => `
+      <div class="legend-row">
+        <span><b>${escapeHtml(rateGroupLabel(g))}</b></span>
+        <span class="muted small" data-reset-time="${g.resetTime || ''}">${resetText(g.resetTime)}</span>
+      </div>`).join('');
   }
 }
 
@@ -407,75 +523,123 @@ function renderUsageChart() {
   if (state.charts.usage) state.charts.usage.destroy();
   const styles = getComputedStyle(document.documentElement);
   const ink = styles.getPropertyValue('--text-muted').trim() || '#77707f';
-  const accent = styles.getPropertyValue('--accent').trim() || '#ede7fb';
-  const primary = styles.getPropertyValue('--primary').trim() || '#6c4dbb';
 
-  const labels = summary.byModel.map((row) => row.model);
-  const counts = summary.byModel.map((row) => row.count);
-  const chartColors = labels.map((_, index) => index % 2 ? '#d18ac9' : primary);
+  // Area Chart with smooth gradient fill
+  const ctx = canvas.getContext('2d');
+  const gradient = ctx.createLinearGradient(0, 0, 0, 240);
+  gradient.addColorStop(0, 'rgba(139, 106, 216, 0.42)');
+  gradient.addColorStop(1, 'rgba(139, 106, 216, 0.02)');
+
+  const labels = summary.byModel.map((r) => r.model);
+  const data = summary.byModel.map((r) => r.count);
 
   state.charts.usage = new Chart(canvas, {
-    type: 'bar',
+    type: 'line',
     data: {
       labels,
       datasets: [{
         label: t('request_count'),
-        data: counts,
-        backgroundColor: chartColors,
-        borderColor: accent,
-        borderWidth: 1,
-        borderRadius: 6,
-        maxBarThickness: 38
+        data,
+        borderColor: '#8b6ad8',
+        backgroundColor: gradient,
+        borderWidth: 2.5,
+        tension: 0.38,
+        fill: true,
+        pointBackgroundColor: '#8b6ad8',
+        pointBorderColor: '#ffffff',
+        pointRadius: 4,
+        pointHoverRadius: 6
       }]
     },
     options: {
       responsive: true,
       maintainAspectRatio: false,
       scales: {
-        x: { grid: { display: false }, ticks: { color: ink, maxRotation: 40, minRotation: 0, autoSkip: false } },
-        y: { beginAtZero: true, grid: { color: 'rgba(128,128,128,0.15)' }, ticks: { color: ink, precision: 0 } }
+        x: { grid: { display: false }, ticks: { color: ink, maxRotation: 35, minRotation: 0, autoSkip: false } },
+        y: { beginAtZero: true, grid: { color: 'rgba(128,128,128,0.12)' }, ticks: { color: ink, precision: 0 } }
       },
       plugins: { legend: { display: false } }
     }
   });
+
   const usageStats = document.querySelector('.usage-stats');
   if (usageStats) {
-    usageStats.innerHTML = `<div><span class="muted small">${t('request_count')}</span><b>${summary.total}</b></div><div><span class="muted small">${t('token_count')}</span><b>${Number(summary.totalTokens || 0).toLocaleString()}</b></div><div><span class="muted small">${t('ok')}</span><b>${summary.ok}</b></div><div><span class="muted small">${t('fail')}</span><b>${summary.fail}</b></div>`;
+    usageStats.innerHTML = `
+      <div><span class="muted small">${t('request_count')}</span><b>${summary.total}</b></div>
+      <div><span class="muted small">${t('token_count')}</span><b>${Number(summary.totalTokens || 0).toLocaleString()}</b></div>
+      <div><span class="muted small">${t('ok')}</span><b>${summary.ok}</b></div>
+      <div><span class="muted small">${t('fail')}</span><b>${summary.fail}</b></div>`;
   }
 }
 
-/* ----------------------------- render ----------------------------- */
+/* ----------------------------- View Renderers ----------------------------- */
 
-function accountRows(accounts) {
-  if (!accounts.length) return `<tr><td colspan="4" class="muted">${t('no_accounts')}</td></tr>`;
-  return accounts.map((a) => `<tr>
-      <td><b>${escapeHtml(a.email || 'unknown')}</b></td>
-      <td><span class="badge ${a.enabled ? 'badge-ok' : 'badge-fail'}">${a.enabled ? t('enabled') : t('disabled')}</span></td>
-      <td><code>${escapeHtml(a.projectId || '—')}</code></td>
-      <td><button class="btn btn-muted" onclick="recheckVerification(this)">${t('verify_check')}</button></td>
-    </tr>`).join('');
+function requestBanner() {
+  if (!state.verification) return '';
+  if (state.verification.needsVerification) {
+    return `<div class="panel verify-panel">
+      <h2>${t('verify_title')}</h2>
+      <p class="muted small" style="margin-bottom:14px">${t('verify_body')}</p>
+      <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+        <button class="btn small-btn" onclick="openVerification()">${t('verify_open')}</button>
+        <button class="btn btn-muted small-btn" onclick="recheckVerification(this)">${t('verify_check')}</button>
+        <span class="badge badge-warn">${escapeHtml(state.verification.message || 'VALIDATION_REQUIRED')}</span>
+      </div>
+    </div>`;
+  }
+  return '';
+}
+
+function noticeBanner() {
+  const notices = state.status?.notices || [];
+  if (!notices.length) return '';
+  return `<div class="panel notice-panel">
+    <h2>${t('policy_title')}</h2>
+    ${notices.map((n) => `<p class="small" style="margin-bottom:8px"><b>${escapeHtml(n.title || 'Notice')}</b> — ${escapeHtml(n.text)}</p>`).join('')}
+  </div>`;
 }
 
 function quotaCell(model) {
   if (model.quotaPercent === null || model.quotaPercent === undefined) {
-    return `<span class="badge badge-warn">${model.disabled ? t('disabled_tag') : '—'}</span>`;
+    return `<span class="badge badge-soft">${model.disabled ? t('disabled_tag') : 'Pro Plan'}</span>`;
   }
   const tone = model.quotaPercent > 50 ? 'ok' : model.quotaPercent > 15 ? 'warn' : 'fail';
   return `<div class="quota-cell"><div class="quota-track"><div class="quota-fill tone-${tone}" style="width:${model.quotaPercent}%"></div></div><span>${model.quotaPercent}%</span></div>`;
 }
 
+function accountRows(accounts) {
+  if (!accounts.length) return `<tr><td colspan="5" class="muted">${t('no_accounts')}</td></tr>`;
+  const activeIdx = state.status?.activeIndex ?? 0;
+  return accounts.map((a, i) => {
+    const isActive = i === activeIdx;
+    return `<tr>
+      <td><b>${escapeHtml(a.email || 'unknown')}</b> ${isActive ? `<span class="badge badge-ok">${t('active_badge')}</span>` : ''}</td>
+      <td><span class="badge ${a.enabled ? 'badge-ok' : 'badge-fail'}">${a.enabled ? t('enabled') : t('disabled')}</span></td>
+      <td><code>${escapeHtml(a.projectId || 'aicode-consumers')}</code></td>
+      <td>
+        ${!isActive ? `<button class="btn btn-muted small-btn" onclick="setActiveAccount(${i})">${t('set_active')}</button>` : ''}
+        <button class="btn btn-muted small-btn" onclick="toggleAccountEnabled('${a.email}', ${!a.enabled})">${a.enabled ? 'Disable' : 'Enable'}</button>
+      </td>
+    </tr>`;
+  }).join('');
+}
+
 function renderOverview() {
   const groups = state.status?.quotaGroups || [];
   const allFull = groups.length > 0 && groups.every((g) => (g.remainingFraction ?? 0) >= 0.999);
-  const rateHint = groups.length
-    ? `<p class="muted small" style="margin-top:10px">${allFull ? t('rate_all_full') : t('rate_partial')}</p>`
-    : '';
+  const rateHint = groups.length ? `<p class="muted small" style="margin-top:10px">${allFull ? t('rate_all_full') : t('rate_partial')}</p>` : '';
   return `
     ${requestBanner()}
     ${noticeBanner()}
     <div class="grid-2">
       <div class="panel">
-        <h2 class="with-sub"><span>${t('rate_title')}</span><div class="panel-actions"><button class="btn btn-muted small-btn" onclick="refreshCatalog(this)">${t('refresh_models')}</button><button class="btn btn-muted small-btn" onclick="refreshRateLimits(this)">${t('gateway_refresh')}</button></div></h2>
+        <h2 class="with-sub">
+          <span>${t('rate_title')}</span>
+          <div class="panel-actions">
+            <button class="btn btn-muted small-btn" onclick="refreshCatalog(this)">${t('refresh_models')}</button>
+            <button class="btn btn-muted small-btn" onclick="refreshRateLimits(this)">${t('gateway_refresh')}</button>
+          </div>
+        </h2>
         <p class="muted small" style="margin-bottom:12px">${t('rate_sub')}</p>
         <div class="chart-wrap"><canvas id="rateChart"></canvas></div>
         <div id="rateLegend" class="legend"></div>
@@ -496,8 +660,10 @@ function renderOverview() {
     </div>
     <div class="panel">
       <h2>${t('accounts_summary')}</h2>
-      <table><thead><tr><th>${t('email')}</th><th>${t('status')}</th><th>${t('project')}</th><th>${t('action')}</th></tr></thead>
-      <tbody>${accountRows(state.status?.accounts || [])}</tbody></table>
+      <div class="table-scroll"><table>
+        <thead><tr><th>${t('email')}</th><th>${t('status')}</th><th>${t('project')}</th><th>${t('action')}</th></tr></thead>
+        <tbody>${accountRows(state.status?.accounts || [])}</tbody>
+      </table></div>
     </div>`;
 }
 
@@ -505,41 +671,40 @@ function renderAccounts() {
   return `
     ${requestBanner()}
     <div class="panel">
-      <h2 class="with-sub"><span>${t('accounts_title')}</span><button class="btn" onclick="connectAccount(this)">${t('add_account')}</button></h2>
-      <div class="notice-panel-inline">${t('credential_note')}</div>
-      <table><thead><tr><th>${t('email')}</th><th>${t('status')}</th><th>${t('project')}</th><th>${t('action')}</th></tr></thead>
-      <tbody>${accountRows(state.status?.accounts || [])}</tbody></table>
-    </div>
-    <div class="panel">
-      <h2>${t('tier')}</h2>
-      <div class="kv">
-        <div><span class="muted">${t('tier')}</span><b>${escapeHtml(state.verification?.paidTier || '—')}</b></div>
-        <div><span class="muted">${t('status')}</span><b>${state.verification?.needsVerification ? 'VALIDATION_REQUIRED' : t('verified_ok')}</b></div>
-        <div><span class="muted">${t('project')}</span><b>${escapeHtml(state.verification?.projectId || '—')}</b></div>
-      </div>
+      <h2 class="with-sub">
+        <span>${t('accounts_title')}</span>
+        <button class="btn small-btn" onclick="startAddAccount()">${t('add_account')}</button>
+      </h2>
+      <div class="notice-panel-inline">Accounts registered in the OpenCode Antigravity Vault. The active primary account is used for outbound generation. Multi-account requests rotate automatically via the hybrid algorithm.</div>
+      <div class="table-scroll"><table>
+        <thead><tr><th>${t('email')}</th><th>${t('status')}</th><th>${t('project')}</th><th>${t('action')}</th></tr></thead>
+        <tbody>${accountRows(state.status?.accounts || [])}</tbody>
+      </table></div>
     </div>`;
 }
 
 function renderModels() {
   const models = state.status?.models || [];
   const argon = models.find((m) => m.id === 'gemini-4-argon-disabled');
-  const aliasModels = models.filter((m) => m.legacyModelId);
-  const rows = models.map((m) => `<tr class="${m.disabled ? 'row-disabled' : ''}">
-      <td><b>${escapeHtml(m.displayName)}</b>${m.legacyModelId ? `<span class="badge badge-warn" title="${escapeHtml(t('model_alias_note'))}">legacy id</span>` : ''}<br><code class="tiny">${escapeHtml(m.id)}</code></td>
+  const rows = models.map((m) => `
+    <tr class="${m.disabled ? 'row-disabled' : ''}">
+      <td><b>${escapeHtml(m.displayName)}</b><br><code class="tiny">${escapeHtml(m.id)}</code></td>
       <td><span class="badge badge-soft">${escapeHtml(familyLabel(m.family))}</span></td>
       <td>${m.maxTokens ? Number(m.maxTokens).toLocaleString() : '—'}</td>
       <td>${m.maxOutputTokens ? Number(m.maxOutputTokens).toLocaleString() : '—'}</td>
       <td>${quotaCell(m)}</td>
-      <td class="small">${m.resetTime ? resetText(m.resetTime) : '—'}</td>
+      <td class="small" data-reset-time="${m.resetTime || ''}">${m.resetTime ? resetText(m.resetTime) : '—'}</td>
       <td class="small">${m.notice ? `<span class="dot" title="${escapeHtml(m.notice)}">!</span>` : ''}</td>
     </tr>`).join('');
 
   return `
     ${noticeBanner()}
     ${argon ? `<div class="notice-panel-inline">${t('argon_notice')}</div>` : ''}
-    ${aliasModels.length ? `<div class="notice-panel-inline">${t('model_alias_note')}</div>` : ''}
     <div class="panel">
-      <h2 class="with-sub"><span>${t('model_catalog')} · ${models.filter((m) => !m.disabled).length}</span><button class="btn btn-muted small-btn" onclick="refreshCatalog(this)">${t('refresh_models')}</button></h2>
+      <h2 class="with-sub">
+        <span>${t('model_catalog')} · ${models.filter((m) => !m.disabled).length}</span>
+        <button class="btn btn-muted small-btn" onclick="refreshCatalog(this)">${t('refresh_models')}</button>
+      </h2>
       <div class="table-scroll"><table>
         <thead><tr><th>${t('model_id')}</th><th>${t('family')}</th><th>${t('max_tokens')}</th><th>${t('output_tokens')}</th><th>${t('quota')}</th><th>${t('reset')}</th><th>${t('note')}</th></tr></thead>
         <tbody>${rows || `<tr><td colspan="7" class="muted">${t('rate_empty')}</td></tr>`}</tbody>
@@ -549,19 +714,20 @@ function renderModels() {
 
 function renderPlayground() {
   const allModels = state.status?.models || [];
-  const models = allModels.filter((m) => !m.disabled && m.selectable !== false);
-  const argon = allModels.find((m) => m.id === 'gemini-4-argon-disabled');
+  const models = allModels.filter((m) => !m.disabled);
   return `
     ${requestBanner()}
-    ${argon ? `<div class="notice-panel-inline">${t('argon_notice')}</div>` : ''}
     <div class="panel">
-      <h2 class="with-sub"><span>${t('playground_title')}</span><button class="btn btn-muted small-btn" onclick="refreshCatalog(this)">${t('refresh_models')}</button></h2>
+      <h2 class="with-sub">
+        <span>${t('playground_title')}</span>
+        <button class="btn btn-muted small-btn" onclick="refreshCatalog(this)">${t('refresh_models')}</button>
+      </h2>
       <div class="notice-panel-inline">${t('quota_warning')}</div>
       <div class="form-col">
         <label for="pgModel">${t('target_model')}</label>
-        <select id="pgModel">${models.map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.displayName)} · ${escapeHtml(m.id)}</option>`).join('')}</select>
+        <select id="pgModel">${models.map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.displayName)} (${escapeHtml(m.id)})</option>`).join('')}</select>
         <label for="pgPrompt">${t('prompt')}</label>
-        <textarea id="pgPrompt" rows="3">Balas satu kata: OK</textarea>
+        <textarea id="pgPrompt" rows="3">Reply with one word: OK</textarea>
         <label class="check"><input type="checkbox" id="pgConsent"> ${t('consent')}</label>
         <div><button class="btn" id="pgRun" onclick="runCheck()">${t('send_test')}</button></div>
       </div>
@@ -573,31 +739,73 @@ function renderPlayground() {
 function renderActivity() {
   const entries = state.activity?.entries || [];
   const rows = entries.map((e) => `<tr>
-      <td class="small">${escapeHtml(new Date(e.at).toLocaleString())}</td>
-      <td>${escapeHtml(e.kind)}${e.model ? ` · <code class="tiny">${escapeHtml(e.model)}</code>` : ''}</td>
-      <td><span class="badge ${e.ok ? 'badge-ok' : 'badge-fail'}">${e.ok ? t('ok') : t('fail')}</span>${e.status ? ` <span class="muted small">${e.status}</span>` : ''}</td>
-      <td class="small">${e.ms !== null && e.ms !== undefined ? `${e.ms} ms` : '—'}${e.totalTokens ? `<br>${t('token_count')}: ${Number(e.totalTokens).toLocaleString()}` : ''}${e.error ? `<br><span class="muted tiny">${escapeHtml(e.error)}</span>` : ''}</td>
-    </tr>`).join('');
+    <td class="small">${escapeHtml(new Date(e.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }))}</td>
+    <td>${escapeHtml(e.kind)}${e.model ? ` · <code class="tiny">${escapeHtml(e.model)}</code>` : ''}</td>
+    <td><span class="badge ${e.ok ? 'badge-ok' : 'badge-fail'}">${e.ok ? t('ok') : t('fail')}</span>${e.status ? ` <span class="muted small">${e.status}</span>` : ''}</td>
+    <td class="small">${e.ms !== null && e.ms !== undefined ? `${e.ms} ms` : '—'}${e.error ? `<br><span class="muted tiny">${escapeHtml(e.error)}</span>` : ''}</td>
+  </tr>`).join('');
+
   return `<div class="panel">
-      <h2>${t('activity_title')}</h2>
-      <p class="muted small" style="margin-bottom:12px">${t('activity_note')}</p>
-      <div class="table-scroll"><table><thead><tr><th>${t('time')}</th><th>${t('event')}</th><th>${t('result')}</th><th>${t('latency')}</th></tr></thead>
-      <tbody>${rows || `<tr><td colspan="4" class="muted">${t('usage_empty')}</td></tr>`}</tbody></table></div>
-    </div>`;
+    <h2 class="with-sub">
+      <span>${t('activity_title')}</span>
+      <button class="btn btn-muted small-btn" onclick="handleClearLogs()">${t('settings_clear_logs')}</button>
+    </h2>
+    <p class="muted small" style="margin-bottom:14px">${t('activity_note')}</p>
+    <div class="table-scroll"><table>
+      <thead><tr><th>${t('time')}</th><th>${t('event')}</th><th>${t('result')}</th><th>${t('latency')}</th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="4" class="muted">${t('usage_empty')}</td></tr>`}</tbody>
+    </table></div>
+  </div>`;
 }
 
 function renderSettings() {
-  return `<div class="panel">
+  const accounts = state.status?.accounts || [];
+  const models = (state.status?.models || []).filter((m) => !m.disabled);
+  const defModel = state.settings?.defaultModel || 'gemini-3.8-flash-high';
+  const temp = state.settings?.temperature ?? 0.4;
+  const maxTok = state.settings?.maxOutputTokens ?? 2048;
+
+  return `
+    <div class="panel">
       <h2>${t('settings_title')}</h2>
-      <div class="kv">
+      <div class="kv" style="margin-bottom:20px;">
         <div><span class="muted">${t('app_name')}</span><b>novagravity</b></div>
         <div><span class="muted">${t('local_binding')}</span><b>127.0.0.1:7155</b></div>
-        <div><span class="muted">${t('integration')}</span><b>official plugin bridge</b></div>
-        <div><span class="muted">${t('plugin')}</span><b>opencode-antigravity-auth</b></div>
+        <div><span class="muted">${t('integration')}</span><b>opencode-antigravity-auth v2.1.2</b></div>
         <div><span class="muted">${t('gateway')}</span><b>daily-cloudcode-pa.googleapis.com</b></div>
-        <div><span class="muted">${t('credential')}</span><b>plugin package</b></div>
       </div>
-      <p class="muted small" style="margin-top:14px">${t('credential_note')}</p>
+
+      <div style="border-top:1px solid var(--border); padding-top:20px;">
+        <h3 style="font-family:var(--display); font-size:15px; margin-bottom:14px;">Operational Preferences</h3>
+        
+        <div class="form-col">
+          <label>${t('settings_primary_acc')}</label>
+          <select id="setPrimAcc" onchange="setActiveAccount(this.selectedIndex)">
+            ${accounts.map((a, i) => `<option value="${i}" ${i === (state.status?.activeIndex ?? 0) ? 'selected' : ''}>${a.email} (${a.enabled ? 'Active' : 'Disabled'})</option>`).join('')}
+          </select>
+
+          <label>${t('settings_default_model')}</label>
+          <select id="setDefModel">
+            ${models.map((m) => `<option value="${m.id}" ${m.id === defModel ? 'selected' : ''}>${m.displayName} (${m.id})</option>`).join('')}
+          </select>
+
+          <label>${t('settings_temp')}: <span id="tempVal">${temp}</span></label>
+          <input type="range" id="setTemp" min="0" max="1" step="0.05" value="${temp}" oninput="document.getElementById('tempVal').textContent = this.value">
+
+          <label>${t('settings_max_tokens')}</label>
+          <select id="setMaxTok">
+            <option value="1024" ${maxTok === 1024 ? 'selected' : ''}>1,024 tokens</option>
+            <option value="2048" ${maxTok === 2048 ? 'selected' : ''}>2,048 tokens</option>
+            <option value="4096" ${maxTok === 4096 ? 'selected' : ''}>4,096 tokens</option>
+            <option value="8192" ${maxTok === 8192 ? 'selected' : ''}>8,192 tokens</option>
+          </select>
+
+          <div style="display:flex; gap:10px; margin-top:8px;">
+            <button class="btn" id="saveSettingsBtn" onclick="saveSettings()">${t('settings_save_btn')}</button>
+            <button class="btn btn-muted" onclick="handleClearLogs()">${t('settings_clear_logs')}</button>
+          </div>
+        </div>
+      </div>
     </div>`;
 }
 
@@ -624,9 +832,8 @@ function renderContent() {
 function switchPage(page) {
   if (!PAGE_IDS.includes(page)) return;
   state.page = page;
-  document.getElementById('pageTitle').textContent = t(page);
   document.querySelectorAll('#nav button').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.page === page);
+    btn.classList.toggle('on', btn.dataset.page === page);
   });
   renderContent();
 }

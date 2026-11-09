@@ -21,7 +21,9 @@ const SAFE_KEYS = new Set([
   'activeIndexByFamily',
   'projectId',
   'quotaGroups',
-  'notices'
+  'notices',
+  'maxTokens',
+  'maxOutputTokens'
 ]);
 
 function isSecretKey(key) {

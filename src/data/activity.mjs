@@ -21,6 +21,14 @@ export async function readActivity(limit = 100) {
   }
 }
 
+export async function clearActivity() {
+  writeQueue = writeQueue.then(async () => {
+    await fs.writeFile(FILE, JSON.stringify([], null, 2), 'utf-8');
+    return [];
+  }).catch(() => []);
+  return writeQueue;
+}
+
 export function appendActivity(entry) {
   const record = {
     at: new Date().toISOString(),

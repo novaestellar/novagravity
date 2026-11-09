@@ -10,7 +10,13 @@
   <script src="assets/chart.umd.min.js"></script>
   <script>
     (function () {
-      document.documentElement.setAttribute('data-theme', localStorage.getItem('novagravity_theme') || 'dark');
+      const theme = localStorage.getItem('novagravity_theme') || 'dark';
+      document.documentElement.setAttribute('data-theme', theme);
+      if (theme === 'dark') {
+        document.documentElement.classList.add('dark');
+      } else {
+        document.documentElement.classList.remove('dark');
+      }
       const savedLang = localStorage.getItem('novagravity_lang');
       const lang = (savedLang === 'zh' || savedLang === 'en') ? savedLang : 'en';
       document.documentElement.setAttribute('data-lang', lang);
@@ -18,60 +24,112 @@
   </script>
 </head>
 <body>
-  <div id="app">
-    <aside class="sidebar">
-      <div class="brand-row">
-        <img src="assets/brand/icon-64.png" alt="novagravity" width="32" height="32">
-        <span class="brand-name">novagravity</span>
+  <div id="app" class="min-h-screen">
+    <!-- Top Brand Band (Exact NovaMini style) -->
+    <header class="nc-band">
+      <div class="nc-band-inner">
+        <div class="nc-brand">
+          <span class="nc-mark">
+            <img src="logo.png" alt="" width="34" height="34">
+          </span>
+          <span class="min-w-0">
+            <span class="nc-title">novagravity</span>
+            <span class="nc-sub">Google Antigravity &amp; Gemini Operations Hub</span>
+          </span>
+        </div>
+
+        <div class="nc-band-right">
+          <span id="gatewayStatusBadge" class="nc-band-badge">plugin connected</span>
+          
+          <!-- Sun/Moon Theme Toggle (Exact NovaMini icon style) -->
+          <button type="button" class="nc-band-pill" id="themeBtn" onclick="toggleTheme()" aria-label="Appearance" title="Toggle dark/light mode">
+            <span id="themeIcon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="theme-sun"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
+            </span>
+          </button>
+
+          <!-- Language Selector -->
+          <button type="button" class="nc-band-pill" id="langBtn" onclick="cycleLang()" aria-label="Language">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 8 6 6"></path><path d="m4 14 6-6 2-3"></path><path d="M2 5h12"></path><path d="M7 2h1"></path><path d="m22 22-5-10-5 10"></path><path d="M14 18h6"></path></svg>
+            <span id="langText">EN</span>
+          </button>
+
+          <!-- Refresh Button -->
+          <button type="button" class="nc-band-pill" id="refreshBtn" onclick="loadAll()" title="Refresh data">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"></path><path d="M21 3v5h-5"></path><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"></path><path d="M8 16H3v5"></path></svg>
+            <span data-i18n="refresh">Refresh</span>
+          </button>
+        </div>
       </div>
-      <nav id="nav">
-        <button data-page="overview" class="active" onclick="switchPage('overview')"><span data-i18n="nav_overview">overview</span></button>
-        <button data-page="accounts" onclick="switchPage('accounts')"><span data-i18n="nav_accounts">accounts</span></button>
-        <button data-page="models" onclick="switchPage('models')"><span data-i18n="nav_models">models &amp; quotas</span></button>
-        <button data-page="playground" onclick="switchPage('playground')"><span data-i18n="nav_playground">model check</span></button>
-        <button data-page="activity" onclick="switchPage('activity')"><span data-i18n="nav_activity">activity</span></button>
-        <button data-page="settings" onclick="switchPage('settings')"><span data-i18n="nav_settings">settings</span></button>
-      </nav>
-    </aside>
+    </header>
 
-    <div class="content">
-      <header class="topbar">
-        <div class="page-title" id="pageTitle">overview</div>
-        <div class="topbar-actions">
-          <span id="gatewayStatusBadge" class="badge badge-ok">plugin connected</span>
-          <button class="nav-ctrl-btn" id="langBtn" onclick="cycleLang()">EN / 中文</button>
-          <button class="nav-ctrl-btn" id="themeBtn" onclick="toggleTheme()">🌓 theme</button>
-          <button class="btn btn-muted" id="refreshBtn" onclick="loadAll()">↻ refresh</button>
+    <!-- Horizontal Top Navigation with Pill Tabs (Exact NovaMini style) -->
+    <nav class="nc-nav" id="nav" aria-label="Navigation">
+      <button data-page="overview" class="nc-tab on" onclick="switchPage('overview')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="7" height="9" x="3" y="3" rx="1"></rect><rect width="7" height="5" x="14" y="3" rx="1"></rect><rect width="7" height="9" x="14" y="12" rx="1"></rect><rect width="7" height="5" x="3" y="16" rx="1"></rect></svg>
+        <span data-i18n="nav_overview">overview</span>
+      </button>
+      <button data-page="accounts" class="nc-tab" onclick="switchPage('accounts')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+        <span data-i18n="nav_accounts">accounts</span>
+      </button>
+      <button data-page="models" class="nc-tab" onclick="switchPage('models')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"></path><path d="m3.3 7 8.7 5 8.7-5"></path><path d="M12 22V12"></path></svg>
+        <span data-i18n="nav_models">models &amp; quotas</span>
+      </button>
+      <button data-page="playground" class="nc-tab" onclick="switchPage('playground')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"></path></svg>
+        <span data-i18n="nav_playground">model check</span>
+      </button>
+      <button data-page="activity" class="nc-tab" onclick="switchPage('activity')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12h5l3 8 4-16 3 8h5"></path></svg>
+        <span data-i18n="nav_activity">activity</span>
+      </button>
+      <button data-page="settings" class="nc-tab" onclick="switchPage('settings')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+        <span data-i18n="nav_settings">settings</span>
+      </button>
+    </nav>
+
+    <!-- Main Container -->
+    <main class="nc-main">
+      <div class="kpi-row">
+        <div class="kpi">
+          <div class="kpi-header">
+            <span class="label" data-i18n="kpi_accounts">accounts in pool</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="kpi-icon"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle></svg>
+          </div>
+          <div class="value" id="kpiAccounts">2</div>
+          <div class="sub" data-i18n="kpi_accounts_sub">opencode antigravity vault</div>
         </div>
-      </header>
-
-      <main>
-        <div class="kpi-row">
-          <div class="kpi">
-            <div class="label" data-i18n="kpi_accounts">accounts in pool</div>
-            <div class="value" id="kpiAccounts">—</div>
-            <div class="sub" data-i18n="kpi_accounts_sub">opencode antigravity vault</div>
+        <div class="kpi">
+          <div class="kpi-header">
+            <span class="label" data-i18n="kpi_models">active models</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="kpi-icon"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"></path></svg>
           </div>
-          <div class="kpi">
-            <div class="label" data-i18n="kpi_models">active models</div>
-            <div class="value" id="kpiModels">—</div>
-            <div class="sub" data-i18n="kpi_models_sub">google cloud code gateway catalog</div>
-          </div>
-          <div class="kpi">
-            <div class="label" data-i18n="kpi_quota">lowest remaining quota</div>
-            <div class="value" id="kpiQuota">—</div>
-            <div class="sub" data-i18n="kpi_quota_sub">model family rate limit</div>
-          </div>
-          <div class="kpi">
-            <div class="label" data-i18n="kpi_requests">model checks today</div>
-            <div class="value" id="kpiRequests">0</div>
-            <div class="sub" data-i18n="kpi_requests_sub">real requests from this dashboard</div>
-          </div>
+          <div class="value" id="kpiModels">14</div>
+          <div class="sub" data-i18n="kpi_models_sub">google cloud code gateway catalog</div>
         </div>
+        <div class="kpi">
+          <div class="kpi-header">
+            <span class="label" data-i18n="kpi_quota">lowest remaining quota</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="kpi-icon"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>
+          </div>
+          <div class="value" id="kpiQuota">99%</div>
+          <div class="sub" data-i18n="kpi_quota_sub">model family rate limit</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-header">
+            <span class="label" data-i18n="kpi_requests">model checks today</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="kpi-icon"><path d="M2 12h5l3 8 4-16 3 8h5"></path></svg>
+          </div>
+          <div class="value" id="kpiRequests">8</div>
+          <div class="sub" data-i18n="kpi_requests_sub">real requests from this dashboard</div>
+        </div>
+      </div>
 
-        <div id="pageContent"></div>
-      </main>
-    </div>
+      <div id="pageContent"></div>
+    </main>
   </div>
 
   <script src="assets/app.js"></script>

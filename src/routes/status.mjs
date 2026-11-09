@@ -11,7 +11,15 @@ const SECRET_PATTERNS = [
 ];
 
 function isSecretKey(key) {
-  if (key === 'addedAt' || key === 'lastUsed' || key === 'activeIndex' || key === 'activeIndexByFamily' || key === 'projectId') {
+  if (
+    key === 'addedAt' ||
+    key === 'lastUsed' ||
+    key === 'activeIndex' ||
+    key === 'activeIndexByFamily' ||
+    key === 'projectId' ||
+    key === 'maxTokens' ||
+    key === 'maxOutputTokens'
+  ) {
     return false;
   }
   return SECRET_PATTERNS.some((pattern) => pattern.test(key));

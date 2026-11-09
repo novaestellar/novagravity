@@ -16,11 +16,31 @@ import {
   requestChat,
   activeAccount
 } from '../data/antigravity.mjs';
-import { appendActivity, readActivity, summarizeActivity } from '../data/activity.mjs';
+import { appendActivity, readActivity, summarizeActivity, clearActivity } from '../data/activity.mjs';
 
 const CONFIG_DIR = path.join(os.homedir(), '.config', 'opencode');
 const VAULT_FILE = path.join(CONFIG_DIR, 'antigravity-accounts.json');
 const MODELS_CACHE = path.resolve('src/data/models-cache.json');
+const SETTINGS_FILE = path.resolve('src/data/settings.json');
+
+async function readSettings() {
+  try {
+    const raw = await fs.readFile(SETTINGS_FILE, 'utf-8');
+    return JSON.parse(raw);
+  } catch {
+    return {
+      defaultModel: 'gemini-3.8-flash-high',
+      temperature: 0.4,
+      maxOutputTokens: 2048,
+      rotationStrategy: 'hybrid',
+      autoSyncInterval: 30
+    };
+  }
+}
+
+async function writeSettings(settings) {
+  await fs.writeFile(SETTINGS_FILE, JSON.stringify(settings, null, 2), 'utf-8');
+}
 
 /* ----------------------------- helpers ----------------------------- */
 
@@ -256,21 +276,27 @@ async function handleOAuthCallback(req, res) {
 }
 
 async function ensureOAuthListener() {
-  if (oauthServer) return;
-  oauthServer = http.createServer((req, res) => {
-    const url = new URL(req.url, `http://127.0.0.1:${OAUTH_PORT}`);
-    if (url.pathname === '/oauth-callback') {
-      handleOAuthCallback(req, res);
-      return;
-    }
-    res.writeHead(404, { 'Content-Type': 'text/plain' });
-    res.end('Not Found');
-  });
+  if (oauthServer) return true;
+  try {
+    oauthServer = http.createServer((req, res) => {
+      const url = new URL(req.url, `http://127.0.0.1:${OAUTH_PORT}`);
+      if (url.pathname === '/oauth-callback') {
+        handleOAuthCallback(req, res);
+        return;
+      }
+      res.writeHead(404, { 'Content-Type': 'text/plain' });
+      res.end('Not Found');
+    });
 
-  await new Promise((resolve, reject) => {
-    oauthServer.once('error', reject);
-    oauthServer.listen(OAUTH_PORT, '127.0.0.1', resolve);
-  });
+    await new Promise((resolve, reject) => {
+      oauthServer.once('error', reject);
+      oauthServer.listen(OAUTH_PORT, '127.0.0.1', resolve);
+    });
+    return true;
+  } catch {
+    oauthServer = null;
+    return false;
+  }
 }
 
 /* ------------------------------ router ------------------------------ */
@@ -290,13 +316,138 @@ export async function handleAction(req, res) {
     if (url.pathname === '/api/action/oauth-start' && req.method === 'GET') {
       const bridge = await pluginBridge();
       const authorization = await bridge.authorizeAntigravity();
-      await ensureOAuthListener();
+      const listening = await ensureOAuthListener();
       json(res, 200, {
         url: authorization.url,
         redirectUri: bridge.redirectUri,
-        listening: `http://127.0.0.1:${OAUTH_PORT}/oauth-callback`
+        listening: listening ? `http://127.0.0.1:${OAUTH_PORT}/oauth-callback` : null,
+        manualExchangeAvailable: true
       });
       return;
+    }
+
+    // 2b. Direct Exchange Code / URL endpoint (failsafe for Windows port 51121 Hyper-V exclusion).
+    if (url.pathname === '/api/action/exchange-code' && req.method === 'POST') {
+      const raw = await readBody(req);
+      let body = {};
+      try { body = JSON.parse(raw || '{}'); } catch {}
+      let code = body.code || '';
+      let state = body.state || '';
+      if (body.url) {
+        try {
+          const parsed = new URL(body.url);
+          code = parsed.searchParams.get('code') || code;
+          state = parsed.searchParams.get('state') || state;
+        } catch {}
+      }
+      if (!code || !state) {
+        json(res, 400, { error: 'Missing authorization code or state in request.' });
+        return;
+      }
+      const bridge = await pluginBridge();
+      const exchanged = await bridge.exchangeAntigravity(code, state);
+      if (exchanged.type !== 'success') {
+        json(res, 400, { error: exchanged.error || 'Token exchange failed with Google.' });
+        return;
+      }
+      let vault = { version: 4, accounts: [], activeIndex: 0 };
+      try { vault = await readVault(); } catch {}
+      if (!Array.isArray(vault.accounts)) vault.accounts = [];
+      const email = exchanged.email || 'unknown';
+      const refreshToken = String(exchanged.refresh || '').split('|')[0];
+      const projectId = exchanged.projectId || 'aicode-consumers';
+      const nextAcc = {
+        id: crypto.createHash('sha256').update(email).digest('hex').slice(0, 24),
+        email,
+        refreshToken,
+        projectId,
+        enabled: true,
+        addedAt: Date.now(),
+        lastUsed: 0
+      };
+      const idx = vault.accounts.findIndex(a => a.email === email);
+      if (idx >= 0) vault.accounts[idx] = { ...vault.accounts[idx], ...nextAcc };
+      else vault.accounts.push(nextAcc);
+      vault.activeIndex = Math.max(0, vault.accounts.findIndex(a => a.email === email));
+      await writeVault(vault);
+      await appendActivity({ kind: 'oauth-add', ok: true, status: 200, account: email });
+      json(res, 200, { ok: true, email, projectId, activeIndex: vault.activeIndex });
+      return;
+    }
+
+    // 2c. Set Active Account
+    if (url.pathname === '/api/action/set-active-account' && req.method === 'POST') {
+      const raw = await readBody(req);
+      const body = JSON.parse(raw || '{}');
+      const vault = await readVault();
+      if (typeof body.index === 'number' && body.index >= 0 && body.index < vault.accounts.length) {
+        vault.activeIndex = body.index;
+      } else if (body.email) {
+        const found = vault.accounts.findIndex(a => a.email === body.email);
+        if (found >= 0) vault.activeIndex = found;
+      }
+      await writeVault(vault);
+      json(res, 200, { ok: true, activeIndex: vault.activeIndex, email: vault.accounts[vault.activeIndex]?.email });
+      return;
+    }
+
+    // 2d. Toggle Account Enable/Disable
+    if (url.pathname === '/api/action/toggle-account' && req.method === 'POST') {
+      const raw = await readBody(req);
+      const body = JSON.parse(raw || '{}');
+      const vault = await readVault();
+      const target = vault.accounts.find(a => a.email === body.email || a.id === body.id);
+      if (target) {
+        target.enabled = body.enabled !== undefined ? Boolean(body.enabled) : !target.enabled;
+        await writeVault(vault);
+        json(res, 200, { ok: true, email: target.email, enabled: target.enabled });
+        return;
+      }
+      json(res, 404, { error: 'Account not found in vault.' });
+      return;
+    }
+
+    // 2e. Clear Activity Log
+    if (url.pathname === '/api/action/clear-activity' && req.method === 'POST') {
+      await clearActivity();
+      json(res, 200, { ok: true });
+      return;
+    }
+
+    // 2f. Interactive Settings Read & Write
+    if (url.pathname === '/api/action/settings') {
+      if (req.method === 'GET') {
+        const settings = await readSettings();
+        const vault = await readVault().catch(() => ({ accounts: [], activeIndex: 0 }));
+        json(res, 200, {
+          ...settings,
+          activeIndex: vault.activeIndex || 0,
+          accounts: (vault.accounts || []).map((a, i) => ({
+            index: i,
+            email: a.email,
+            enabled: a.enabled !== false,
+            projectId: a.projectId,
+            isActive: i === (vault.activeIndex || 0)
+          }))
+        });
+        return;
+      }
+      if (req.method === 'POST') {
+        const raw = await readBody(req);
+        const body = JSON.parse(raw || '{}');
+        const current = await readSettings();
+        const updated = {
+          ...current,
+          defaultModel: body.defaultModel || current.defaultModel,
+          temperature: typeof body.temperature === 'number' ? body.temperature : current.temperature,
+          maxOutputTokens: typeof body.maxOutputTokens === 'number' ? body.maxOutputTokens : current.maxOutputTokens,
+          rotationStrategy: body.rotationStrategy || current.rotationStrategy,
+          autoSyncInterval: typeof body.autoSyncInterval === 'number' ? body.autoSyncInterval : current.autoSyncInterval
+        };
+        await writeSettings(updated);
+        json(res, 200, { ok: true, settings: updated });
+        return;
+      }
     }
 
     // 3. Refresh the live model catalog (quota, reset time, Google notices).
