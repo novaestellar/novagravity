@@ -1,5 +1,6 @@
 import { handleStatus } from '../routes/status.mjs';
 import { handleAction } from '../routes/actions.mjs';
+import { handleOpenAIModels, handleOpenAIChat } from '../routes/openai.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -8,6 +9,16 @@ export function createApp({ statusAdapter, actionAdapter, publicDir } = {}) {
 
   return async function app(req, res) {
     const url = new URL(req.url, 'http://127.0.0.1');
+
+    if (url.pathname === '/v1/models' && req.method === 'GET') {
+      await handleOpenAIModels(req, res);
+      return;
+    }
+
+    if (url.pathname === '/v1/chat/completions' && req.method === 'POST') {
+      await handleOpenAIChat(req, res);
+      return;
+    }
 
     if (url.pathname === '/api/health') {
       try {

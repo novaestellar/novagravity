@@ -61,6 +61,15 @@ const UI_TEXT = {
     settings_soft_quota: 'Soft Quota Threshold (100% = Use Full Quota)',
     settings_switch_first: 'Switch to next account immediately on first rate limit',
     settings_save_btn: 'Save Settings', settings_saved: 'Settings saved successfully! OpenCode configuration updated.', settings_clear_logs: 'Clear Activity Logs', settings_cleared: 'Activity logs cleared.',
+    nine_router_title: '9Router Provider Integration',
+    nine_router_sub: 'Register novagravity into local 9Router (port 20128) as an OpenAI-compatible provider node with prefix grav/*.',
+    nine_router_injected: 'Injected (Active in 9Router)',
+    nine_router_not_injected: 'Not Injected (Optional)',
+    nine_router_btn_inject: 'Inject to 9Router',
+    nine_router_btn_remove: 'Remove from 9Router',
+    nine_router_btn_test: 'Test 9Router Route',
+    nine_router_prefix: 'Provider Prefix',
+    nine_router_endpoint: 'OpenAI Base URL',
     load_error: 'Failed to load status', no_response: 'No response from model.', policy_title: 'Google Cloud Code Policy Notice'
   },
   zh: {
@@ -111,6 +120,15 @@ const UI_TEXT = {
     settings_soft_quota: '软配额保护阈值（100% = 允许用尽全部配额）',
     settings_switch_first: '首次遭遇限流立即切换至下一个账号',
     settings_save_btn: '保存设置', settings_saved: '设置已成功保存！已同步至 OpenCode 运行时。', settings_clear_logs: '清空活动日志', settings_cleared: '活动日志已清空。',
+    nine_router_title: '9Router 节点集成',
+    nine_router_sub: '将 novagravity 作为 OpenAI 兼容 Provider 注册至本地 9Router (端口 20128)，前缀为 grav/*。',
+    nine_router_injected: '已注入（9Router 中活跃）',
+    nine_router_not_injected: '未注入（可选）',
+    nine_router_btn_inject: '注入到 9Router',
+    nine_router_btn_remove: '从 9Router 移除',
+    nine_router_btn_test: '测试 9Router 路由',
+    nine_router_prefix: '模型前缀',
+    nine_router_endpoint: 'OpenAI 接口地址',
     load_error: '无法加载状态', no_response: '模型未返回内容。', policy_title: 'Google Cloud Code 政策公告'
   }
 };
@@ -190,14 +208,16 @@ async function getJson(url, options) {
 
 async function loadAll({ silent = false } = {}) {
   if (!silent) state.loading = true;
-  const [status, activity, settings] = await Promise.all([
+  const [status, activity, settings, nineRouter] = await Promise.all([
     getJson('/api/status').catch((err) => ({ error: err.message })),
     getJson('/api/action/activity').catch(() => ({ entries: [], summary: null })),
-    getJson('/api/action/settings').catch(() => null)
+    getJson('/api/action/settings').catch(() => null),
+    getJson('/api/action/9router-status').catch(() => null)
   ]);
   state.status = status;
   state.activity = activity;
   state.settings = settings;
+  state.nineRouter = nineRouter;
   state.verification = await getJson('/api/action/verify-status').catch((err) => ({ error: err.message }));
   state.loading = false;
   updateKpis();
@@ -391,6 +411,33 @@ async function refreshRateLimits(btn) {
   await getJson('/api/action/refresh-rate-limits', { method: 'POST' });
   if (btn) btn.disabled = false;
   await loadAll({ silent: true });
+}
+
+async function handle9RouterInject(btn) {
+  if (btn) btn.disabled = true;
+  const res = await getJson('/api/action/9router-inject', { method: 'POST' });
+  if (btn) btn.disabled = false;
+  if (res.injected) {
+    alert('Successfully registered novagravity into 9Router (prefix: grav/*)!');
+  } else {
+    alert(res.error || 'Failed to inject into 9Router');
+  }
+  await loadAll();
+}
+
+async function handle9RouterRemove(btn) {
+  if (btn) btn.disabled = true;
+  const res = await getJson('/api/action/9router-remove', { method: 'POST' });
+  if (btn) btn.disabled = false;
+  alert('Removed novagravity from 9Router.');
+  await loadAll();
+}
+
+async function handle9RouterTest(btn) {
+  if (btn) btn.disabled = true;
+  const res = await getJson('/api/action/9router-test', { method: 'POST' });
+  if (btn) btn.disabled = false;
+  alert(`9Router Test Result (HTTP ${res.status}):\n${res.body || (res.ok ? 'OK' : 'Failed')}`);
 }
 
 async function runCheck() {
@@ -874,6 +921,28 @@ function renderSettings() {
             <button class="btn" id="saveSettingsBtn" onclick="saveSettings()">${t('settings_save_btn')}</button>
             <button class="btn btn-muted" onclick="handleClearLogs()">${t('settings_clear_logs')}</button>
           </div>
+        </div>
+      </div>
+
+      <div style="border-top:1px solid var(--border); padding-top:20px; margin-top:20px;">
+        <h3 style="font-family:var(--display); font-size:16px; margin-bottom:12px; color:var(--primary);">${t('nine_router_title')}</h3>
+        <p class="muted small" style="margin-bottom:16px;">${t('nine_router_sub')}</p>
+        
+        <div class="kv" style="margin-bottom:16px;">
+          <div>
+            <span class="muted">${t('status')}</span>
+            <b><span class="badge ${state.nineRouter?.injected ? 'badge-ok' : 'badge-soft'}">${state.nineRouter?.injected ? t('nine_router_injected') : t('nine_router_not_injected')}</span></b>
+          </div>
+          <div><span class="muted">${t('nine_router_prefix')}</span><b><code>grav/*</code></b></div>
+          <div><span class="muted">${t('nine_router_endpoint')}</span><b><code>http://127.0.0.1:7155/v1</code></b></div>
+        </div>
+
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+          ${!state.nineRouter?.injected
+            ? `<button class="btn" onclick="handle9RouterInject(this)">${t('nine_router_btn_inject')}</button>`
+            : `<button class="btn btn-muted" onclick="handle9RouterRemove(this)">${t('nine_router_btn_remove')}</button>`
+          }
+          <button class="btn btn-muted" onclick="handle9RouterTest(this)">${t('nine_router_btn_test')}</button>
         </div>
       </div>
     </div>`;

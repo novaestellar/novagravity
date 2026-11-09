@@ -111,7 +111,7 @@ export async function getAccessToken(refreshToken) {
   return payload;
 }
 
-async function gatewayPost({ accessToken, pathName, body, signal }) {
+export async function gatewayPost({ accessToken, pathName, body, signal }) {
   const bridge = await pluginBridge();
   return fetch(`${bridge.endpoint}${pathName}`, {
     method: 'POST',
@@ -342,7 +342,7 @@ export function extractVerificationUrl(payload) {
   return null;
 }
 
-function extractSseText(raw) {
+export function extractSseText(raw) {
   const texts = [];
   const thoughts = [];
   const usage = {};

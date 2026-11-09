@@ -17,6 +17,12 @@ import {
   activeAccount
 } from '../data/antigravity.mjs';
 import { appendActivity, readActivity, summarizeActivity, clearActivity } from '../data/activity.mjs';
+import {
+  getNineRouterStatus,
+  injectNineRouter,
+  removeNineRouter,
+  testNineRouterRoute
+} from '../data/nine-router.mjs';
 
 const CONFIG_DIR = path.join(os.homedir(), '.config', 'opencode');
 const VAULT_FILE = path.join(CONFIG_DIR, 'antigravity-accounts.json');
@@ -484,6 +490,33 @@ export async function handleAction(req, res) {
         json(res, 200, { ok: true, settings: updated, pluginConfig: updatedPlugin });
         return;
       }
+    }
+
+    // 2g. 9Router Integration endpoints
+    if (url.pathname === '/api/action/9router-status' && req.method === 'GET') {
+      const status = await getNineRouterStatus();
+      json(res, 200, status);
+      return;
+    }
+
+    if (url.pathname === '/api/action/9router-inject' && req.method === 'POST') {
+      const result = await injectNineRouter();
+      await appendActivity({ kind: '9router-inject', ok: true, status: 200 });
+      json(res, 200, result);
+      return;
+    }
+
+    if (url.pathname === '/api/action/9router-remove' && req.method === 'POST') {
+      const result = await removeNineRouter();
+      await appendActivity({ kind: '9router-remove', ok: true, status: 200 });
+      json(res, 200, result);
+      return;
+    }
+
+    if (url.pathname === '/api/action/9router-test' && req.method === 'POST') {
+      const result = await testNineRouterRoute();
+      json(res, 200, result);
+      return;
     }
 
     // 3. Refresh the live model catalog (quota, reset time, Google notices).
