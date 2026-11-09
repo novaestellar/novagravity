@@ -12,46 +12,10 @@ const state = {
 const PAGE_IDS = ['overview', 'accounts', 'models', 'playground', 'activity', 'settings'];
 
 const UI_TEXT = {
-  id: {
-    overview: 'ringkasan', accounts: 'akun', models: 'model & kuota', playground: 'uji model', activity: 'aktivitas', settings: 'pengaturan',
-    nav_overview: 'ringkasan', nav_accounts: 'akun', nav_models: 'model & kuota', nav_playground: 'uji model', nav_activity: 'aktivitas', nav_settings: 'pengaturan',
-    plugin_connected: 'plugin terhubung', plugin_stale: 'vault tidak terbaca', refresh: '↻ muat ulang', theme: '🌓 tema', language: 'ID · EN · 文',
-    verification_badge: 'butuh verifikasi',
-    kpi_accounts: 'akun di pool', kpi_accounts_sub: 'vault opencode antigravity',
-    kpi_models: 'model aktif', kpi_models_sub: 'katalog gateway google cloud code',
-    kpi_quota: 'sisa kuota terendah', kpi_quota_sub: 'rate limit keluarga model',
-    kpi_requests: 'uji model hari ini', kpi_requests_sub: 'permintaan nyata dari dashboard',
-    verified_ok: 'akun lolos verifikasi',
-    verify_title: 'akun butuh verifikasi Google',
-    verify_body: 'Google meminta konfirmasi sekali untuk akun ini. Konfirmasi tetap harus diselesaikan di halaman Google (login + verifikasi), tetapi tautannya dibuka langsung dari dashboard ini.',
-    verify_open: 'buka verifikasi', verify_check: 'cek ulang', verify_checking: 'memeriksa…', verify_done: 'sudah diverifikasi, tidak ada tindakan',
-    add_account: '+ hubungkan akun', oauth_wait: 'menunggu Google mengembalikan akun… jangan tutup tab ini.',
-    rate_title: 'rate limit per keluarga model', rate_sub: 'sisa kuota per model dari Google Cloud Code + Gemini CLI',
-    rate_empty: 'belum ada data kuota. klik muat ulang.',
-    usage_title: 'pemakaian uji model', usage_sub: 'jumlah permintaan nyata per model yang dikirim dari dashboard ini',
-    usage_empty: 'belum ada permintaan. jalankan uji model untuk mengisi grafik ini.',
-    reset_in: 'reset dalam', reset_unknown: 'reset tidak diketahui',
-    request_count: 'permintaan', token_count: 'token terpakai', quota_notice: 'Catatan: model Claude berbagi satu bucket kuota; Gemini CLI quota ditampilkan per model.',
-    gateway_refresh: 'sinkronkan kuota live', gateway_refreshed: 'data gateway diperbarui',
-    family_claude: 'claude · kuota bersama', family_gemini_pro: 'gemini pro · kuota bersama', family_gemini_flash: 'gemini flash · kuota bersama', family_other: 'lainnya',
-    argon_notice: 'Gemini 4 Argon tercantum di katalog Google, tetapi ditandai unavailable untuk paket akun ini. Tombol uji tidak akan mengirim model yang dinonaktifkan.',
-    model_alias_note: 'Nama tampilan Google lama dipertahankan; ID gateway asli terlihat di bawah nama.',
-    not_verified_chat: 'Akun sudah terverifikasi, tetapi gateway masih menolak permintaan. Coba segarkan status dan uji lagi.',
-    rate_all_full: 'Gateway melaporkan 100% karena belum ada permintaan yang dilayani. Angka ini akan turun setelah verifikasi akun selesai dan uji model berhasil.',
-    rate_partial: 'Sisa kuota terendah dipakai sebagai batas aman keluarga model.',
-    accounts_summary: 'ringkasan pool akun', email: 'email', status: 'status', project: 'project', action: 'aksi', no_accounts: 'Belum ada akun di vault OpenCode.',
-    accounts_title: 'pool akun', enabled: 'aktif', disabled: 'nonaktif', tier: 'paket',
-    model_catalog: 'katalog model antigravity', model_id: 'model', family: 'keluarga', max_tokens: 'maks token', output_tokens: 'maks output', quota: 'sisa kuota', reset: 'reset', note: 'catatan', disabled_tag: 'tidak tersedia',
-    playground_title: 'uji model & playground', quota_warning: 'Uji ini mengirim permintaan nyata ke Google Cloud Code dan memakai kuota akun aktif.', target_model: 'model target', prompt: 'prompt uji', consent: 'Saya paham ini permintaan nyata dan memakai kuota Antigravity.', send_test: 'kirim uji', refresh_models: '↻ segarkan katalog', result_placeholder: 'Hasil uji akan muncul di sini.', latency: 'latensi', tokens: 'token', thought: 'proses berpikir',
-    activity_title: 'aktivitas dashboard', activity_note: 'Hanya permintaan yang dikirim dari dashboard ini. Bukan riwayat penuh OpenCode.', time: 'waktu', event: 'peristiwa', result: 'hasil', ok: 'berhasil', fail: 'gagal',
-    settings_title: 'runtime & pengaturan', app_name: 'nama aplikasi', local_binding: 'alamat lokal', integration: 'integrasi', plugin: 'plugin', gateway: 'gateway', credential: 'kredensial',
-    credential_note: 'client id, client secret, dan token diambil langsung dari paket plugin resmi. Tidak ada kredensial yang disimpan di repo ini.',
-    load_error: 'gagal memuat status', no_response: 'tidak ada respons', policy_title: 'pemberitahuan google'
-  },
   en: {
     overview: 'overview', accounts: 'accounts', models: 'models & quotas', playground: 'model check', activity: 'activity', settings: 'settings',
     nav_overview: 'overview', nav_accounts: 'accounts', nav_models: 'models & quotas', nav_playground: 'model check', nav_activity: 'activity', nav_settings: 'settings',
-    plugin_connected: 'plugin connected', plugin_stale: 'vault unavailable', refresh: '↻ refresh', theme: '🌓 theme', language: 'ID · EN · 文',
+    plugin_connected: 'plugin connected', plugin_stale: 'vault unavailable', refresh: '↻ refresh', theme: '🌓 theme', language: 'EN / 中文',
     verification_badge: 'verification required',
     kpi_accounts: 'accounts in pool', kpi_accounts_sub: 'opencode antigravity vault',
     kpi_models: 'active models', kpi_models_sub: 'google cloud code gateway catalog',
@@ -87,7 +51,7 @@ const UI_TEXT = {
   zh: {
     overview: '概览', accounts: '账号', models: '模型与配额', playground: '模型测试', activity: '活动记录', settings: '设置',
     nav_overview: '概览', nav_accounts: '账号', nav_models: '模型与配额', nav_playground: '模型测试', nav_activity: '活动记录', nav_settings: '设置',
-    plugin_connected: '插件已连接', plugin_stale: '账户库不可用', refresh: '↻ 刷新', theme: '🌓 主题', language: 'ID · EN · 文',
+    plugin_connected: '插件已连接', plugin_stale: '账户库不可用', refresh: '↻ 刷新', theme: '🌓 主题', language: '中文 / EN',
     verification_badge: '需要验证',
     kpi_accounts: '账号池', kpi_accounts_sub: 'OpenCode Antigravity 账户库',
     kpi_models: '可用模型', kpi_models_sub: 'Google Cloud Code 网关目录',
@@ -123,8 +87,8 @@ const UI_TEXT = {
 };
 
 function t(key) {
-  const lang = document.documentElement.getAttribute('data-lang') || 'id';
-  return UI_TEXT[lang]?.[key] ?? UI_TEXT.id[key] ?? key;
+  const lang = document.documentElement.getAttribute('data-lang') || 'en';
+  return UI_TEXT[lang]?.[key] ?? UI_TEXT.en[key] ?? key;
 }
 
 function escapeHtml(value) {
@@ -134,15 +98,15 @@ function escapeHtml(value) {
 }
 
 function langLabel() {
-  const lang = document.documentElement.getAttribute('data-lang') || 'id';
-  return lang === 'id' ? 'ID · EN · 文' : lang === 'en' ? 'EN · 文 · ID' : '文 · ID · EN';
+  const lang = document.documentElement.getAttribute('data-lang') || 'en';
+  return lang === 'en' ? 'EN / 中文' : '中文 / EN';
 }
 
 /* --------------------------- i18n & theme --------------------------- */
 
 function cycleLang() {
-  const current = document.documentElement.getAttribute('data-lang') || 'id';
-  const next = current === 'id' ? 'en' : current === 'en' ? 'zh' : 'id';
+  const current = document.documentElement.getAttribute('data-lang') || 'en';
+  const next = current === 'en' ? 'zh' : 'en';
   document.documentElement.setAttribute('data-lang', next);
   localStorage.setItem('novagravity_lang', next);
   applyTranslations();

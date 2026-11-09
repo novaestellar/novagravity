@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="id">
+<html lang="en" class="dark">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -10,8 +10,11 @@
   <script src="assets/chart.umd.min.js"></script>
   <script>
     (function () {
-      document.documentElement.setAttribute('data-theme', localStorage.getItem('novagravity_theme') || 'dark');
-      document.documentElement.setAttribute('data-lang', localStorage.getItem('novagravity_lang') || 'id');
+      const theme = localStorage.getItem('novagravity_theme') || 'dark';
+      document.documentElement.className = theme;
+      document.documentElement.setAttribute('data-theme', theme);
+      const lang = localStorage.getItem('novagravity_lang') || 'en';
+      document.documentElement.setAttribute('data-lang', lang === 'zh' ? 'zh' : 'en');
     })();
   </script>
 </head>
@@ -19,51 +22,77 @@
   <div id="app">
     <aside class="sidebar">
       <div class="brand-row">
-        <img src="assets/brand/icon-64.png" alt="novagravity" width="32" height="32">
-        <span class="brand-name">novagravity</span>
+        <img src="assets/brand/icon-64.png" alt="novagravity" width="32" height="32" class="brand-icon">
+        <div class="brand-meta">
+          <span class="brand-name">novagravity</span>
+          <span class="brand-badge">antigravity gateway</span>
+        </div>
       </div>
       <nav id="nav">
-        <button data-page="overview" class="active" onclick="switchPage('overview')"><span data-i18n="nav_overview">ringkasan</span></button>
-        <button data-page="accounts" onclick="switchPage('accounts')"><span data-i18n="nav_accounts">akun</span></button>
-        <button data-page="models" onclick="switchPage('models')"><span data-i18n="nav_models">model &amp; kuota</span></button>
-        <button data-page="playground" onclick="switchPage('playground')"><span data-i18n="nav_playground">uji model</span></button>
-        <button data-page="activity" onclick="switchPage('activity')"><span data-i18n="nav_activity">aktivitas</span></button>
-        <button data-page="settings" onclick="switchPage('settings')"><span data-i18n="nav_settings">pengaturan</span></button>
+        <button data-page="overview" class="active" onclick="switchPage('overview')">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>
+          <span data-i18n="nav_overview">overview</span>
+        </button>
+        <button data-page="accounts" onclick="switchPage('accounts')">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
+          <span data-i18n="nav_accounts">accounts</span>
+        </button>
+        <button data-page="models" onclick="switchPage('models')">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>
+          <span data-i18n="nav_models">models &amp; quotas</span>
+        </button>
+        <button data-page="playground" onclick="switchPage('playground')">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+          <span data-i18n="nav_playground">model check</span>
+        </button>
+        <button data-page="activity" onclick="switchPage('activity')">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
+          <span data-i18n="nav_activity">activity</span>
+        </button>
+        <button data-page="settings" onclick="switchPage('settings')">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+          <span data-i18n="nav_settings">settings</span>
+        </button>
       </nav>
+      <div class="sidebar-footer">
+        <span class="muted tiny">127.0.0.1:7155</span>
+      </div>
     </aside>
 
     <div class="content">
       <header class="topbar">
-        <div class="page-title" id="pageTitle">ringkasan</div>
+        <div class="topbar-left">
+          <div class="page-title" id="pageTitle">overview</div>
+        </div>
         <div class="topbar-actions">
-          <span id="gatewayStatusBadge" class="badge badge-ok">plugin terhubung</span>
-          <button class="nav-ctrl-btn" id="langBtn" onclick="cycleLang()">ID · EN · 文</button>
-          <button class="nav-ctrl-btn" id="themeBtn" onclick="toggleTheme()">🌓 tema</button>
-          <button class="btn btn-muted" id="refreshBtn" onclick="loadAll()">↻ muat ulang</button>
+          <span id="gatewayStatusBadge" class="badge badge-ok">plugin connected</span>
+          <button class="nav-ctrl-btn" id="langBtn" onclick="toggleLang()">EN / 中文</button>
+          <button class="nav-ctrl-btn" id="themeBtn" onclick="toggleTheme()">🌓 theme</button>
+          <button class="btn btn-muted" id="refreshBtn" onclick="loadAll()">↻ refresh</button>
         </div>
       </header>
 
       <main>
         <div class="kpi-row">
           <div class="kpi">
-            <div class="label" data-i18n="kpi_accounts">akun di pool</div>
+            <div class="label" data-i18n="kpi_accounts">accounts in pool</div>
             <div class="value" id="kpiAccounts">—</div>
-            <div class="sub" data-i18n="kpi_accounts_sub">vault opencode antigravity</div>
+            <div class="sub" data-i18n="kpi_accounts_sub">opencode antigravity vault</div>
           </div>
           <div class="kpi">
-            <div class="label" data-i18n="kpi_models">model aktif</div>
+            <div class="label" data-i18n="kpi_models">active models</div>
             <div class="value" id="kpiModels">—</div>
-            <div class="sub" data-i18n="kpi_models_sub">katalog gateway google cloud code</div>
+            <div class="sub" data-i18n="kpi_models_sub">google cloud code unified</div>
           </div>
           <div class="kpi">
-            <div class="label" data-i18n="kpi_quota">sisa kuota terendah</div>
+            <div class="label" data-i18n="kpi_quota">lowest quota window</div>
             <div class="value" id="kpiQuota">—</div>
-            <div class="sub" data-i18n="kpi_quota_sub">rate limit keluarga model</div>
+            <div class="sub" data-i18n="kpi_quota_sub">rate limit family status</div>
           </div>
           <div class="kpi">
-            <div class="label" data-i18n="kpi_requests">uji model hari ini</div>
+            <div class="label" data-i18n="kpi_requests">model checks today</div>
             <div class="value" id="kpiRequests">0</div>
-            <div class="sub" data-i18n="kpi_requests_sub">permintaan nyata dari dashboard</div>
+            <div class="sub" data-i18n="kpi_requests_sub">real requests from dashboard</div>
           </div>
         </div>
 

@@ -26,14 +26,17 @@ test('playground_warns_before_quota_use', async () => {
   assert.ok(js.includes('quota_warning'));
 });
 
-test('dashboard_speaks_indonesian_english_and_chinese', async () => {
+test('dashboard_is_strictly_bilingual_english_and_chinese_no_indonesian', async () => {
   const js = await fs.readFile('public/assets/app.js', 'utf-8');
-  assert.ok(js.includes('id: {'));
   assert.ok(js.includes('en: {'));
   assert.ok(js.includes('zh: {'));
+  assert.equal(js.includes('id: {\n    overview'), false, 'Indonesian locale object must not exist');
+  assert.equal(js.includes("language: 'ID · EN · 文'"), false);
   assert.ok(js.includes('cycleLang'));
   const html = await fs.readFile('public/index.html', 'utf-8');
-  assert.ok(html.includes("localStorage.getItem('novagravity_lang') || 'id'"));
+  assert.ok(html.includes("localStorage.getItem('novagravity_lang')"));
+  assert.equal(html.includes('ID ·'), false, 'ID selector label must not exist');
+  assert.equal(html.includes('· ID'), false, 'ID selector label must not exist');
 });
 
 test('overview_charts_show_rate_limit_and_usage_not_flat_quota', async () => {
