@@ -44,22 +44,30 @@ export function createApp({ statusAdapter, actionAdapter, publicDir } = {}) {
     }
 
     // Static asset fallback
-    const targetFile = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
-    const filePath = path.join(pub, targetFile);
+    const targetFile = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname.slice(1));
+    const filePath = path.resolve(pub, targetFile);
+    if (!filePath.startsWith(path.resolve(pub))) {
+      res.writeHead(403, { 'Content-Type': 'text/plain' });
+      res.end('Forbidden');
+      return;
+    }
 
     try {
       const data = await fs.readFile(filePath);
-      const ext = path.extname(filePath);
-      const mime =
-        ext === '.html'
-          ? 'text/html; charset=utf-8'
-          : ext === '.css'
-          ? 'text/css'
-          : ext === '.js'
-          ? 'application/javascript'
-          : ext === '.svg'
-          ? 'image/svg+xml'
-          : 'application/octet-stream';
+      const ext = path.extname(filePath).toLowerCase();
+      const MIME = {
+        '.html': 'text/html; charset=utf-8',
+        '.css': 'text/css; charset=utf-8',
+        '.js': 'application/javascript; charset=utf-8',
+        '.json': 'application/json; charset=utf-8',
+        '.svg': 'image/svg+xml',
+        '.png': 'image/png',
+        '.ico': 'image/x-icon',
+        '.woff2': 'font/woff2',
+        '.woff': 'font/woff',
+        '.map': 'application/json'
+      };
+      const mime = MIME[ext] || 'application/octet-stream';
       res.writeHead(200, { 'Content-Type': mime });
       res.end(data);
     } catch {

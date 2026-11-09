@@ -1,250 +1,339 @@
 import fs from 'node:fs/promises';
+import http from 'node:http';
 import path from 'node:path';
+import os from 'node:os';
 import crypto from 'node:crypto';
-import { ANTIGRAVITY_CLIENT_ID, ANTIGRAVITY_CLIENT_SECRET, ANTIGRAVITY_ENDPOINT } from './constants.mjs';
+import {
+  pluginBridge,
+  getAccessToken,
+  loadCodeAssist,
+  fetchAvailableModels,
+  buildCatalog,
+  buildQuotaGroups,
+  collectNotices,
+  requestChat,
+  activeAccount
+} from '../data/antigravity.mjs';
+import { appendActivity, readActivity, summarizeActivity } from '../data/activity.mjs';
 
-const activeOAuthStates = new Map();
-const VAULT_FILE = 'C:\\Users\\Design\\.config\\opencode\\antigravity-accounts.json';
-const REDIRECT_URI = 'http://localhost:7155/oauth-callback';
+const CONFIG_DIR = path.join(os.homedir(), '.config', 'opencode');
+const VAULT_FILE = path.join(CONFIG_DIR, 'antigravity-accounts.json');
+const MODELS_CACHE = path.resolve('src/data/models-cache.json');
 
-function base64UrlEncode(buffer) {
-  return buffer.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+/* ----------------------------- helpers ----------------------------- */
+
+function json(res, status, payload) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(payload));
 }
 
-function generatePkce() {
-  const verifier = base64UrlEncode(crypto.randomBytes(32));
-  const challenge = base64UrlEncode(crypto.createHash('sha256').update(verifier).digest());
-  return { verifier, challenge };
-}
-
-async function getAccessToken(refreshToken) {
-  const resp = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      client_id: ANTIGRAVITY_CLIENT_ID,
-      client_secret: ANTIGRAVITY_CLIENT_SECRET,
-      refresh_token: refreshToken,
-      grant_type: 'refresh_token'
-    })
+function readBody(req, limit = 200_000) {
+  return new Promise((resolve, reject) => {
+    let body = '';
+    req.on('data', (chunk) => {
+      body += chunk;
+      if (body.length > limit) {
+        reject(new Error('Payload terlalu besar'));
+        req.destroy();
+      }
+    });
+    req.on('end', () => resolve(body));
+    req.on('error', reject);
   });
-  if (!resp.ok) {
-    const errText = await resp.text();
-    throw new Error(`Google token refresh failed: ${errText}`);
-  }
-  return await resp.json();
 }
 
-export async function handleAction(req, res, { actionAdapter }) {
+async function readVault() {
+  const raw = await fs.readFile(VAULT_FILE, 'utf-8');
+  return JSON.parse(raw);
+}
+
+async function writeVault(vault) {
+  const tmp = `${VAULT_FILE}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  await fs.writeFile(tmp, JSON.stringify(vault, null, 2), 'utf-8');
+  await fs.rename(tmp, VAULT_FILE);
+}
+
+async function activeToken() {
+  const vault = await readVault();
+  const account = activeAccount(vault);
+  if (!account?.refreshToken) throw new Error('Tidak ada akun aktif di vault OpenCode.');
+  const token = await getAccessToken(account.refreshToken);
+  return { vault, account, accessToken: token.access_token };
+}
+
+/* --------------------- verification (Google flag) --------------------- */
+
+const verifyCache = new Map(); // email -> { at, payload }
+
+async function buildVerifyStatus({ force = false } = {}) {
+  const { account, accessToken } = await activeToken();
+  const cacheKey = account.email || account.id || 'active';
+  const cached = verifyCache.get(cacheKey);
+  if (!force && cached && Date.now() - cached.at < 30_000) return cached.payload;
+
+  const assist = await loadCodeAssist(accessToken);
+  const payload = assist.payload || {};
+  const ineligible = Array.isArray(payload.ineligibleTiers) ? payload.ineligibleTiers : [];
+  const blocked = ineligible.find((tier) => tier.reasonCode === 'VALIDATION_REQUIRED') || null;
+
+  const result = {
+    account: account.email || null,
+    projectId:
+      typeof payload.cloudaicompanionProject === 'string'
+        ? payload.cloudaicompanionProject
+        : account.projectId || null,
+    currentTier: payload.currentTier?.name || null,
+    paidTier: payload.paidTier?.name || null,
+    needsVerification: Boolean(blocked),
+    reason: blocked?.reasonMessage || null,
+    message: blocked?.validationErrorMessage || null,
+    learnMoreUrl: blocked?.validationLearnMoreUrl || null,
+    verificationUrl: blocked?.validationUrl || null,
+    manageSubscriptionUrl: payload.manageSubscriptionUri || null,
+    status: assist.status,
+    checkedAt: new Date().toISOString()
+  };
+  verifyCache.set(cacheKey, { at: Date.now(), payload: result });
+  return result;
+}
+
+/* --------------------------- model refresh --------------------------- */
+
+async function refreshModelsCache() {
+  const { account, accessToken } = await activeToken();
+  const response = await fetchAvailableModels(accessToken, account.projectId);
+  if (!response.ok || !response.payload) {
+    throw new Error(`fetchAvailableModels gagal (${response.status}): ${response.text.slice(0, 200)}`);
+  }
+
+  const models = buildCatalog(response.payload);
+  const snapshot = {
+    generatedAt: new Date().toISOString(),
+    account: account.email || null,
+    projectId: account.projectId || null,
+    quotaGroups: buildQuotaGroups(models),
+    notices: collectNotices(models),
+    models
+  };
+  await fs.writeFile(MODELS_CACHE, JSON.stringify(snapshot, null, 2), 'utf-8');
+  return snapshot;
+}
+
+/* ------------------------------- OAuth ------------------------------- */
+
+const OAUTH_PORT = 51121;
+let oauthServer = null;
+
+function oauthResultPage({ ok, title, body }) {
+  const tone = ok ? '#8b6ad8' : '#ff9a87';
+  return `<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8"><title>novagravity</title></head>
+<body style="font-family:-apple-system,'Segoe UI',sans-serif;background:#16121e;color:#f3effa;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
+  <div style="background:#221c2d;border:1px solid #2d253b;border-radius:16px;padding:32px;max-width:420px;text-align:center">
+    <h2 style="margin:0 0 12px;color:${tone}">${title}</h2>
+    <p style="color:#cfc6e0;font-size:14px;line-height:1.6;margin:0 0 18px">${body}</p>
+    <button onclick="window.close()" style="background:#8b6ad8;color:#fff;border:0;padding:10px 20px;border-radius:999px;font-weight:600;cursor:pointer">tutup tab</button>
+  </div>
+</body></html>`;
+}
+
+async function handleOAuthCallback(req, res) {
+  const url = new URL(req.url, `http://127.0.0.1:${OAUTH_PORT}`);
+  const code = url.searchParams.get('code');
+  const state = url.searchParams.get('state');
+  const error = url.searchParams.get('error');
+
+  if (error || !code || !state) {
+    res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(
+      oauthResultPage({
+        ok: false,
+        title: 'login dibatalkan',
+        body: `Google mengembalikan: ${error || 'kode otorisasi tidak ada'}. Coba lagi dari dashboard.`
+      })
+    );
+    return;
+  }
+
+  try {
+    const bridge = await pluginBridge();
+    const exchanged = await bridge.exchangeAntigravity(code, state);
+    if (exchanged.type !== 'success') {
+      throw new Error(exchanged.error || 'Pertukaran token gagal');
+    }
+
+    let vault = { version: 4, accounts: [], activeIndex: 0 };
+    try {
+      vault = await readVault();
+    } catch {
+      // vault will be created
+    }
+    if (!Array.isArray(vault.accounts)) vault.accounts = [];
+
+    const email = exchanged.email || 'unknown';
+    const refreshToken = String(exchanged.refresh || '').split('|')[0];
+    const projectId = exchanged.projectId || '';
+
+    const next = {
+      id: crypto.createHash('sha256').update(email).digest('hex').slice(0, 24),
+      email,
+      refreshToken,
+      projectId,
+      enabled: true,
+      addedAt: Date.now(),
+      lastUsed: 0
+    };
+
+    const index = vault.accounts.findIndex((item) => item.email === email);
+    if (index >= 0) vault.accounts[index] = { ...vault.accounts[index], ...next };
+    else vault.accounts.push(next);
+
+    vault.activeIndex = Math.max(
+      0,
+      vault.accounts.findIndex((item) => item.email === email)
+    );
+    await writeVault(vault);
+
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(
+      oauthResultPage({
+        ok: true,
+        title: 'akun terhubung',
+        body: `<b>${email}</b> sudah masuk ke pool novagravity. Tutup tab ini dan klik refresh di dashboard.`
+      })
+    );
+  } catch (err) {
+    res.writeHead(500, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(
+      oauthResultPage({
+        ok: false,
+        title: 'gagal menyimpan akun',
+        body: String(err.message || err).replace(/[<>]/g, '')
+      })
+    );
+  } finally {
+    setTimeout(() => {
+      oauthServer?.close();
+      oauthServer = null;
+    }, 3000);
+  }
+}
+
+async function ensureOAuthListener() {
+  if (oauthServer) return;
+  oauthServer = http.createServer((req, res) => {
+    const url = new URL(req.url, `http://127.0.0.1:${OAUTH_PORT}`);
+    if (url.pathname === '/oauth-callback') {
+      handleOAuthCallback(req, res);
+      return;
+    }
+    res.writeHead(404, { 'Content-Type': 'text/plain' });
+    res.end('Not Found');
+  });
+
+  await new Promise((resolve, reject) => {
+    oauthServer.once('error', reject);
+    oauthServer.listen(OAUTH_PORT, '127.0.0.1', resolve);
+  });
+}
+
+/* ------------------------------ router ------------------------------ */
+
+export async function handleAction(req, res) {
   const url = new URL(req.url, 'http://127.0.0.1');
 
-  // 1. Get Live Google Verification URL directly from inside novagravity
-  if (url.pathname === '/api/action/get-verify-url' && req.method === 'GET') {
-    try {
-      const rawVault = await fs.readFile(VAULT_FILE, 'utf-8');
-      const vault = JSON.parse(rawVault);
-      const acc = vault.accounts?.[vault.activeIndex || 0];
-      if (!acc?.refreshToken) {
-        throw new Error('No account found in OpenCode vault.');
-      }
-      const tokenData = await getAccessToken(acc.refreshToken);
-      const resAssist = await fetch(`${ANTIGRAVITY_ENDPOINT}/v1internal:loadCodeAssist`, {
-        method: 'POST',
-        headers: {
-          'Authorization': 'Bearer ' + tokenData.access_token,
-          'Content-Type': 'application/json',
-          'User-Agent': 'antigravity/hub/2.29.0 (aidev_client; os_type=windows; arch=x64)'
-        },
-        body: JSON.stringify({ metadata: { ideType: 'ANTIGRAVITY' } })
-      });
-      const assistJson = await resAssist.json();
-      const verifyUrl = assistJson.ineligibleTiers?.[0]?.validationUrl;
-
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({
-        account: acc.email,
-        verifyUrl: verifyUrl || null,
-        status: verifyUrl ? 'needs_verification' : 'verified',
-        tier: assistJson.currentTier?.name || 'standard',
-        paidTier: assistJson.paidTier?.name || null
-      }));
-    } catch (err) {
-      res.writeHead(500, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: err.message }));
-    }
-    return;
-  }
-
-  // 2. Start Official Google OAuth from Dashboard
-  if (url.pathname === '/api/action/oauth-start' && req.method === 'GET') {
-    const pkce = generatePkce();
-    const stateId = crypto.randomUUID();
-    activeOAuthStates.set(stateId, pkce.verifier);
-
-    const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
-    authUrl.searchParams.set('client_id', ANTIGRAVITY_CLIENT_ID);
-    authUrl.searchParams.set('response_type', 'code');
-    authUrl.searchParams.set('redirect_uri', REDIRECT_URI);
-    authUrl.searchParams.set('scope', [
-      'https://www.googleapis.com/auth/userinfo.email',
-      'https://www.googleapis.com/auth/userinfo.profile',
-      'https://www.googleapis.com/auth/cloud-platform',
-      'https://www.googleapis.com/auth/cclog',
-      'https://www.googleapis.com/auth/experimentsandconfigs'
-    ].join(' '));
-    authUrl.searchParams.set('code_challenge', pkce.challenge);
-    authUrl.searchParams.set('code_challenge_method', 'S256');
-    authUrl.searchParams.set('state', stateId);
-    authUrl.searchParams.set('access_type', 'offline');
-    authUrl.searchParams.set('prompt', 'consent select_account');
-
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ url: authUrl.toString() }));
-    return;
-  }
-
-  // 3. OAuth Callback handler
-  if (url.pathname === '/oauth-callback') {
-    const code = url.searchParams.get('code');
-    const state = url.searchParams.get('state');
-    const verifier = activeOAuthStates.get(state);
-
-    if (!code || !verifier) {
-      res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end('<h3>OAuth Error: Invalid code or state expired. Please retry.</h3>');
+  try {
+    // 1. Account eligibility + one-click Google verification link.
+    if (url.pathname === '/api/action/verify-status' && req.method === 'GET') {
+      const result = await buildVerifyStatus({ force: url.searchParams.get('force') === '1' });
+      json(res, 200, result);
       return;
     }
 
-    try {
-      const tokenResp = await fetch('https://oauth2.googleapis.com/token', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({
-          client_id: ANTIGRAVITY_CLIENT_ID,
-          client_secret: ANTIGRAVITY_CLIENT_SECRET,
-          code,
-          grant_type: 'authorization_code',
-          redirect_uri: REDIRECT_URI,
-          code_verifier: verifier
-        })
+    // 2. Official Antigravity OAuth (opens Google, callback lands on 51121).
+    if (url.pathname === '/api/action/oauth-start' && req.method === 'GET') {
+      const bridge = await pluginBridge();
+      const authorization = await bridge.authorizeAntigravity();
+      await ensureOAuthListener();
+      json(res, 200, {
+        url: authorization.url,
+        redirectUri: bridge.redirectUri,
+        listening: `http://127.0.0.1:${OAUTH_PORT}/oauth-callback`
       });
-
-      const tokenData = await tokenResp.json();
-      if (!tokenData.refresh_token) {
-        throw new Error('Google did not provide a refresh token. Revoke access or use consent prompt.');
-      }
-
-      const userResp = await fetch('https://www.googleapis.com/oauth2/v1/userinfo?alt=json', {
-        headers: { Authorization: `Bearer ${tokenData.access_token}` }
-      });
-      const userInfo = await userResp.json();
-
-      let vault = { version: 4, accounts: [], activeIndex: 0 };
-      try {
-        const rawVault = await fs.readFile(VAULT_FILE, 'utf-8');
-        vault = JSON.parse(rawVault);
-      } catch {
-        // Vault file will be initialized
-      }
-
-      const existingIdx = vault.accounts.findIndex(a => a.email === userInfo.email);
-      const newAccount = {
-        id: crypto.randomBytes(12).toString('hex'),
-        email: userInfo.email,
-        refreshToken: tokenData.refresh_token,
-        projectId: 'aicode-consumers',
-        enabled: true,
-        addedAt: Date.now(),
-        lastUsed: 0
-      };
-
-      if (existingIdx !== -1) {
-        vault.accounts[existingIdx] = { ...vault.accounts[existingIdx], ...newAccount };
-      } else {
-        vault.accounts.push(newAccount);
-      }
-
-      await fs.writeFile(VAULT_FILE, JSON.stringify(vault, null, 2), 'utf-8');
-      activeOAuthStates.delete(state);
-
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(`
-        <!DOCTYPE html>
-        <html>
-        <head><title>novagravity auth success</title></head>
-        <body style="font-family: -apple-system, sans-serif; background:#16121e; color:#f3effa; display:flex; justify-content:center; align-items:center; height:100vh; margin:0;">
-          <div style="background:#221c2d; padding:32px; border-radius:14px; border:1px solid #2d253b; text-align:center; max-width:400px;">
-            <h2 style="color:#8b6ad8; margin-top:0;">account connected</h2>
-            <p style="color:#cfc6e0; font-size:14px;">account <b>${userInfo.email}</b> has been registered in the novagravity pool.</p>
-            <p style="color:#9e94b5; font-size:13px;">you can close this tab and return to the dashboard.</p>
-            <button onclick="window.close()" style="background:#8b6ad8; color:#fff; border:none; padding:10px 20px; border-radius:999px; cursor:pointer; font-weight:600; font-size:14px;">close tab</button>
-          </div>
-        </body>
-        </html>
-      `);
-    } catch (err) {
-      res.writeHead(500, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(`<h3>Failed to register account: ${err.message}</h3>`);
+      return;
     }
-    return;
-  }
 
-  // 4. Live Gateway Inference Testing
-  if (url.pathname === '/api/action/chat' && req.method === 'POST') {
-    let body = '';
-    req.on('data', chunk => body += chunk);
-    req.on('end', async () => {
+    // 3. Refresh the live model catalog (quota, reset time, Google notices).
+    if (url.pathname === '/api/action/refresh-models' && req.method === 'POST') {
+      const snapshot = await refreshModelsCache();
+      await appendActivity({ kind: 'refresh', ok: true, status: 200 });
+      json(res, 200, snapshot);
+      return;
+    }
+
+    // 4. Live inference through the official Cloud Code gateway.
+    if (url.pathname === '/api/action/chat' && req.method === 'POST') {
+      const raw = await readBody(req);
+      let body = {};
       try {
-        const { model, prompt } = JSON.parse(body);
-        const rawVault = await fs.readFile(VAULT_FILE, 'utf-8');
-        const vault = JSON.parse(rawVault);
-        const acc = vault.accounts?.[vault.activeIndex || 0];
-
-        if (!acc?.refreshToken) {
-          throw new Error('No active account found in OpenCode vault.');
-        }
-
-        const tokenData = await getAccessToken(acc.refreshToken);
-        const endpoint = `${ANTIGRAVITY_ENDPOINT}/v1internal:streamGenerateContent?alt=sse`;
-
-        const testRes = await fetch(endpoint, {
-          method: 'POST',
-          headers: {
-            'Authorization': 'Bearer ' + tokenData.access_token,
-            'Content-Type': 'application/json',
-            'User-Agent': 'antigravity/hub/2.29.0 (aidev_client; os_type=windows; arch=x64)'
-          },
-          body: JSON.stringify({
-            project: acc.projectId || 'aicode-consumers',
-            model: model || 'gemini-3.8-flash-high',
-            userAgent: 'antigravity',
-            request: {
-              contents: [{ role: 'user', parts: [{ text: prompt || 'Hello' }] }]
-            }
-          })
-        });
-
-        const respText = await testRes.text();
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({
-          status: testRes.status,
-          raw: respText.slice(0, 4000),
-          model,
-          account: acc.email
-        }));
-      } catch (err) {
-        res.writeHead(500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: err.message }));
+        body = JSON.parse(raw || '{}');
+      } catch {
+        body = {};
       }
-    });
-    return;
-  }
 
-  res.writeHead(501, { 'Content-Type': 'application/json' });
-  res.end(
-    JSON.stringify({
+      const model = String(body.model || 'gemini-3.8-flash-high');
+      const prompt = String(body.prompt || 'Balas satu kata: OK');
+      const startedAt = Date.now();
+
+      try {
+        const { account, accessToken } = await activeToken();
+        const result = await requestChat({
+          accessToken,
+          projectId: account.projectId,
+          model,
+          prompt
+        });
+        await appendActivity({
+          kind: 'chat',
+          model,
+          ok: result.ok,
+          status: result.status,
+          ms: result.ms,
+          error: result.error
+        });
+        json(res, 200, {
+          ...result,
+          model,
+          account: account.email || null,
+          totalMs: Date.now() - startedAt
+        });
+      } catch (err) {
+        await appendActivity({
+          kind: 'chat',
+          model,
+          ok: false,
+          status: null,
+          ms: Date.now() - startedAt,
+          error: err.message
+        });
+        json(res, 200, { ok: false, status: null, model, error: err.message });
+      }
+      return;
+    }
+
+    // 5. Local dashboard activity log (real requests only).
+    if (url.pathname === '/api/action/activity' && req.method === 'GET') {
+      const entries = await readActivity(200);
+      json(res, 200, { entries, summary: summarizeActivity(entries) });
+      return;
+    }
+
+    json(res, 501, {
       available: false,
-      handoff: 'Gunakan perintah resmi OpenCode `/ag` atau `opencode auth login google` di terminal untuk mengelola akun dan login.'
-    })
-  );
+      handoff:
+        'Endpoint tidak dikenal. Gunakan dashboard novagravity atau perintah resmi OpenCode untuk login akun.'
+    });
+  } catch (err) {
+    json(res, 500, { error: String(err.message || err) });
+  }
 }

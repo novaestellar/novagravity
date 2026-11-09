@@ -1,3 +1,4 @@
 .impeccable/
 node_modules/
 .superpowers/
+src/data/activity.json

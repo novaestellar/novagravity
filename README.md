@@ -1,26 +1,69 @@
 # novagravity
 
-A local-first companion dashboard for the official OpenCode Antigravity plugin (`opencode-antigravity-auth`).
+Dashboard lokal untuk akun, model, dan rate limit Antigravity di OpenCode.
+Antarmuka mengikuti visual novamini (lilac, kartu lembut, dark/light) dengan
+fungsi yang berbeda: verifikasi akun, katalog live, uji model, dan grafik.
 
-## Overview
-- **Name**: `novagravity`
-- **Host**: `127.0.0.1:7155` (strictly localhost-bound)
-- **Visual Identity**: Adapted from NovaGemini's clean operational workbench with distinct orbital gravity branding.
-- **Security Boundary**: Read-only sanitized status adapter. OAuth tokens and credential lifecycles are exclusively handled by OpenCode's native `/ag` flow. No vault mutations or direct token exchanges.
+## Ringkas
 
-## Architecture
-- `server.mjs`: Local HTTP daemon binding to 127.0.0.1:7155.
-- `src/http/app.mjs`: Strict same-origin routing and static asset serving.
-- `src/data/plugin-status.mjs`: Sanitizer reading `antigravity-accounts.json` with recursive redaction of tokens and secrets.
-- `public/`: Single Page Application with 6 distinct views: Overview, Accounts, Models & Quotas, Model Check, Activity, and Settings.
+- **Nama**: `novagravity`
+- **Alamat**: `127.0.0.1:7155` (hanya loopback)
+- **Bahasa**: Indonesia (default), English, 中文
+- **Tema**: gelap dan terang
+- **Kredensial**: tidak ada client id / secret / token di repo ini. Semua dibaca
+  dari paket resmi `opencode-antigravity-auth` yang sudah dipasang OpenCode.
 
-## Running Tests
+## Halaman
+
+1. **ringkasan** — KPI akun/model/kuota/uji, status verifikasi Google, notice
+   kebijakan Google, grafik rate limit per keluarga model, grafik pemakaian uji.
+2. **akun** — pool akun dari vault plugin, tombol hubungkan akun (OAuth resmi),
+   status paket dan verifikasi.
+3. **model & kuota** — katalog live dari `fetchAvailableModels`: keluarga,
+   sisa kuota, waktu reset, notice per model.
+4. **uji model** — kirim permintaan nyata ke Google Cloud Code, tampilkan teks,
+   latensi, token, dan tombol verifikasi bila gateway menolak.
+5. **aktivitas** — log permintaan nyata yang dikirim dari dashboard ini.
+6. **pengaturan** — alamat, integrasi, dan sumber kredensial.
+
+## Verifikasi akun
+
+Google dapat menandai akun dengan `VALIDATION_REQUIRED`. Dashboard membaca
+status lewat `loadCodeAssist`, menampilkan alasannya, dan menyediakan tombol
+**buka verifikasi** yang membuka URL verifikasi resmi Google. Halaman Google
+memakai `X-Frame-Options: DENY`, jadi tidak bisa ditanam di dalam dashboard;
+konfirmasi login/verifikasi tetap milik Google, bukan milik aplikasi ini.
+
+## Arsitektur
+
+- `server.mjs` — daemon HTTP loopback pada port 7155.
+- `src/http/app.mjs` — routing same-origin dan penyajian aset statis.
+- `src/data/antigravity.mjs` — jembatan ke paket plugin resmi: token, OAuth,
+  `loadCodeAssist`, `fetchAvailableModels`, `streamGenerateContent`, pemetaan
+  keluarga kuota, dan ekstraksi URL verifikasi.
+- `src/data/plugin-status.mjs` — pembaca vault tersanitasi + pembaca cache model.
+- `src/data/activity.mjs` — log aktivitas nyata (maks 500 entri).
+- `src/routes/actions.mjs` — endpoint verifikasi, OAuth, refresh katalog, chat.
+- `public/` — SPA 6 halaman.
+- `src/data/models-cache.json` — snapshot katalog terakhir (dibuat oleh
+  `POST /api/action/refresh-models`).
+
+## Endpoint
+
+| Metode | Path | Fungsi |
+| --- | --- | --- |
+| GET | `/api/status` | vault tersanitasi + katalog + kuota + notice |
+| GET | `/api/action/verify-status` | status kelayakan akun + URL verifikasi |
+| GET | `/api/action/oauth-start` | mulai OAuth resmi Antigravity |
+| POST | `/api/action/refresh-models` | tarik katalog live dan simpan cache |
+| POST | `/api/action/chat` | uji inferensi nyata |
+| GET | `/api/action/activity` | log + ringkasan aktivitas |
+
+## Menjalankan
+
 ```bash
 npm test
-```
-
-## Running Dashboard
-```bash
 npm start
 ```
-Buka browser Anda di: `http://127.0.0.1:7155`
+
+Buka `http://127.0.0.1:7155`.

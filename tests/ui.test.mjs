@@ -15,16 +15,49 @@ test('renders_novamini_favicon', async () => {
 
 test('app_js_includes_all_six_views', async () => {
   const js = await fs.readFile('public/assets/app.js', 'utf-8');
-  assert.ok(js.includes('overview'));
-  assert.ok(js.includes('accounts'));
-  assert.ok(js.includes('models'));
-  assert.ok(js.includes('playground'));
-  assert.ok(js.includes('activity'));
-  assert.ok(js.includes('settings'));
+  for (const view of ['overview', 'accounts', 'models', 'playground', 'activity', 'settings']) {
+    assert.ok(js.includes(view), `missing view ${view}`);
+  }
 });
 
 test('playground_warns_before_quota_use', async () => {
   const js = await fs.readFile('public/assets/app.js', 'utf-8');
   assert.ok(js.includes('pgConsent'));
   assert.ok(js.includes('quota_warning'));
+});
+
+test('dashboard_speaks_indonesian_english_and_chinese', async () => {
+  const js = await fs.readFile('public/assets/app.js', 'utf-8');
+  assert.ok(js.includes('id: {'));
+  assert.ok(js.includes('en: {'));
+  assert.ok(js.includes('zh: {'));
+  assert.ok(js.includes('cycleLang'));
+  const html = await fs.readFile('public/index.html', 'utf-8');
+  assert.ok(html.includes("localStorage.getItem('novagravity_lang') || 'id'"));
+});
+
+test('overview_charts_show_rate_limit_and_usage_not_flat_quota', async () => {
+  const js = await fs.readFile('public/assets/app.js', 'utf-8');
+  assert.ok(js.includes('rateChart'));
+  assert.ok(js.includes('usageChart'));
+  assert.ok(js.includes('quotaGroups'));
+  assert.ok(js.includes('usage_empty'));
+});
+
+test('verification_can_be_opened_from_dashboard', async () => {
+  const js = await fs.readFile('public/assets/app.js', 'utf-8');
+  assert.ok(js.includes('openVerification'));
+  assert.ok(js.includes('verify_title'));
+  assert.ok(js.includes('/api/action/verify-status'));
+  assert.ok(js.includes('/api/action/oauth-start'));
+});
+
+test('no_google_client_credentials_are_hardcoded', async () => {
+  const files = await fs.readdir('src', { recursive: true });
+  for (const file of files) {
+    if (!file.endsWith('.mjs') && !file.endsWith('.js') && !file.endsWith('.json')) continue;
+    const content = await fs.readFile(`src/${file}`, 'utf-8');
+    assert.equal(content.includes('apps.googleusercontent.com'), false, `hardcoded client id in ${file}`);
+    assert.equal(content.includes('GOCSPX-'), false, `hardcoded client secret in ${file}`);
+  }
 });

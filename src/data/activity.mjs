@@ -1,0 +1,85 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+function activityFile() {
+  const override = process.env.NOVAGRAVITY_ACTIVITY_FILE;
+  return override ? path.resolve(override) : path.resolve('src/data/activity.json');
+}
+
+const FILE = activityFile();
+const MAX_ENTRIES = 500;
+let writeQueue = Promise.resolve();
+
+export async function readActivity(limit = 100) {
+  try {
+    const raw = await fs.readFile(FILE, 'utf-8');
+    const parsed = JSON.parse(raw);
+    const entries = Array.isArray(parsed) ? parsed : parsed?.entries || [];
+    return entries.slice(-limit).reverse();
+  } catch {
+    return [];
+  }
+}
+
+export function appendActivity(entry) {
+  const record = {
+    at: new Date().toISOString(),
+    kind: entry.kind || 'chat',
+    model: entry.model || null,
+    ok: Boolean(entry.ok),
+    status: entry.status ?? null,
+    ms: Number.isFinite(entry.ms) ? entry.ms : null,
+    error: entry.error ? String(entry.error).slice(0, 300) : null
+  };
+
+  writeQueue = writeQueue.then(async () => {
+    let entries = [];
+    try {
+      const raw = await fs.readFile(FILE, 'utf-8');
+      const parsed = JSON.parse(raw);
+      entries = Array.isArray(parsed) ? parsed : parsed?.entries || [];
+    } catch {
+      entries = [];
+    }
+    entries.push(record);
+    if (entries.length > MAX_ENTRIES) entries = entries.slice(-MAX_ENTRIES);
+    await fs.writeFile(FILE, JSON.stringify(entries, null, 2), 'utf-8');
+    return record;
+  }).catch(() => record);
+
+  return writeQueue;
+}
+
+export function summarizeActivity(entries) {
+  const byModel = new Map();
+  const byDay = new Map();
+  let ok = 0;
+  let fail = 0;
+
+  for (const entry of entries) {
+    if (entry.kind !== 'chat') continue;
+    if (entry.ok) ok += 1;
+    else fail += 1;
+
+    const model = entry.model || 'unknown';
+    byModel.set(model, (byModel.get(model) || 0) + 1);
+
+    const day = String(entry.at || '').slice(0, 10);
+    if (day) {
+      const bucket = byDay.get(day) || { day, ok: 0, fail: 0 };
+      if (entry.ok) bucket.ok += 1;
+      else bucket.fail += 1;
+      byDay.set(day, bucket);
+    }
+  }
+
+  return {
+    total: ok + fail,
+    ok,
+    fail,
+    byModel: [...byModel.entries()]
+      .map(([model, count]) => ({ model, count }))
+      .sort((a, b) => b.count - a.count),
+    byDay: [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day))
+  };
+}

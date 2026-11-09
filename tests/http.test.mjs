@@ -51,7 +51,7 @@ test('no_wildcard_cors_header', async () => {
   }
 });
 
-test('unavailable_action_returns_official_flow_handoff', async () => {
+test('unknown_action_returns_official_flow_handoff', async () => {
   const app = createApp({ statusAdapter: async () => ({ available: true, accounts: [] }) });
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -61,7 +61,8 @@ test('unavailable_action_returns_official_flow_handoff', async () => {
     const res = await fetch(`http://127.0.0.1:${port}/api/action/login`, { method: 'POST' });
     const data = await res.json();
     assert.equal(res.status, 501);
-    assert.ok(data.handoff.includes('/ag'));
+    assert.equal(data.available, false);
+    assert.ok(data.handoff.includes('OpenCode'));
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
