@@ -26,9 +26,13 @@ export function appendActivity(entry) {
     at: new Date().toISOString(),
     kind: entry.kind || 'chat',
     model: entry.model || null,
+    account: entry.account || null,
     ok: Boolean(entry.ok),
     status: entry.status ?? null,
     ms: Number.isFinite(entry.ms) ? entry.ms : null,
+    inputTokens: Number.isFinite(entry.inputTokens) ? entry.inputTokens : null,
+    outputTokens: Number.isFinite(entry.outputTokens) ? entry.outputTokens : null,
+    totalTokens: Number.isFinite(entry.totalTokens) ? entry.totalTokens : null,
     error: entry.error ? String(entry.error).slice(0, 300) : null
   };
 
@@ -55,11 +59,17 @@ export function summarizeActivity(entries) {
   const byDay = new Map();
   let ok = 0;
   let fail = 0;
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let totalTokens = 0;
 
   for (const entry of entries) {
     if (entry.kind !== 'chat') continue;
     if (entry.ok) ok += 1;
     else fail += 1;
+    inputTokens += Number(entry.inputTokens) || 0;
+    outputTokens += Number(entry.outputTokens) || 0;
+    totalTokens += Number(entry.totalTokens) || 0;
 
     const model = entry.model || 'unknown';
     byModel.set(model, (byModel.get(model) || 0) + 1);
@@ -77,6 +87,9 @@ export function summarizeActivity(entries) {
     total: ok + fail,
     ok,
     fail,
+    inputTokens,
+    outputTokens,
+    totalTokens,
     byModel: [...byModel.entries()]
       .map(([model, count]) => ({ model, count }))
       .sort((a, b) => b.count - a.count),

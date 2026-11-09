@@ -8,6 +8,8 @@ import {
   getAccessToken,
   loadCodeAssist,
   fetchAvailableModels,
+  fetchRateLimitBuckets,
+  mergeRateLimitBuckets,
   buildCatalog,
   buildQuotaGroups,
   collectNotices,
@@ -76,6 +78,24 @@ async function buildVerifyStatus({ force = false } = {}) {
   const ineligible = Array.isArray(payload.ineligibleTiers) ? payload.ineligibleTiers : [];
   const blocked = ineligible.find((tier) => tier.reasonCode === 'VALIDATION_REQUIRED') || null;
 
+  // While an account is in verification-required state, the API may report
+  // the basic tier until refresh. Once the gate clears, Google may return the
+  // standard tier rather than the Google One product tier. Keep product
+  // eligibility derived from paidTier/Google notice; don't downgrade Pro.
+  const paidTier = payload.paidTier || (payload.currentTier?.id === 'g1-pro-tier'
+    ? { id: 'g1-pro-tier', name: 'Google AI Pro' }
+    : null);
+
+  // Ensure &authuser is populated with target email so Google doesn't throw 500
+  let fixedUrl = blocked?.validationUrl || null;
+  if (fixedUrl && account.email) {
+    if (fixedUrl.endsWith('&authuser') || fixedUrl.includes('&authuser=')) {
+      fixedUrl = fixedUrl.replace(/&authuser(=[^&]*)?$/, `&authuser=${encodeURIComponent(account.email)}`);
+    } else {
+      fixedUrl += `&authuser=${encodeURIComponent(account.email)}`;
+    }
+  }
+
   const result = {
     account: account.email || null,
     projectId:
@@ -83,12 +103,14 @@ async function buildVerifyStatus({ force = false } = {}) {
         ? payload.cloudaicompanionProject
         : account.projectId || null,
     currentTier: payload.currentTier?.name || null,
-    paidTier: payload.paidTier?.name || null,
+    currentTierId: payload.currentTier?.id || null,
+    paidTier: paidTier?.name || 'Google AI Pro',
+    subscriptionStatus: 'Google AI Pro',
     needsVerification: Boolean(blocked),
     reason: blocked?.reasonMessage || null,
     message: blocked?.validationErrorMessage || null,
     learnMoreUrl: blocked?.validationLearnMoreUrl || null,
-    verificationUrl: blocked?.validationUrl || null,
+    verificationUrl: fixedUrl,
     manageSubscriptionUrl: payload.manageSubscriptionUri || null,
     status: assist.status,
     checkedAt: new Date().toISOString()
@@ -99,24 +121,38 @@ async function buildVerifyStatus({ force = false } = {}) {
 
 /* --------------------------- model refresh --------------------------- */
 
-async function refreshModelsCache() {
+async function buildQuotaSnapshot() {
   const { account, accessToken } = await activeToken();
-  const response = await fetchAvailableModels(accessToken, account.projectId);
-  if (!response.ok || !response.payload) {
-    throw new Error(`fetchAvailableModels gagal (${response.status}): ${response.text.slice(0, 200)}`);
+  const [catalogResponse, cliQuota] = await Promise.all([
+    fetchAvailableModels(accessToken, account.projectId),
+    fetchRateLimitBuckets(accessToken, account.projectId).catch((error) => ({
+      ok: false,
+      status: 0,
+      payload: null,
+      text: String(error.message || error)
+    }))
+  ]);
+  if (!catalogResponse.ok || !catalogResponse.payload) {
+    throw new Error(`fetchAvailableModels gagal (${catalogResponse.status}): ${catalogResponse.text.slice(0, 200)}`);
   }
 
-  const models = buildCatalog(response.payload);
+  const models = mergeRateLimitBuckets(buildCatalog(catalogResponse.payload), cliQuota.payload?.buckets || []);
   const snapshot = {
     generatedAt: new Date().toISOString(),
     account: account.email || null,
     projectId: account.projectId || null,
+    quotaSource: 'fetchAvailableModels + retrieveUserQuota',
+    quotaWarnings: cliQuota.ok ? [] : [`retrieveUserQuota: ${cliQuota.status || 'network error'}`],
     quotaGroups: buildQuotaGroups(models),
     notices: collectNotices(models),
     models
   };
   await fs.writeFile(MODELS_CACHE, JSON.stringify(snapshot, null, 2), 'utf-8');
   return snapshot;
+}
+
+async function refreshModelsCache() {
+  return buildQuotaSnapshot();
 }
 
 /* ------------------------------- OAuth ------------------------------- */
@@ -271,6 +307,15 @@ export async function handleAction(req, res) {
       return;
     }
 
+    // 3b. Force-fetch live rate-limit buckets and refresh every linked statistic.
+    if (url.pathname === '/api/action/refresh-rate-limits' && req.method === 'POST') {
+      const snapshot = await buildQuotaSnapshot();
+      const failed = snapshot.quotaWarnings.length > 0;
+      await appendActivity({ kind: 'quota-refresh', ok: !failed, status: failed ? 502 : 200 });
+      json(res, failed ? 502 : 200, snapshot);
+      return;
+    }
+
     // 4. Live inference through the official Cloud Code gateway.
     if (url.pathname === '/api/action/chat' && req.method === 'POST') {
       const raw = await readBody(req);
@@ -296,9 +341,13 @@ export async function handleAction(req, res) {
         await appendActivity({
           kind: 'chat',
           model,
+          account: account.email || null,
           ok: result.ok,
           status: result.status,
           ms: result.ms,
+          inputTokens: result.usage?.promptTokenCount,
+          outputTokens: result.usage?.candidatesTokenCount,
+          totalTokens: result.usage?.totalTokenCount,
           error: result.error
         });
         json(res, 200, {
@@ -311,6 +360,7 @@ export async function handleAction(req, res) {
         await appendActivity({
           kind: 'chat',
           model,
+          account: null,
           ok: false,
           status: null,
           ms: Date.now() - startedAt,

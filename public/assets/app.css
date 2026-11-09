@@ -343,7 +343,7 @@ code {
   line-height: 1.55;
 }
 
-.legend { display: flex; flex-direction: column; gap: 6px; }
+.legend { display: flex; flex-direction: column; gap: 6px; max-height: 210px; overflow-y: auto; padding-right: 4px; }
 .legend-row {
   display: flex;
   justify-content: space-between;

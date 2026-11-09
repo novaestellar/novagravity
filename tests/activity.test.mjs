@@ -13,7 +13,7 @@ test.after(async () => {
 });
 
 test('activity_persists_and_summarizes_real_requests', async () => {
-  await appendActivity({ kind: 'chat', model: 'gemini-3.8-flash-high', ok: true, status: 200, ms: 1200 });
+  await appendActivity({ kind: 'chat', model: 'gemini-3.8-flash-high', ok: true, status: 200, ms: 1200, inputTokens: 10, outputTokens: 5, totalTokens: 15 });
   await appendActivity({ kind: 'chat', model: 'gemini-3.8-flash-high', ok: false, status: 403, ms: 300, error: 'VALIDATION_REQUIRED' });
   await appendActivity({ kind: 'refresh', ok: true, status: 200 });
 
@@ -26,6 +26,7 @@ test('activity_persists_and_summarizes_real_requests', async () => {
   assert.equal(summary.ok, 1);
   assert.equal(summary.fail, 1);
   assert.deepEqual(summary.byModel[0], { model: 'gemini-3.8-flash-high', count: 2 });
+  assert.equal(summary.totalTokens, 15);
 });
 
 test('activity_survives_corrupt_file', async () => {

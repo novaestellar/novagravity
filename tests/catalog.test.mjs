@@ -4,6 +4,7 @@ import {
   buildCatalog,
   buildQuotaGroups,
   collectNotices,
+  mergeRateLimitBuckets,
   extractVerificationUrl,
   classifyFamily
 } from '../src/data/antigravity.mjs';
@@ -15,6 +16,10 @@ const payload = {
       maxTokens: 1048576,
       maxOutputTokens: 65536,
       quotaInfo: { remainingFraction: 1, resetTime: '2026-11-09T06:38:26Z' }
+    },
+    'gemini-3.8-flash-medium': {
+      displayName: 'Gemini 3.8 Flash (Medium)',
+      quotaInfo: { remainingFraction: 1 }
     },
     'claude-opus-4-6-thinking': {
       displayName: 'Claude Opus 4.6 (Thinking)',
@@ -47,7 +52,7 @@ test('buildCatalog_drops_internal_gateway_ids', () => {
   assert.equal(ids.includes('chat_23310'), false);
   assert.equal(ids.includes('tab_flash_lite_preview'), false);
   assert.equal(ids.includes('gemini-3.8-flash-tiered'), false);
-  assert.equal(ids.length, 4);
+  assert.equal(ids.length, 5);
 });
 
 test('buildCatalog_maps_quota_family_and_notice', () => {
@@ -63,20 +68,41 @@ test('buildCatalog_maps_quota_family_and_notice', () => {
   assert.equal(classifyFamily('gemini-3.8-flash-low'), 'gemini-flash');
 });
 
-test('buildQuotaGroups_uses_lowest_remaining_per_family', () => {
-  const groups = buildQuotaGroups(buildCatalog(payload));
+test('buildQuotaGroups_keeps_per_model_buckets_and_one_shared_claude_bucket', () => {
+  const catalog = buildCatalog(payload);
+  const groups = buildQuotaGroups(catalog);
   const claude = groups.find((g) => g.family === 'claude');
   assert.equal(claude.modelCount, 1);
   assert.equal(claude.remainingFraction, 0.4);
 
-  const flash = groups.find((g) => g.family === 'gemini-flash');
-  assert.equal(flash.remainingFraction, 1);
+  const gemini = groups.filter((g) => g.family === 'gemini-flash');
+  assert.ok(gemini.length >= 2);
+  assert.ok(gemini.every((g) => g.modelId));
 
-  const pro = groups.find((g) => g.family === 'gemini-pro');
+  const pro = groups.find((g) => g.modelId === 'gemini-2.5-pro');
   assert.equal(pro.remainingFraction, 0.9);
 
   // disabled models never create a quota window
-  assert.equal(groups.some((g) => g.family === 'other'), false);
+  assert.equal(groups.some((g) => g.modelId === 'gemini-4-argon-disabled'), false);
+});
+
+test('mergeRateLimitBuckets_overrides_live_gemini_quota', () => {
+  const models = buildCatalog(payload);
+  const merged = mergeRateLimitBuckets(models, [{
+    modelId: 'gemini-3.8-flash-high',
+    remainingFraction: 0.73,
+    resetTime: '2026-11-09T06:00:00Z'
+  }]);
+  const target = merged.find((m) => m.id === 'gemini-3.8-flash-high');
+  assert.equal(target.quotaPercent, 73);
+  assert.equal(target.resetTime, '2026-11-09T06:00:00Z');
+});
+
+test('catalog_preserves_google_5_5_notice_without_claiming_5_5_model_id', () => {
+  const claude = buildCatalog(payload).find((m) => m.id === 'claude-opus-4-6-thinking');
+  assert.equal(claude.displayName, 'Claude Opus 5.5 (via 4.6 thinking route)');
+  assert.equal(claude.id, 'claude-opus-4-6-thinking');
+  assert.ok(claude.notice.includes('Opus 5.5') || claude.notice.includes('Third-party'));
 });
 
 test('collectNotices_deduplicates_policy_text', () => {

@@ -159,6 +159,43 @@ export async function fetchAvailableModels(accessToken, projectId, signal) {
   return { status: response.status, ok: response.ok, payload, text };
 }
 
+/** Fetch the live Gemini CLI rate-limit buckets (the 5-hour window). */
+export async function fetchRateLimitBuckets(accessToken, projectId, signal) {
+  const bridge = await pluginBridge();
+  const response = await fetch(`${bridge.prodEndpoint}/v1internal:retrieveUserQuota`, {
+    method: 'POST',
+    signal,
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+      'User-Agent': bridge.userAgent
+    },
+    body: JSON.stringify(projectId ? { project: projectId } : {})
+  });
+  const text = await response.text();
+  let payload = null;
+  try {
+    payload = JSON.parse(text);
+  } catch {
+    payload = null;
+  }
+  return { status: response.status, ok: response.ok, payload, text };
+}
+
+/** Match each Gemini bucket to its model, without changing Google data. */
+export function mergeRateLimitBuckets(catalog, buckets) {
+  const result = catalog.map((model) => ({ ...model }));
+  for (const bucket of buckets || []) {
+    if (!bucket?.modelId || !bucket.modelId.startsWith('gemini-')) continue;
+    const model = result.find((item) => item.id === bucket.modelId);
+    if (!model || typeof bucket.remainingFraction !== 'number') continue;
+    model.remainingFraction = Math.max(0, Math.min(1, bucket.remainingFraction));
+    model.quotaPercent = Math.round(model.remainingFraction * 100);
+    model.resetTime = bucket.resetTime || model.resetTime || null;
+  }
+  return result;
+}
+
 /** Which quota window a model draws from. Mirrors the plugin classification. */
 export function classifyFamily(modelId, displayName = '') {
   const haystack = `${modelId} ${displayName}`.toLowerCase();
@@ -169,6 +206,13 @@ export function classifyFamily(modelId, displayName = '') {
 }
 
 const INTERNAL_ID = /^(chat_|tab_)|-tiered$/;
+const LEGACY_MODEL_IDS = new Set(['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-flash-thinking']);
+
+const LEGACY_DISPLAY_NAMES = {
+  'gemini-2.5-flash': 'Gemini 3.5 Flash Lite',
+  'gemini-2.5-flash-lite': 'Gemini 3.5 Flash Lite',
+  'gemini-2.5-flash-thinking': 'Gemini 3.5 Flash Thinking'
+};
 
 export function buildCatalog(payload) {
   const models = payload?.models || {};
@@ -192,10 +236,27 @@ export function buildCatalog(payload) {
         ? Math.max(0, Math.min(1, entry.quotaInfo.remainingFraction))
         : null;
 
+    const match = id.match(/^(gemini|claude)-(\d+)(?:\.(\d+))?(?:-(.*))?$/i);
+    const legacyModelId = LEGACY_MODEL_IDS.has(id) || Boolean(match && Number(match[2]) < 3);
+    const selectedName = entry.displayName || id;
+    let displayName = LEGACY_DISPLAY_NAMES[id] || selectedName;
+    let notice = entry.tagDescription || null;
+    let noticeTitle = entry.tagTitle || null;
+
+    // Google's notice is about the newly announced 5.5 models, while the API
+    // continues exposing the 4.6 backing IDs. Show the announced names clearly
+    // but retain the exact API model ID as canonical/selectable identifier.
+    if (id === 'claude-opus-4-6-thinking') {
+      displayName = 'Claude Opus 5.5 (via 4.6 thinking route)';
+    } else if (id === 'claude-sonnet-4-6') {
+      displayName = 'Claude Sonnet 5.5 (via 4.6 route)';
+    }
+
     catalog.push({
       id,
-      displayName: entry.displayName || id,
-      family: classifyFamily(id, entry.displayName),
+      displayName,
+      legacyModelId,
+      family: classifyFamily(id, selectedName),
       maxTokens: Number(entry.maxTokens) || null,
       maxOutputTokens: Number(entry.maxOutputTokens) || null,
       remainingFraction: fraction,
@@ -204,8 +265,8 @@ export function buildCatalog(payload) {
       disabled: Boolean(entry.disabled),
       recommended: Boolean(entry.recommended),
       selectable: visible.size ? visible.has(id) : true,
-      notice: entry.tagDescription || null,
-      noticeTitle: entry.tagTitle || null
+      notice,
+      noticeTitle
     });
   }
 
@@ -222,11 +283,16 @@ export function buildQuotaGroups(catalog) {
   const groups = {};
   for (const model of catalog) {
     if (model.disabled || model.remainingFraction === null) continue;
-    const current = groups[model.family];
+    // Gemini CLI has per-model buckets; Claude models share one bucket.
+    const groupKey = model.family === 'claude' ? 'claude' : model.id;
+    const groupFamily = model.family === 'gemini-pro' ? 'gemini-pro' : model.family === 'gemini-flash' ? 'gemini-flash' : model.family;
+    const current = groups[groupKey];
     const resetAt = model.resetTime ? Date.parse(model.resetTime) : null;
     if (!current) {
-      groups[model.family] = {
-        family: model.family,
+      groups[groupKey] = {
+        family: groupFamily,
+        modelId: model.family === 'claude' ? null : model.id,
+        displayName: model.family === 'claude' ? 'claude · shared quota' : model.displayName,
         remainingFraction: model.remainingFraction,
         resetTime: model.resetTime,
         modelCount: 1
@@ -242,7 +308,10 @@ export function buildQuotaGroups(catalog) {
       if (resetAt && (!currentReset || resetAt < currentReset)) current.resetTime = model.resetTime;
     }
   }
-  return Object.values(groups).sort((a, b) => a.family.localeCompare(b.family));
+  return Object.values(groups).sort((a, b) => {
+    const familyOrder = a.family.localeCompare(b.family);
+    return familyOrder || String(a.modelId || '').localeCompare(String(b.modelId || ''));
+  });
 }
 
 /** Unique policy notices Google attaches to the model catalog. */

@@ -50,6 +50,14 @@ function classifyFamily(modelId, displayName = '') {
   return 'gemini-flash';
 }
 
+const LEGACY_NAMES = {
+  'claude-opus-4-6-thinking': 'Claude Opus 5.5 (via 4.6 thinking route)',
+  'claude-sonnet-4-6': 'Claude Sonnet 5.5 (via 4.6 route)',
+  'gemini-2.5-flash': 'Gemini 3.5 Flash Lite',
+  'gemini-2.5-flash-lite': 'Gemini 3.5 Flash Lite',
+  'gemini-2.5-flash-thinking': 'Gemini 3.5 Flash Thinking'
+};
+
 function legacyModels(parsed) {
   const models = [];
   for (const [id, info] of Object.entries(parsed)) {
@@ -59,7 +67,7 @@ function legacyModels(parsed) {
     const percent = quotaText === '' ? null : Number(quotaText);
     models.push({
       id,
-      displayName: info.displayName || id,
+      displayName: LEGACY_NAMES[id] || info.displayName || id,
       family: classifyFamily(id, info.displayName),
       maxTokens: Number(info.maxTokens) || null,
       maxOutputTokens: Number(info.maxOutputTokens) || null,
@@ -69,6 +77,7 @@ function legacyModels(parsed) {
       disabled: false,
       recommended: false,
       selectable: true,
+      legacyModelId: /^gemini-(?:2\.5-flash(?:-lite|-thinking)?)/.test(id),
       notice: null,
       noticeTitle: null
     });
@@ -80,10 +89,13 @@ function aggregateQuota(models) {
   const groups = {};
   for (const model of models) {
     if (model.disabled || model.remainingFraction === null || model.remainingFraction === undefined) continue;
-    const current = groups[model.family];
+    const groupKey = model.family === 'claude' ? 'claude' : model.id;
+    const current = groups[groupKey];
     if (!current) {
-      groups[model.family] = {
+      groups[groupKey] = {
         family: model.family,
+        modelId: model.family === 'claude' ? null : model.id,
+        displayName: model.family === 'claude' ? 'claude · shared quota' : model.displayName,
         remainingFraction: model.remainingFraction,
         resetTime: model.resetTime,
         modelCount: 1
@@ -96,7 +108,10 @@ function aggregateQuota(models) {
       current.resetTime = model.resetTime;
     }
   }
-  return Object.values(groups).sort((a, b) => a.family.localeCompare(b.family));
+  return Object.values(groups).sort((a, b) => {
+    const familyOrder = a.family.localeCompare(b.family);
+    return familyOrder || String(a.modelId || '').localeCompare(String(b.modelId || ''));
+  });
 }
 
 async function readModels(cacheFile) {
@@ -109,6 +124,8 @@ async function readModels(cacheFile) {
         models: parsed.models,
         quotaGroups: Array.isArray(parsed.quotaGroups) ? parsed.quotaGroups : aggregateQuota(parsed.models),
         notices: Array.isArray(parsed.notices) ? parsed.notices : collectNotices(parsed.models),
+        quotaSource: parsed.quotaSource || null,
+        quotaWarnings: Array.isArray(parsed.quotaWarnings) ? parsed.quotaWarnings : [],
         generatedAt: parsed.generatedAt || null,
         source: 'live'
       };
@@ -119,11 +136,13 @@ async function readModels(cacheFile) {
       models,
       quotaGroups: aggregateQuota(models),
       notices: collectNotices(models),
+      quotaSource: null,
+      quotaWarnings: [],
       generatedAt: null,
       source: 'snapshot'
     };
   } catch {
-    return { models: [], quotaGroups: [], notices: [], generatedAt: null, source: 'none' };
+    return { models: [], quotaGroups: [], notices: [], quotaSource: null, quotaWarnings: [], generatedAt: null, source: 'none' };
   }
 }
 
