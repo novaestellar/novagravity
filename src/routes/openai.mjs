@@ -2,14 +2,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {
-  pluginBridge,
   getAccessToken,
   gatewayPost,
-  extractJsonText,
-  extractSseText,
   activeAccount
 } from '../data/antigravity.mjs';
 import { appendActivity } from '../data/activity.mjs';
+import { convertOpenAIChatRequest, convertGeminiResponse, parseGeminiStreamEvent } from './openai-conversion.mjs';
 
 const CONFIG_DIR = path.join(process.env.USERPROFILE || process.env.HOME, '.config', 'opencode');
 const VAULT_FILE = path.join(CONFIG_DIR, 'antigravity-accounts.json');
@@ -21,40 +19,6 @@ async function activeToken() {
   if (!account?.refreshToken) throw new Error('No active account found in OpenCode vault.');
   const token = await getAccessToken(account.refreshToken);
   return { vault, account, accessToken: token.access_token };
-}
-
-function parseOpenAIMessages(messages = []) {
-  const contents = [];
-  let systemPrompt = '';
-
-  for (const msg of messages) {
-    const role = msg.role;
-    let text = '';
-    if (typeof msg.content === 'string') {
-      text = msg.content;
-    } else if (Array.isArray(msg.content)) {
-      text = msg.content
-        .map((part) => (typeof part === 'string' ? part : part?.text || ''))
-        .join('\n');
-    }
-
-    if (role === 'system') {
-      systemPrompt += (systemPrompt ? '\n\n' : '') + text;
-    } else {
-      const gRole = role === 'assistant' ? 'model' : 'user';
-      if (systemPrompt && gRole === 'user') {
-        text = `[System Instructions]\n${systemPrompt}\n\n[User Message]\n${text}`;
-        systemPrompt = '';
-      }
-      contents.push({ role: gRole, parts: [{ text }] });
-    }
-  }
-
-  if (systemPrompt && contents.length === 0) {
-    contents.push({ role: 'user', parts: [{ text: `[System Instructions]\n${systemPrompt}` }] });
-  }
-
-  return contents;
 }
 
 export async function handleOpenAIModels(req, res) {
@@ -96,14 +60,18 @@ export async function handleOpenAIChat(req, res) {
       return;
     }
 
-    let model = String(body.model || 'gemini-3.8-flash-high');
-    if (model.startsWith('grav/')) model = model.slice(5);
+    let converted;
+    try {
+      converted = convertOpenAIChatRequest(body);
+    } catch (err) {
+      res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ error: { message: err.message, type: 'invalid_request_error' } }));
+      return;
+    }
 
+    const model = converted.model;
+    const requestPayload = converted.request;
     const isStream = Boolean(body.stream);
-    const temperature = typeof body.temperature === 'number' ? body.temperature : 0.4;
-    const maxTokens = typeof body.max_tokens === 'number' ? body.max_tokens : 2048;
-
-    const contents = parseOpenAIMessages(body.messages || []);
     const completionId = `chatcmpl-${crypto.randomBytes(12).toString('hex')}`;
     const created = Math.floor(Date.now() / 1000);
 
@@ -116,13 +84,7 @@ export async function handleOpenAIChat(req, res) {
           project: account.projectId || 'aicode-consumers',
           model,
           userAgent: 'antigravity',
-          request: {
-            contents,
-            generationConfig: {
-              temperature,
-              maxOutputTokens: maxTokens
-            }
-          }
+          request: requestPayload
         }
       });
 
@@ -154,6 +116,19 @@ export async function handleOpenAIChat(req, res) {
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
+        const toolIndexes = new Map();
+        let finishReason = 'stop';
+
+        const writeChunk = (delta, reason = null) => {
+          const chunk = {
+            id: completionId,
+            object: 'chat.completion.chunk',
+            created,
+            model,
+            choices: [{ index: 0, delta, finish_reason: reason }]
+          };
+          res.write(`data: ${JSON.stringify(chunk)}\n\n`);
+        };
 
         while (true) {
           const { done, value } = await reader.read();
@@ -166,46 +141,32 @@ export async function handleOpenAIChat(req, res) {
             if (!line.startsWith('data:')) continue;
             const payload = line.slice(5).trim();
             if (!payload || payload === '[DONE]') continue;
-            try {
-              const parsed = JSON.parse(payload);
-              const resp = parsed.response || parsed;
-              const candidates = resp.candidates || [];
-              let partText = '';
-              for (const cand of candidates) {
-                for (const part of cand.content?.parts || []) {
-                  if (typeof part.text === 'string' && !part.thought) {
-                    partText += part.text;
-                  }
-                }
+            for (const event of parseGeminiStreamEvent(payload, toolIndexes)) {
+              if (event.type === 'text') {
+                writeChunk({ content: event.text });
+              } else if (event.type === 'tool_call') {
+                finishReason = 'tool_calls';
+                const { index, ...toolCall } = event.toolCall;
+                writeChunk({ tool_calls: [{ index, ...toolCall }] });
               }
-              if (partText) {
-                const chunk = {
-                  id: completionId,
-                  object: 'chat.completion.chunk',
-                  created,
-                  model,
-                  choices: [
-                    {
-                      index: 0,
-                      delta: { content: partText },
-                      finish_reason: null
-                    }
-                  ]
-                };
-                res.write(`data: ${JSON.stringify(chunk)}\n\n`);
-              }
-            } catch {}
+            }
           }
         }
 
-        const finalChunk = {
-          id: completionId,
-          object: 'chat.completion.chunk',
-          created,
-          model,
-          choices: [{ index: 0, delta: {}, finish_reason: 'stop' }]
-        };
-        res.write(`data: ${JSON.stringify(finalChunk)}\n\n`);
+        if (buffer.startsWith('data:')) {
+          const payload = buffer.slice(5).trim();
+          for (const event of parseGeminiStreamEvent(payload, toolIndexes)) {
+            if (event.type === 'text') {
+              writeChunk({ content: event.text });
+            } else if (event.type === 'tool_call') {
+              finishReason = 'tool_calls';
+              const { index, ...toolCall } = event.toolCall;
+              writeChunk({ tool_calls: [{ index, ...toolCall }] });
+            }
+          }
+        }
+
+        writeChunk({}, finishReason);
         res.write('data: [DONE]\n\n');
         res.end();
 
@@ -219,10 +180,10 @@ export async function handleOpenAIChat(req, res) {
         });
       } else {
         const raw = await response.text();
-        const contentType = response.headers.get('content-type') || '';
-        const parsed = contentType.includes('event-stream') || raw.startsWith('data:')
-          ? extractSseText(raw)
-          : extractJsonText(raw);
+        const parsed = convertGeminiResponse(raw);
+        for (const call of parsed.message.tool_calls || []) {
+          call.thought_signature ||= 'skip_thought_signature_validator';
+        }
         const promptTokens = parsed.usage?.promptTokenCount || 0;
         const completionTokens = parsed.usage?.candidatesTokenCount || 0;
 
@@ -234,14 +195,14 @@ export async function handleOpenAIChat(req, res) {
           choices: [
             {
               index: 0,
-              message: { role: 'assistant', content: parsed.text || '' },
-              finish_reason: 'stop'
+              message: parsed.message,
+              finish_reason: parsed.finishReason
             }
           ],
           usage: {
             prompt_tokens: promptTokens,
             completion_tokens: completionTokens,
-            total_tokens: promptTokens + completionTokens
+            total_tokens: parsed.usage?.totalTokenCount || promptTokens + completionTokens
           }
         };
 

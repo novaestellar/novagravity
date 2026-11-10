@@ -48,6 +48,12 @@ konfirmasi login/verifikasi tetap milik Google, bukan milik aplikasi ini.
 - `src/data/models-cache.json` — snapshot katalog terakhir (dibuat oleh
   `POST /api/action/refresh-models`).
 
+## Tool calling on the 9Router endpoint
+
+`POST /v1/chat/completions` forwards OpenAI `tools` and `tool_choice` to Gemini function declarations, returns Google function calls as OpenAI `choices[0].message.tool_calls`, and accepts the tool result in a following `role: "tool"` message. The client/agent executes the requested tool; novagravity only translates and relays the call. Google `thought_signature` is returned on the tool call and should be preserved when the client sends the assistant tool-call message back for the next turn.
+
+Use `stream: true` for streamed text/tool-call deltas. Multi-turn tool round trips are supported; incomplete or unmatched tool-result messages are rejected rather than silently sent to Google.
+
 ## Endpoint
 
 | Metode | Path | Fungsi |
