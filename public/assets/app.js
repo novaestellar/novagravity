@@ -305,6 +305,8 @@ async function recheckVerification(btn) {
 
 let activeOAuthUrl = '';
 
+let addAccountPoller = null;
+
 async function startAddAccount() {
   const res = await getJson('/api/action/oauth-start');
   if (res.error) {
@@ -314,6 +316,20 @@ async function startAddAccount() {
   activeOAuthUrl = res.url;
   showAddAccountModal();
   window.open(res.url, '_blank', 'noopener');
+
+  // Background auto-poller: if the browser completed oauth on port 7155, close modal automatically
+  const initialCount = (state.status?.accounts || []).length;
+  if (addAccountPoller) clearInterval(addAccountPoller);
+  addAccountPoller = setInterval(async () => {
+    await loadAll({ silent: true });
+    const currentCount = (state.status?.accounts || []).length;
+    if (currentCount > initialCount) {
+      clearInterval(addAccountPoller);
+      addAccountPoller = null;
+      closeAddAccountModal();
+      alert(t('add_modal_success'));
+    }
+  }, 2500);
 }
 
 function showAddAccountModal() {
@@ -345,6 +361,10 @@ function showAddAccountModal() {
 }
 
 function closeAddAccountModal() {
+  if (addAccountPoller) {
+    clearInterval(addAccountPoller);
+    addAccountPoller = null;
+  }
   const modal = document.getElementById('accountModal');
   if (modal) modal.style.display = 'none';
 }
@@ -370,7 +390,16 @@ async function submitCallbackUrl() {
       closeAddAccountModal();
       await loadAll();
     } else {
-      alert(res.error || 'Failed to exchange token');
+      // Check if account was already added by background callback
+      await loadAll({ silent: true });
+      const currentVault = state.status?.accounts || [];
+      const isAlreadyInVault = currentVault.some(a => val.includes(a.email));
+      if (isAlreadyInVault) {
+        alert(t('add_modal_success'));
+        closeAddAccountModal();
+      } else {
+        alert(res.error || 'Failed to exchange token');
+      }
     }
   } catch (err) {
     alert('Connection error: ' + err.message);
