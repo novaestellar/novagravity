@@ -358,18 +358,25 @@ async function submitCallbackUrl() {
     return;
   }
   btn.disabled = true;
-  const res = await getJson('/api/action/exchange-code', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ url: val })
-  });
-  btn.disabled = false;
-  if (res.ok) {
-    alert(t('add_modal_success'));
-    closeAddAccountModal();
-    await loadAll();
-  } else {
-    alert(res.error || 'Failed to exchange token');
+  btn.textContent = 'Connecting…';
+  try {
+    const res = await getJson('/api/action/exchange-code', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: val })
+    });
+    if (res.ok) {
+      alert(t('add_modal_success'));
+      closeAddAccountModal();
+      await loadAll();
+    } else {
+      alert(res.error || 'Failed to exchange token');
+    }
+  } catch (err) {
+    alert('Connection error: ' + err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = t('add_modal_exchange_btn');
   }
 }
 

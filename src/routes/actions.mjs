@@ -419,11 +419,13 @@ export async function handleAction(req, res) {
       try { body = JSON.parse(raw || '{}'); } catch {}
       let code = body.code || '';
       let state = body.state || '';
+      let redirectUri = '';
       if (body.url) {
         try {
           const parsed = new URL(body.url);
           code = parsed.searchParams.get('code') || code;
           state = parsed.searchParams.get('state') || state;
+          redirectUri = `${parsed.protocol}//${parsed.host}${parsed.pathname}`;
         } catch {}
       }
       if (!code || !state) {
@@ -431,22 +433,57 @@ export async function handleAction(req, res) {
         return;
       }
       const bridge = await pluginBridge();
-      const exchanged = await bridge.exchangeAntigravity(code, state);
-      if (exchanged.type !== 'success') {
-        json(res, 400, { error: exchanged.error || 'Token exchange failed with Google.' });
+      let verifier = '';
+      let projectId = '';
+      try {
+        const decoded = decodeState(state);
+        verifier = decoded.verifier;
+        projectId = decoded.projectId;
+      } catch {}
+
+      const effectiveRedirectUri = redirectUri || (body.url?.includes('7155') ? 'http://localhost:7155/oauth-callback' : bridge.redirectUri);
+
+      const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+          'User-Agent': 'google-api-nodejs-client/9.15.1'
+        },
+        body: new URLSearchParams({
+          client_id: bridge.clientId,
+          client_secret: bridge.clientSecret,
+          code,
+          grant_type: 'authorization_code',
+          redirect_uri: effectiveRedirectUri,
+          code_verifier: verifier
+        })
+      });
+
+      if (!tokenResponse.ok) {
+        const errText = await tokenResponse.text();
+        json(res, 400, { error: `Google exchange failed: ${errText}` });
         return;
       }
+
+      const tokenPayload = await tokenResponse.json();
+      const userInfoResponse = await fetch('https://www.googleapis.com/oauth2/v1/userinfo?alt=json', {
+        headers: {
+          Authorization: `Bearer ${tokenPayload.access_token}`,
+          'User-Agent': 'google-api-nodejs-client/9.15.1'
+        }
+      });
+      const userInfo = userInfoResponse.ok ? await userInfoResponse.json() : {};
+      const email = userInfo.email || 'unknown';
+
       let vault = { version: 4, accounts: [], activeIndex: 0 };
       try { vault = await readVault(); } catch {}
       if (!Array.isArray(vault.accounts)) vault.accounts = [];
-      const email = exchanged.email || 'unknown';
-      const refreshToken = String(exchanged.refresh || '').split('|')[0];
-      const projectId = exchanged.projectId || 'aicode-consumers';
+
       const nextAcc = {
         id: crypto.createHash('sha256').update(email).digest('hex').slice(0, 24),
         email,
-        refreshToken,
-        projectId,
+        refreshToken: tokenPayload.refresh_token,
+        projectId: projectId || 'aicode-consumers',
         enabled: true,
         addedAt: Date.now(),
         lastUsed: 0
