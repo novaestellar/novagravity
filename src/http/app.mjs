@@ -50,7 +50,7 @@ export function createApp({ statusAdapter, actionAdapter, publicDir } = {}) {
     }
 
     if (url.pathname.startsWith('/api/action/') || url.pathname === '/oauth-callback') {
-      handleAction(req, res, { actionAdapter });
+      await handleAction(req, res, { actionAdapter });
       return;
     }
 

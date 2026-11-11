@@ -10,13 +10,21 @@ const app = createApp({
 });
 
 const server = http.createServer(app);
-const ipv6Server = http.createServer(app);
 
 server.listen(PORT, HOST, () => {
   console.log(`[novagravity] Running at http://${HOST}:${PORT}`);
 });
 
+const ipv6Server = http.createServer(app);
 ipv6Server.on('error', () => {
   // Ignore if IPv6 loopback ::1 is unavailable on this host
 });
 ipv6Server.listen(PORT, '::1');
+
+process.on('uncaughtException', (err) => {
+  console.error('[novagravity uncaughtException]', err);
+});
+
+process.on('unhandledRejection', (err) => {
+  console.error('[novagravity unhandledRejection]', err);
+});

@@ -217,6 +217,12 @@ function decodeState(state) {
   };
 }
 
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[ch]));
+}
+
 function oauthResultPage({ ok, title, email, message }) {
   const checkColor = ok ? '#6fdca6' : '#ff9a87';
   const icon = ok ? '✓' : '✕';
