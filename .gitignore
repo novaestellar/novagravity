@@ -1,5 +1,43 @@
-.impeccable/
+# Dependencies
 node_modules/
-.superpowers/
+.pnp
+.pnp.js
+
+# Testing and Coverage
+coverage/
+.nyc_output/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Environment and Secrets
+.env
+.env.local
+.env.*.local
+*.env
+*.key
+*.pem
+antigravity-accounts.json
+
+# Local runtime and databases
 src/data/activity.json
 HANDOFF.md
+
+# OS metadata
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE and tool caches
+.idea/
+.vscode/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+.impeccable/
+.superpowers/

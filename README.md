@@ -1,75 +1,179 @@
-# novagravity
+<p align="center">
+  <img src="public/assets/brand/logo.png" width="144" alt="novagravity">
+</p>
 
-Dashboard lokal untuk akun, model, dan rate limit Antigravity di OpenCode.
-Antarmuka mengikuti visual novamini (lilac, kartu lembut, dark/light) dengan
-fungsi yang berbeda: verifikasi akun, katalog live, uji model, dan grafik.
+<h1 align="center">novagravity</h1>
 
-## Ringkas
+> **Google Antigravity & Gemini 本地运营中枢与多账号网关面板** — 多账号池管理 · 实时限流监测 · 单点 OAuth 授权 · OpenAI 兼容端点 (`grav/*`) · 原生工具调用 (Function Calling) · 零密钥入库。
 
-- **Nama**: `novagravity`
-- **Alamat**: `127.0.0.1:7155` (hanya loopback)
-- **Bahasa**: Indonesia (default), English, 中文
-- **Tema**: gelap dan terang
-- **Kredensial**: tidak ada client id / secret / token di repo ini. Semua dibaca
-  dari paket resmi `opencode-antigravity-auth` yang sudah dipasang OpenCode.
+<p align="center">
+  <img src="https://img.shields.io/badge/version-1.0.0-8B6AD8" alt="version">
+  <img src="https://img.shields.io/badge/node-24%2B-3E8E6C" alt="node">
+  <img src="https://img.shields.io/badge/license-MIT-4285F4" alt="license">
+  <img src="https://img.shields.io/badge/gateway-daily--cloudcode--pa-2E2733" alt="gateway">
+</p>
 
-## Halaman
+---
 
-1. **ringkasan** — KPI akun/model/kuota/uji, status verifikasi Google, notice
-   kebijakan Google, grafik rate limit per keluarga model, grafik pemakaian uji.
-2. **akun** — pool akun dari vault plugin, tombol hubungkan akun (OAuth resmi),
-   status paket dan verifikasi.
-3. **model & kuota** — katalog live dari `fetchAvailableModels`: keluarga,
-   sisa kuota, waktu reset, notice per model.
-4. **uji model** — kirim permintaan nyata ke Google Cloud Code, tampilkan teks,
-   latensi, token, dan tombol verifikasi bila gateway menolak.
-5. **aktivitas** — log permintaan nyata yang dikirim dari dashboard ini.
-6. **pengaturan** — alamat, integrasi, dan sumber kredensial.
+## 📋 简短描述
 
-## Verifikasi akun
+**novagravity** 是专为本地 OpenCode Antigravity 插件生态打造的轻量级控制面板与本地 API 适配器。它通过只读/受控桥接的方式读取官方 `opencode-antigravity-auth` 插件的缓存与凭据，提供可视化操作界面、多账号额度实时监控、一键完成 Google 账户安全验证，并暴露标准 OpenAI Chat Completions 兼容接口（支持流式输出与完整工具调用）供 9Router 等客户端安全接入。
 
-Google dapat menandai akun dengan `VALIDATION_REQUIRED`. Dashboard membaca
-status lewat `loadCodeAssist`, menampilkan alasannya, dan menyediakan tombol
-**buka verifikasi** yang membuka URL verifikasi resmi Google. Halaman Google
-memakai `X-Frame-Options: DENY`, jadi tidak bisa ditanam di dalam dashboard;
-konfirmasi login/verifikasi tetap milik Google, bukan milik aplikasi ini.
+---
 
-## Arsitektur
+## ✨ 核心特性
 
-- `server.mjs` — daemon HTTP loopback pada port 7155.
-- `src/http/app.mjs` — routing same-origin dan penyajian aset statis.
-- `src/data/antigravity.mjs` — jembatan ke paket plugin resmi: token, OAuth,
-  `loadCodeAssist`, `fetchAvailableModels`, `streamGenerateContent`, pemetaan
-  keluarga kuota, dan ekstraksi URL verifikasi.
-- `src/data/plugin-status.mjs` — pembaca vault tersanitasi + pembaca cache model.
-- `src/data/activity.mjs` — log aktivitas nyata (maks 500 entri).
-- `src/routes/actions.mjs` — endpoint verifikasi, OAuth, refresh katalog, chat.
-- `public/` — SPA 6 halaman.
-- `src/data/models-cache.json` — snapshot katalog terakhir (dibuat oleh
-  `POST /api/action/refresh-models`).
+| 特性 | 说明 |
+|---|---|
+| 🔐 **零密钥设计** | 不在仓库中保存任何 Google `client_id`、`client_secret` 或用户 Refresh Token，动态桥接本地官方插件包 |
+| 🎨 **NovaMini 视觉体系** | 顶部深紫双环质感横幅、双语界面切换（**English / 中文**）、日夜主题切换、清晰卡片边框与平滑渐变曲线图 |
+| 👥 **多账号池与一键授权** | 支持多 Google AI Pro 账号并列管理；内置双栈回环回调端口 (`127.0.0.1` + `::1:7155`) 与防冲突 URL 粘贴向导，彻底消除端口被占导致的登录报错 |
+| 🛡️ **一键账号风控解锁** | 自动检测网关 `VALIDATION_REQUIRED (403)` 拦截，直出官方一次性 Google 验证链接，解锁后立即恢复可用 |
+| 📊 **真实配额与倒计时** | 从 Google Cloud Code (`fetchAvailableModels`) 与 Gemini CLI (`retrieveUserQuota`) 拉取实时剩余比例与精确重置倒计时 |
+| 🔌 **OpenAI 兼容接口 & 9Router 注入** | 内置 `/v1/models` 与 `/v1/chat/completions`，支持将网关作为 `grav/*` 节点一键注入/移除出本地 9Router (`:20128`) |
+| 🛠️ **原生工具调用 (Function Calling)** | 支持将 OpenAI `tools`、`tool_choice` 及 `role: "tool"` 完整转译至 Gemini 函数声明，并在多轮交互中自动保留 Google `thought_signature` |
+| 👻 **静默后台运行** | Windows 下可通过 `novagravity.vbs` 以完全无窗口模式常驻后台 |
 
-## Tool calling on the 9Router endpoint
+---
 
-`POST /v1/chat/completions` forwards OpenAI `tools` and `tool_choice` to Gemini function declarations, returns Google function calls as OpenAI `choices[0].message.tool_calls`, and accepts the tool result in a following `role: "tool"` message. The client/agent executes the requested tool; novagravity only translates and relays the call. Google `thought_signature` is returned on the tool call and should be preserved when the client sends the assistant tool-call message back for the next turn.
+## 🚀 快速安装与启动
 
-Use `stream: true` for streamed text/tool-call deltas. Multi-turn tool round trips are supported; incomplete or unmatched tool-result messages are rejected rather than silently sent to Google.
+### 环境要求
 
-## Endpoint
+- **Node.js 22+** (推荐 v24+)
+- 已安装 OpenCode 且已加载 `opencode-antigravity-auth` 插件
 
-| Metode | Path | Fungsi |
-| --- | --- | --- |
-| GET | `/api/status` | vault tersanitasi + katalog + kuota + notice |
-| GET | `/api/action/verify-status` | status kelayakan akun + URL verifikasi |
-| GET | `/api/action/oauth-start` | mulai OAuth resmi Antigravity |
-| POST | `/api/action/refresh-models` | tarik katalog live dan simpan cache |
-| POST | `/api/action/chat` | uji inferensi nyata |
-| GET | `/api/action/activity` | log + ringkasan aktivitas |
-
-## Menjalankan
+### 方式一：本地运行（标准终端）
 
 ```bash
+git clone https://github.com/novaestellar/novagravity.git
+cd novagravity
+
+# 1. 运行自动化测试套件（验证环境与转换引擎）
 npm test
+
+# 2. 启动本地服务（绑定 127.0.0.1:7155 与 ::1:7155）
 npm start
 ```
 
-Buka `http://127.0.0.1:7155`.
+### 方式二：Windows 无窗口静默启动（推荐日常使用）
+
+```powershell
+# 在后台无控制台窗口启动服务
+Start-Process wscript.exe "novagravity.vbs" -WorkingDirectory "D:\Labs\novagravity"
+```
+
+启动后在浏览器访问：👉 **`http://127.0.0.1:7155`**
+
+### 环境变量配置（可选）
+
+```bash
+cp .env.example .env
+```
+
+默认配置开箱即用，无需创建 `.env` 即可运行。若需更改插件目录或 9Router 地址，详见 `.env.example`。
+
+---
+
+## 🎯 使用指南 (How to Use)
+
+### 1. 账号池连接与多账号轮换
+
+1. 进入面板 **`Accounts`** 页签，点击 **`+ Connect Account`**。
+2. 浏览器将自动打开 Google OAuth 授权页面，选择您的 Google 账号并点击允许。
+3. 授权完成后，浏览器会直接跳转回 `http://localhost:7155/oauth-callback` 并显示 **Account Connected Successfully**；控制面板弹窗会自动检测并关闭，新账号即刻入库。
+4. 若某账号出现黄色 `verification required` 提示，点击面板上的 **Open Verification** 完成一次性谷歌验证即可。
+
+### 2. 模型目录与实时测试
+
+- **`Models & Quotas`**：查看所有可用的 Antigravity 路由（如 `claude-opus-4-6-thinking`、`claude-sonnet-4-6`、`gemini-3.8-flash-high`、`gpt-oss-120b-medium` 等），包括 Max Tokens、Max Output、实时配额进度条与重置倒计时。
+- **`Model Check`**：在线发起真实模型推理测试，实时反馈延迟（ms）与 Token 消耗记录，并自动写入 **`Activity`** 审计表。
+
+### 3. 运行时策略设置与 9Router 集成
+
+在 **`Settings`** 页签中，您可以直接读写 OpenCode 插件配置文件 (`~/.config/opencode/antigravity.json`)：
+- **Rotation Algorithm**：推荐使用 `round-robin` 或 `hybrid`。
+- **Rate-Limit Scheduling Mode**：多账号环境建议设为 **`Balance`**（首次遇到 429 限流立即无缝切换至下一个健康账号，不死等恢复）。
+- **Soft Quota Threshold**：设为 **`100%`** 以充分利用 Google 账号的全部真实配额。
+- **9Router Provider Integration**：点击 **`Inject to 9Router`** 即可将 novagravity 注册为本地 9Router 的 `grav/*` 供应商；也可随时点击 **`Remove from 9Router`** 一键卸载以隔离风险。
+
+---
+
+## 💡 最佳实践 (Best Practices)
+
+1. **隔离主力工作流与高频脚本流量**：
+   - 日常编写代码、架构讨论时，建议直接在 OpenCode 中使用原生 `google/antigravity-*` 模型通道，保留插件自带的 Token Bucket 与随机 Jitter 防风控保护。
+   - 仅在需要跨应用（如外部 Agent 或自定义测试脚本）调用时开启 9Router 的 `grav/*` 路由，避免高频批处理请求触发 Google `403 VALIDATION_REQUIRED` 风控。
+2. **多账号防限流搭配**：
+   - 将 3 个以上可用 Google AI Pro 账号加入池中，配合 `round-robin` + `balance` 策略，可有效解决 Claude Opus 在长上下文下因短时 TPM 过高引起的单账号冷却问题。
+3. **验证环境对应独立账号**：
+   - 若某账号需点击 Google 验证链接，请务必在**对应账号的浏览器配置（Chrome Profile）**中打开，避免带入 `?pli=1` 导致将确认权限误授予其他账号。
+
+---
+
+## 🔌 接口与架构
+
+### 核心端点一览
+
+| 方法 | 路径 | 用途 |
+|---|---|---|
+| `GET` | `/api/health` | 检查面板及插件连通状态 |
+| `GET` | `/api/status` | 获取脱敏后的账号池、模型目录、配额分组与公告 |
+| `GET` | `/api/action/verify-status` | 探测当前账号的 Google `loadCodeAssist` 资格与验证链接 |
+| `GET` | `/api/action/oauth-start` | 生成 PKCE OAuth 授权地址并重定向至本机 7155 端口 |
+| `POST` | `/api/action/exchange-code` | 手动回调 URL 兜底令牌交换（兼容 51121/7155 双端口） |
+| `POST` | `/api/action/refresh-models` | 拉取最新模型列表与各渠道实时配额快照 |
+| `POST` | `/api/action/chat` | 执行单次受控在线推理测试并记录日志 |
+| `GET` / `POST` | `/api/action/settings` | 读写 OpenCode 插件轮换策略与面板默认参数 |
+| `POST` | `/api/action/9router-inject` | 向本地 9Router 注册 `grav/*` 节点与连接 |
+| `GET` | `/v1/models` | OpenAI 兼容模型列表接口 |
+| `POST` | `/v1/chat/completions` | OpenAI 兼容对话接口（支持流式 SSE 与完整工具调用） |
+
+### 目录结构
+
+```text
+novagravity/
+├── server.mjs                      # 双栈回环守护进程 (127.0.0.1 & ::1 :7155)
+├── novagravity.vbs                 # Windows 无窗口静默启动脚本
+├── .env.example                    # 环境变量配置模板
+├── .gitattributes                  # 跨平台换行符与二进制策略
+├── .gitignore                      # 排除日志、凭据及本地会话文件
+├── public/                         # 前端单页应用 (NovaMini 视觉体系)
+│   ├── index.html                  # 主框架与主题初始化
+│   └── assets/
+│       ├── app.js                  # 6大视图、双语字典 (EN/中文)、实时图表与操作逻辑
+│       ├── app.css                 # Lilac 主题变量与高对比度卡片样式
+│       ├── chart.umd.min.js        # 离线图表库 (无外部 CDN 依赖)
+│       └── brand/                  # 双环圆形品牌 Logo 与图标
+├── src/
+│   ├── http/app.mjs                # 路由分发与静态资源服务
+│   ├── data/
+│   │   ├── antigravity.mjs         # 官方插件桥接、Token 刷新与目录聚合
+│   │   ├── nine-router.mjs         # 9Router REST API 自动化注入与测试
+│   │   ├── plugin-status.mjs       # 凭据脱敏读取器
+│   │   └── activity.mjs            # 实时审计日志引擎
+│   └── routes/
+│       ├── actions.mjs             # 账号管理、OAuth、设置与测试接口
+│       ├── openai.mjs              # OpenAI /v1 路由与流式分发
+│       ├── openai-conversion.mjs   # OpenAI <-> Gemini 工具调用与签名转换器
+│       └── status.mjs              # 状态输出防泄露过滤器
+└── tests/                          # 自动化测试套件 (33 项测试全覆盖)
+```
+
+---
+
+## 🧪 测试与验证
+
+运行全量单元测试验证所有核心模块（HTTP 安全边界、Token 脱敏、模型目录过滤、工具调用转换及 UI 规范）：
+
+```bash
+npm test
+```
+
+预期输出：`33 tests, 33 pass, 0 fail`。
+
+---
+
+## 📜 许可证
+
+本项目基于 [MIT License](LICENSE) 开源。仅供个人学习与本地辅助运维使用，请遵守 Google Antigravity 服务条款。
