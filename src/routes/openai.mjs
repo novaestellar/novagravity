@@ -13,11 +13,13 @@ import {
 import { appendActivity } from '../data/activity.mjs';
 import { convertOpenAIChatRequest, convertGeminiResponse, parseGeminiStreamEvent, mapGeminiFinishReason } from './openai-conversion.mjs';
 
-// OpenAI-compatible clients (9Router included) abort an upstream fetch when the
-// response headers never arrive. Antigravity can think for a long time before its
-// first SSE frame, so headers are committed after this grace period instead of
-// waiting for the upstream response.
-const DEFAULT_EARLY_HEADERS_MS = 5000;
+// OpenAI-compatible clients (9Router included, default FETCH_CONNECT_TIMEOUT_MS=60s)
+// abort an outbound fetch when response headers never arrive. Committing headers
+// too early (e.g. 5s) masks real 429/502 failures as HTTP 200 SSE streams, which
+// 9Router treats as "success" ([Empty streaming response]). Wait 45s so normal
+// requests & retries can still return real HTTP status codes, while keeping
+// >45s thinking requests alive before the 60s client timeout.
+const DEFAULT_EARLY_HEADERS_MS = 45_000;
 const DEFAULT_KEEPALIVE_MS = 10_000;
 const MAX_ACCOUNT_ROTATIONS = 7;
 
@@ -183,13 +185,14 @@ function inspectFrame(payload, state) {
   state.lastFrameSnippet = payload.slice(0, 320);
   for (const part of parts) {
     if (part.thought) state.thoughtPartsCount = (state.thoughtPartsCount || 0) + 1;
-    // A thinking-only frame can carry just a signature and then close the stream.
-    // Counting those parts makes that exact disconnect visible in diagnostics.
+    // A thinking-only frame can carry just a signature (sometimes with text: "")
+    // and then close the stream. Counting those parts makes that disconnect visible.
+    const hasNonEmptyText = typeof part.text === 'string' && part.text.length > 0;
     if (typeof part.thoughtSignature === 'string' && part.thoughtSignature.length
-      && typeof part.text !== 'string' && part.functionCall === undefined) {
+      && !hasNonEmptyText && part.functionCall === undefined) {
       state.signaturePartsCount = (state.signaturePartsCount || 0) + 1;
     }
-    if (typeof part.text === 'string' && part.text.length && !part.thought) state.hasOutput = true;
+    if (hasNonEmptyText && !part.thought) state.hasOutput = true;
     if (typeof part.functionCall?.name === 'string' && part.functionCall.name.length) {
       state.hasOutput = true;
       state.hasTools = true;

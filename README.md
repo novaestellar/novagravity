@@ -157,7 +157,7 @@ novagravity/
 │       ├── openai.mjs              # OpenAI /v1 路由与流式分发
 │       ├── openai-conversion.mjs   # OpenAI <-> Gemini 工具调用与签名转换器
 │       └── status.mjs              # 状态输出防泄露过滤器
-└── tests/                          # 自动化测试套件 (207 项测试全覆盖)
+└── tests/                          # 自动化测试套件 (208 项测试全覆盖)
 ```
 
 ---
@@ -170,7 +170,7 @@ novagravity/
 npm test
 ```
 
-预期输出：`207 tests, 207 pass, 0 fail`。
+预期输出：`208 tests, 208 pass, 0 fail`。
 
 ---
 

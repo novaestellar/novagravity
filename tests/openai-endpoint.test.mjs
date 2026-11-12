@@ -676,3 +676,25 @@ test('parseQuotaResetMs extracts timestamp or delay from Google 429 error payloa
   assert.equal(parseQuotaResetMs('Resets in 1h30m10s.', null, now), now + (90 * 60 + 10) * 1000);
   assert.equal(parseQuotaResetMs('generic 429', '15', now), now + 15_000);
 });
+
+test('retries premature EOF when upstream sends thoughtSignature with empty text ""', async (t) => {
+  let attempts = 0;
+  const result = await exchange(t, () => {
+    attempts++;
+    if (attempts === 1) {
+      return new Response(sse({
+        response: {
+          candidates: [{ content: { role: 'model', parts: [{ thoughtSignature: 'sig-'.repeat(20), text: '' }] } }]
+        }
+      }));
+    }
+    return new Response(sse(frame([{ text: 'recovered after empty text signature frame' }], 'STOP', usage)));
+  }, { stream: true });
+
+  assert.equal(attempts, 2);
+  assert.equal(result.response.status, 200);
+  const data = events(result.text);
+  assert.equal(data.filter((e) => e.choices?.[0]?.delta.content).map((e) => e.choices[0].delta.content).join(''), 'recovered after empty text signature frame');
+  assert.equal(result.calls.activity[0].ok, true);
+  assert.equal(result.calls.activity[0].upstreamTrace.retries[0].signaturePartsCount, 1);
+});

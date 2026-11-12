@@ -596,7 +596,7 @@ export function parseGeminiStreamEvent(payload, toolIndexById = new Map(), callI
   const saltPrefix = callIdSalt ? `${callIdSalt}_` : '';
   for (let partIndex = 0; partIndex < parts.length; partIndex++) {
     const part = parts[partIndex];
-    if (typeof part.text === 'string' && !part.thought) chunks.push({ type: 'text', text: part.text });
+    if (typeof part.text === 'string' && part.text.length && !part.thought) chunks.push({ type: 'text', text: part.text });
     if (part.functionCall?.partialArgs !== undefined) {
       throw new Error('Unsupported upstream partialArgs function call.');
     }
