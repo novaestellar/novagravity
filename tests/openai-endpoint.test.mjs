@@ -421,3 +421,91 @@ test('gatewayPost sends Accept: text/event-stream only on streamGenerateContent 
   assert.equal(calls[0].init.headers.Accept, 'text/event-stream');
   assert.equal(calls[1].init.headers.Accept, undefined);
 });
+
+test('commits stream headers during long upstream thinking to survive client connect timeouts', async (t) => {
+  const handler = endpoint.createOpenAIChatHandler({
+    activeToken: async () => ({ account: {}, accessToken: 'stub' }),
+    gatewayPost: async () => {
+      await new Promise(resolve => setTimeout(resolve, 250));
+      return new Response(sse(frame([{ text: 'late answer' }])));
+    },
+    appendActivity: async () => {},
+    earlyHeadersMs: 40
+  });
+  const server = http.createServer(handler);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+
+  const started = Date.now();
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...requestBody, stream: true })
+  });
+  const headerMs = Date.now() - started;
+  const text = await response.text();
+  const totalMs = Date.now() - started;
+
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type'), /text\/event-stream/);
+  assert.ok(headerMs < 200, `headers must arrive before the upstream responds, got ${headerMs}ms`);
+  assert.ok(totalMs >= 240, `body must still wait for real upstream output, got ${totalMs}ms`);
+  const data = events(text);
+  assert.equal(data.filter((e) => e.choices?.[0]?.delta.content).map((e) => e.choices[0].delta.content).join(''), 'late answer');
+  assert.equal(data.at(-1), '[DONE]');
+});
+
+test('keeps the SSE protocol valid when upstream fails after early headers', async (t) => {
+  const handler = endpoint.createOpenAIChatHandler({
+    activeToken: async () => ({ account: {}, accessToken: 'stub' }),
+    gatewayPost: async () => {
+      await new Promise(resolve => setTimeout(resolve, 120));
+      return new Response('quota exhausted', { status: 429 });
+    },
+    appendActivity: async () => {},
+    earlyHeadersMs: 30
+  });
+  const server = http.createServer(handler);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...requestBody, stream: true })
+  });
+  const text = await response.text();
+
+  // The status line is already on the wire, so the failure travels as an SSE error.
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type'), /text\/event-stream/);
+  const data = events(text);
+  assert.equal(data.find((e) => e.error)?.error.code, 429);
+  assert.equal(data.some((e) => e.choices?.[0]?.finish_reason), false);
+});
+
+test('does not commit early headers for non-stream completions', async (t) => {
+  const handler = endpoint.createOpenAIChatHandler({
+    activeToken: async () => ({ account: {}, accessToken: 'stub' }),
+    gatewayPost: async () => {
+      await new Promise(resolve => setTimeout(resolve, 120));
+      return new Response(sse(frame([{ text: 'buffered' }])));
+    },
+    appendActivity: async () => {},
+    earlyHeadersMs: 20
+  });
+  const server = http.createServer(handler);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...requestBody, stream: false })
+  });
+  const text = await response.text();
+
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type'), /application\/json/);
+  assert.equal(JSON.parse(text).choices[0].message.content, 'buffered');
+});

@@ -9,6 +9,12 @@ import {
 import { appendActivity } from '../data/activity.mjs';
 import { convertOpenAIChatRequest, convertGeminiResponse, parseGeminiStreamEvent, mapGeminiFinishReason } from './openai-conversion.mjs';
 
+// OpenAI-compatible clients (9Router included) abort an upstream fetch when the
+// response headers never arrive. Antigravity can think for a long time before its
+// first SSE frame, so headers are committed after this grace period instead of
+// waiting for the upstream response.
+const DEFAULT_EARLY_HEADERS_MS = 5000;
+
 const CONFIG_DIR = path.join(process.env.USERPROFILE || process.env.HOME, '.config', 'opencode');
 const VAULT_FILE = path.join(CONFIG_DIR, 'antigravity-accounts.json');
 
@@ -183,6 +189,9 @@ export function createOpenAIChatHandler(dependencies = {}) {
     if (typeof dependencies[name] !== 'function') throw new TypeError(`Missing dependency: ${name}`);
   }
   const { activeToken, gatewayPost, appendActivity } = dependencies;
+  const earlyHeadersMs = Number.isFinite(dependencies.earlyHeadersMs) && dependencies.earlyHeadersMs >= 0
+    ? dependencies.earlyHeadersMs
+    : DEFAULT_EARLY_HEADERS_MS;
   const recordActivity = async (entry) => {
     try { await appendActivity(entry); } catch { /* Logging must not change the response protocol/status. */ }
   };
@@ -235,6 +244,36 @@ export function createOpenAIChatHandler(dependencies = {}) {
       const retryHistory = [];
       let lastState = null;
 
+      // OpenAI-compatible clients (9Router included) cancel their outbound fetch
+      // when response headers never arrive. Antigravity can think for a long time
+      // before its first SSE frame, so streaming headers are committed after a
+      // short grace period instead of waiting for the upstream response.
+      let headersCommitted = false;
+      const commitStreamHeaders = () => {
+        if (headersCommitted || res.destroyed || res.writableEnded) return;
+        headersCommitted = true;
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+          'X-Accel-Buffering': 'no'
+        });
+        if (typeof res.flushHeaders === 'function') res.flushHeaders();
+      };
+      let earlyHeadersTimer = null;
+      const clearEarlyHeaders = () => {
+        if (earlyHeadersTimer) clearTimeout(earlyHeadersTimer);
+        earlyHeadersTimer = null;
+      };
+      if (isStream) {
+        earlyHeadersTimer = setTimeout(() => {
+          earlyHeadersTimer = null;
+          if (signal.aborted) return;
+          try { commitStreamHeaders(); } catch { /* client left while waiting */ }
+        }, earlyHeadersMs);
+        earlyHeadersTimer.unref?.();
+      }
+
       try {
         const { account, accessToken } = await activeToken();
         ensureConnected();
@@ -264,6 +303,7 @@ export function createOpenAIChatHandler(dependencies = {}) {
         };
 
         const response = await openUpstream();
+        clearEarlyHeaders();
         if (!response) return;
 
         failureStatus = 502;
@@ -281,19 +321,20 @@ export function createOpenAIChatHandler(dependencies = {}) {
             error: errText.slice(0, 200)
           });
           ensureConnected();
-          res.writeHead(response.status, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: { message: errText.slice(0, 500), type: 'gateway_error', code: response.status } }));
+          const error = { message: errText.slice(0, 500), type: 'gateway_error', code: response.status };
+          if (headersCommitted) {
+            // Headers are already on the wire: the status line cannot change.
+            res.end(`data: ${JSON.stringify({ error })}\n\n\n\n`);
+          } else {
+            res.writeHead(response.status, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error }));
+          }
           return;
         }
 
         if (isStream) {
-          res.writeHead(200, {
-            'Content-Type': 'text/event-stream; charset=utf-8',
-            'Cache-Control': 'no-cache, no-transform',
-            Connection: 'keep-alive',
-            'X-Accel-Buffering': 'no'
-          });
-          if (typeof res.flushHeaders === 'function') res.flushHeaders();
+          clearEarlyHeaders();
+          commitStreamHeaders();
 
           let toolIndexes;
           let pendingToolCalls;
@@ -445,11 +486,12 @@ export function createOpenAIChatHandler(dependencies = {}) {
           });
         }
       } catch (err) {
+        clearEarlyHeaders();
         if (signal.aborted || res.destroyed) return;
         const status = err.status || failureStatus;
         const error = { message: err.message, type: status === 502 ? 'gateway_error' : 'api_error' };
         if (!res.writableEnded && !res.destroyed) {
-          if (res.headersSent) {
+          if (headersCommitted || res.headersSent) {
             res.end(`data: ${JSON.stringify({ error })}\n\ndata: [DONE]\n\n`);
           } else {
             res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
