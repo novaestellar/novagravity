@@ -90,7 +90,13 @@ export async function pluginBridge() {
   return bridgePromise;
 }
 
+const tokenCache = new Map(); // refreshToken -> { access_token, expiresAt }
+
 export async function getAccessToken(refreshToken) {
+  const cached = tokenCache.get(refreshToken);
+  if (cached && cached.expiresAt > Date.now() + 60_000) {
+    return { access_token: cached.access_token, expires_in: Math.floor((cached.expiresAt - Date.now()) / 1000) };
+  }
   const bridge = await pluginBridge();
   const response = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
@@ -110,6 +116,8 @@ export async function getAccessToken(refreshToken) {
       }`
     );
   }
+  const ttlMs = (Number(payload.expires_in) || 3600) * 1000;
+  tokenCache.set(refreshToken, { access_token: payload.access_token, expiresAt: Date.now() + ttlMs });
   return payload;
 }
 
@@ -448,7 +456,134 @@ export async function requestChat({ accessToken, projectId, model, prompt, signa
   };
 }
 
-export function activeAccount(vault) {
+function accountIdentity(account) {
+  return account?.id || account?.email || account?.refreshToken || '';
+}
+
+function quotaFamilyKey(model = '') {
+  return String(model).toLowerCase().includes('claude') ? 'claude' : 'gemini';
+}
+
+function parseDurationMs(text) {
+  if (typeof text !== 'string' || !text.trim()) return null;
+  let total = 0;
+  let matched = false;
+  for (const [, num, unit] of text.matchAll(/(\d+(?:\.\d+)?)\s*(h|m|s)/gi)) {
+    matched = true;
+    const val = Number(num);
+    if (unit.toLowerCase() === 'h') total += val * 3_600_000;
+    else if (unit.toLowerCase() === 'm') total += val * 60_000;
+    else total += val * 1_000;
+  }
+  return matched && total > 0 ? Math.ceil(total) : null;
+}
+
+export function parseQuotaResetMs(errText, retryAfterHeader = null, now = Date.now()) {
+  const raw = String(errText || '');
+  const tsMatch = raw.match(/"quotaResetTimeStamp"\s*:\s*"([^"]+)"/);
+  if (tsMatch) {
+    const parsed = Date.parse(tsMatch[1]);
+    if (Number.isFinite(parsed) && parsed > now) return parsed;
+  }
+  const delayMatch = raw.match(/"quotaResetDelay"\s*:\s*"([^"]+)"/) || raw.match(/Resets in\s+([0-9hms.\s]+)/i);
+  if (delayMatch) {
+    const ms = parseDurationMs(delayMatch[1]);
+    if (ms) return now + ms;
+  }
+  if (retryAfterHeader) {
+    const sec = Number(retryAfterHeader);
+    if (Number.isFinite(sec) && sec > 0) return now + sec * 1000;
+    const dateMs = Date.parse(retryAfterHeader);
+    if (Number.isFinite(dateMs) && dateMs > now) return dateMs;
+  }
+  return now + 60_000;
+}
+
+export function clearExpiredCooldowns(vault, now = Date.now()) {
+  let changed = false;
+  for (const acc of vault?.accounts || []) {
+    if (!acc || typeof acc !== 'object') continue;
+    if (typeof acc.coolingDownUntil === 'number' && acc.coolingDownUntil <= now) {
+      delete acc.coolingDownUntil;
+      delete acc.cooldownReason;
+      changed = true;
+    }
+    if (acc.rateLimitResetTimes && typeof acc.rateLimitResetTimes === 'object') {
+      for (const [key, until] of Object.entries(acc.rateLimitResetTimes)) {
+        if (typeof until !== 'number' || until <= now) {
+          delete acc.rateLimitResetTimes[key];
+          changed = true;
+        }
+      }
+    }
+  }
+  return changed;
+}
+
+export function isAccountEligible(account, model = '', now = Date.now()) {
+  if (!account || account.enabled === false || !account.refreshToken) return false;
+  if (account.verificationRequired) return false;
+  if (typeof account.coolingDownUntil === 'number' && account.coolingDownUntil > now) return false;
+  const resets = account.rateLimitResetTimes;
+  if (resets && typeof resets === 'object') {
+    const family = quotaFamilyKey(model);
+    const modelLower = String(model || '').toLowerCase();
+    for (const [key, until] of Object.entries(resets)) {
+      if (typeof until !== 'number' || until <= now) continue;
+      const k = key.toLowerCase();
+      if (!modelLower || k === modelLower || k.endsWith(`:${modelLower}`) || k.endsWith(`-${modelLower}`) || k === family) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+export function selectActiveAccount(vault, model = '', { now = Date.now(), excludeIds = new Set() } = {}) {
+  const accounts = Array.isArray(vault?.accounts) ? vault.accounts : [];
+  if (!accounts.length) return null;
+  const family = quotaFamilyKey(model);
+  const familyIdx = vault?.activeIndexByFamily?.[family];
+  const start = typeof familyIdx === 'number'
+    ? familyIdx
+    : (typeof vault?.activeIndex === 'number' ? vault.activeIndex : 0);
+  const safeStart = ((start % accounts.length) + accounts.length) % accounts.length;
+
+  for (let offset = 0; offset < accounts.length; offset++) {
+    const index = (safeStart + offset) % accounts.length;
+    const account = accounts[index];
+    if (excludeIds.has(accountIdentity(account))) continue;
+    if (isAccountEligible(account, model, now)) {
+      return { account, index };
+    }
+  }
+  return null;
+}
+
+export function markAccountRateLimited(vault, account, model, resetAtMs, now = Date.now()) {
+  clearExpiredCooldowns(vault, now);
+  const accounts = Array.isArray(vault?.accounts) ? vault.accounts : [];
+  const targetId = accountIdentity(account);
+  const target = accounts.find((a) => accountIdentity(a) === targetId);
+  if (target) {
+    target.rateLimitResetTimes = target.rateLimitResetTimes && typeof target.rateLimitResetTimes === 'object'
+      ? { ...target.rateLimitResetTimes }
+      : {};
+    const key = model || quotaFamilyKey(model);
+    target.rateLimitResetTimes[key] = resetAtMs;
+  }
+  const family = quotaFamilyKey(model);
+  const next = selectActiveAccount(vault, model, { now, excludeIds: new Set([targetId]) });
+  if (next) {
+    vault.activeIndex = next.index;
+    vault.activeIndexByFamily = { ...(vault.activeIndexByFamily || {}), [family]: next.index };
+  }
+  return next;
+}
+
+export function activeAccount(vault, model = '') {
+  const selected = selectActiveAccount(vault, model);
+  if (selected) return selected.account;
   const index = typeof vault?.activeIndex === 'number' ? vault.activeIndex : 0;
   return vault?.accounts?.[index] || vault?.accounts?.[0] || null;
 }

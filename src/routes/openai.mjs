@@ -4,7 +4,11 @@ import crypto from 'node:crypto';
 import {
   getAccessToken,
   gatewayPost,
-  activeAccount
+  activeAccount,
+  selectActiveAccount,
+  markAccountRateLimited,
+  clearExpiredCooldowns,
+  parseQuotaResetMs
 } from '../data/antigravity.mjs';
 import { appendActivity } from '../data/activity.mjs';
 import { convertOpenAIChatRequest, convertGeminiResponse, parseGeminiStreamEvent, mapGeminiFinishReason } from './openai-conversion.mjs';
@@ -14,14 +18,48 @@ import { convertOpenAIChatRequest, convertGeminiResponse, parseGeminiStreamEvent
 // first SSE frame, so headers are committed after this grace period instead of
 // waiting for the upstream response.
 const DEFAULT_EARLY_HEADERS_MS = 5000;
+const DEFAULT_KEEPALIVE_MS = 10_000;
+const MAX_ACCOUNT_ROTATIONS = 7;
+
+let vaultWriteQueue = Promise.resolve();
+async function persistRateLimit(account, model, resetAtMs) {
+  vaultWriteQueue = vaultWriteQueue.then(async () => {
+    const vault = await readVault();
+    markAccountRateLimited(vault, account, model, resetAtMs);
+    await writeVault(vault);
+  }).catch(() => {});
+  return vaultWriteQueue;
+}
+
+function isTransientNetworkError(err) {
+  if (!err || err.name === 'AbortError') return false;
+  const code = err.code || err.cause?.code || '';
+  if (['ECONNRESET', 'ETIMEDOUT', 'ECONNREFUSED', 'EPIPE', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET'].includes(code)) {
+    return true;
+  }
+  const msg = String(err.message || '').toLowerCase();
+  return msg.includes('fetch failed') || msg.includes('network') || msg.includes('socket');
+}
 
 const CONFIG_DIR = path.join(process.env.USERPROFILE || process.env.HOME, '.config', 'opencode');
 const VAULT_FILE = path.join(CONFIG_DIR, 'antigravity-accounts.json');
 
-async function activeToken() {
+async function readVault() {
   const raw = await fs.readFile(VAULT_FILE, 'utf-8');
-  const vault = JSON.parse(raw);
-  const account = activeAccount(vault);
+  return JSON.parse(raw);
+}
+
+async function writeVault(vault) {
+  const tmp = `${VAULT_FILE}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  await fs.writeFile(tmp, JSON.stringify(vault, null, 2), 'utf-8');
+  await fs.rename(tmp, VAULT_FILE);
+}
+
+async function globalActiveToken(model = '', excludeIds = new Set()) {
+  const vault = await readVault();
+  clearExpiredCooldowns(vault);
+  const selected = selectActiveAccount(vault, model, { excludeIds });
+  const account = selected?.account || activeAccount(vault, model);
   if (!account?.refreshToken) throw new Error('No active account found in OpenCode vault.');
   const token = await getAccessToken(account.refreshToken);
   return { vault, account, accessToken: token.access_token };
@@ -196,9 +234,15 @@ export function createOpenAIChatHandler(dependencies = {}) {
     if (typeof dependencies[name] !== 'function') throw new TypeError(`Missing dependency: ${name}`);
   }
   const { activeToken, gatewayPost, appendActivity } = dependencies;
+  const markRateLimited = typeof dependencies.markRateLimited === 'function'
+    ? dependencies.markRateLimited
+    : (activeToken === globalActiveToken ? persistRateLimit : async () => {});
   const earlyHeadersMs = Number.isFinite(dependencies.earlyHeadersMs) && dependencies.earlyHeadersMs >= 0
     ? dependencies.earlyHeadersMs
     : DEFAULT_EARLY_HEADERS_MS;
+  const keepaliveMs = Number.isFinite(dependencies.keepaliveMs) && dependencies.keepaliveMs > 0
+    ? dependencies.keepaliveMs
+    : DEFAULT_KEEPALIVE_MS;
   const recordActivity = async (entry) => {
     try { await appendActivity(entry); } catch { /* Logging must not change the response protocol/status. */ }
   };
@@ -256,16 +300,35 @@ export function createOpenAIChatHandler(dependencies = {}) {
       // before its first SSE frame, so streaming headers are committed after a
       // short grace period instead of waiting for the upstream response.
       let headersCommitted = false;
-      const commitStreamHeaders = () => {
-        if (headersCommitted || res.destroyed || res.writableEnded) return;
-        headersCommitted = true;
-        res.writeHead(200, {
-          'Content-Type': 'text/event-stream; charset=utf-8',
-          'Cache-Control': 'no-cache, no-transform',
-          Connection: 'keep-alive',
-          'X-Accel-Buffering': 'no'
-        });
-        if (typeof res.flushHeaders === 'function') res.flushHeaders();
+      let keepaliveTimer = null;
+      const clearKeepalive = () => {
+        if (keepaliveTimer) clearInterval(keepaliveTimer);
+        keepaliveTimer = null;
+      };
+      const commitStreamHeaders = (sendKeepalive = false) => {
+        if (!headersCommitted && !res.destroyed && !res.writableEnded) {
+          headersCommitted = true;
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream; charset=utf-8',
+            'Cache-Control': 'no-cache, no-transform',
+            Connection: 'keep-alive',
+            'X-Accel-Buffering': 'no'
+          });
+          if (typeof res.flushHeaders === 'function') res.flushHeaders();
+        }
+        if (sendKeepalive && headersCommitted && !res.destroyed && !res.writableEnded) {
+          res.write(': keepalive\n\n');
+        }
+        if (!keepaliveTimer && headersCommitted && !res.destroyed && !res.writableEnded) {
+          keepaliveTimer = setInterval(() => {
+            if (signal.aborted || res.destroyed || res.writableEnded) {
+              clearKeepalive();
+              return;
+            }
+            try { res.write(': keepalive\n\n'); } catch { clearKeepalive(); }
+          }, keepaliveMs);
+          keepaliveTimer.unref?.();
+        }
       };
       let earlyHeadersTimer = null;
       const clearEarlyHeaders = () => {
@@ -276,30 +339,40 @@ export function createOpenAIChatHandler(dependencies = {}) {
         earlyHeadersTimer = setTimeout(() => {
           earlyHeadersTimer = null;
           if (signal.aborted) return;
-          try { commitStreamHeaders(); } catch { /* client left while waiting */ }
+          try { commitStreamHeaders(true); } catch { /* client left while waiting */ }
         }, earlyHeadersMs);
         earlyHeadersTimer.unref?.();
       }
 
+      let currentAccount = null;
       try {
-        const { account, accessToken } = await activeToken();
-        ensureConnected();
-        const projectId = account.projectId || 'aicode-consumers';
-        if (requestPayload.sessionId) {
-          requestPayload.sessionId = requestPayload.sessionId.replace(':default:', `:${projectId}:`);
-        }
-        const openUpstream = async () => {
+        const triedAccountIds = new Set();
+        const baseSessionId = requestPayload.sessionId;
+        const pickAccount = async () => {
+          const picked = await activeToken(model, triedAccountIds);
+          ensureConnected();
+          return picked;
+        };
+
+        let activeCreds = await pickAccount();
+        currentAccount = activeCreds.account;
+
+        const openUpstreamForCreds = async (creds) => {
+          const proj = creds.account?.projectId || 'aicode-consumers';
+          const payloadReq = baseSessionId
+            ? { ...requestPayload, sessionId: baseSessionId.replace(':default:', `:${proj}:`) }
+            : requestPayload;
           const response = await gatewayPost({
-            accessToken,
+            accessToken: creds.accessToken,
             signal,
             pathName: '/v1internal:streamGenerateContent?alt=sse',
             body: {
-              project: projectId,
+              project: proj,
               model,
               requestType: 'agent',
               userAgent: 'antigravity',
               requestId: `agent-${crypto.randomUUID()}`,
-              request: requestPayload
+              request: payloadReq
             }
           });
           if (signal.aborted || res.destroyed) {
@@ -309,11 +382,71 @@ export function createOpenAIChatHandler(dependencies = {}) {
           return response;
         };
 
+        const openWithRotation = async () => {
+          let lastNon200 = null;
+          for (let rot = 0; rot < MAX_ACCOUNT_ROTATIONS; rot++) {
+            const acctId = activeCreds.account?.id || activeCreds.account?.email || activeCreds.accessToken;
+            let resp;
+            try {
+              resp = await openUpstreamForCreds(activeCreds);
+            } catch (err) {
+              if (signal.aborted || res.destroyed || !isTransientNetworkError(err)) throw err;
+              retryHistory.push({
+                attempt: retryHistory.length + 1,
+                account: activeCreds.account?.email || null,
+                framesCount: 0,
+                signaturePartsCount: 0,
+                hasOutput: false,
+                error: err.message
+              });
+              triedAccountIds.add(acctId);
+              let nextCreds = null;
+              try { nextCreds = await pickAccount(); } catch { nextCreds = null; }
+              const nextId = nextCreds?.account?.id || nextCreds?.account?.email || nextCreds?.accessToken;
+              if (!nextCreds || triedAccountIds.has(nextId)) {
+                if (rot === 0) continue; // At least one network retry on the same account if single-account.
+                throw err;
+              }
+              activeCreds = nextCreds;
+              currentAccount = activeCreds.account;
+              continue;
+            }
+            if (!resp) return null;
+            if (resp.status !== 429) return resp;
+
+            let errText = '';
+            try { errText = await resp.text(); } catch { errText = 'Rate limited (429)'; }
+            const retryAfter = resp.headers?.get?.('retry-after') || null;
+            const resetAtMs = parseQuotaResetMs(errText, retryAfter);
+            await markRateLimited(activeCreds.account, model, resetAtMs);
+            retryHistory.push({
+              attempt: retryHistory.length + 1,
+              account: activeCreds.account?.email || null,
+              framesCount: 0,
+              signaturePartsCount: 0,
+              hasOutput: false,
+              error: 'Upstream returned HTTP 429',
+              upstreamStatus: 429,
+              upstreamMessage: errText.slice(0, 200),
+              resetAt: new Date(resetAtMs).toISOString()
+            });
+            lastNon200 = new Response(errText, { status: 429, headers: resp.headers });
+            triedAccountIds.add(acctId);
+            let nextCreds = null;
+            try { nextCreds = await pickAccount(); } catch { nextCreds = null; }
+            const nextId = nextCreds?.account?.id || nextCreds?.account?.email || nextCreds?.accessToken;
+            if (!nextCreds || triedAccountIds.has(nextId)) return lastNon200;
+            activeCreds = nextCreds;
+            currentAccount = activeCreds.account;
+          }
+          return lastNon200;
+        };
+
         // A retry can fail before it produces a single frame. Record that status
         // and body, otherwise the trace hides the real cause behind the original
         // disconnect error and only one attempt is visible.
         const retryUpstream = async (attempt) => {
-          const retried = await openUpstream();
+          const retried = await openWithRotation();
           if (!retried) return null;
           if (retried.status !== 200) {
             let upstreamMessage;
@@ -321,6 +454,7 @@ export function createOpenAIChatHandler(dependencies = {}) {
             catch { upstreamMessage = 'Unable to read upstream error body'; }
             retryHistory.push({
               attempt: attempt + 2,
+              account: currentAccount?.email || null,
               framesCount: 0,
               signaturePartsCount: 0,
               hasOutput: false,
@@ -336,29 +470,31 @@ export function createOpenAIChatHandler(dependencies = {}) {
           return retried;
         };
 
-        const response = await openUpstream();
+        const response = await openWithRotation();
         clearEarlyHeaders();
-        if (!response) return;
+        if (!response) { clearKeepalive(); return; }
 
         failureStatus = 502;
         if (response.status !== 200) {
+          clearKeepalive();
           let errText;
           try { errText = await response.text(); } catch { errText = 'Unable to read upstream error body'; }
           ensureConnected();
           await recordConnectedActivity({
             kind: '9router-chat',
             model,
-            account: account.email,
+            account: currentAccount?.email || null,
             ok: false,
             status: response.status,
             ms: Date.now() - startedAt,
-            error: errText.slice(0, 200)
+            error: errText.slice(0, 200),
+            ...(retryHistory.length ? { upstreamTrace: { retries: retryHistory } } : {})
           });
           ensureConnected();
           const error = { message: errText.slice(0, 500), type: 'gateway_error', code: response.status };
           if (headersCommitted) {
             // Headers are already on the wire: the status line cannot change.
-            res.end(`data: ${JSON.stringify({ error })}\n\n\n\n`);
+            res.end(`data: ${JSON.stringify({ error })}\n\ndata: [DONE]\n\n`);
           } else {
             res.writeHead(response.status, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ error }));
@@ -434,13 +570,14 @@ export function createOpenAIChatHandler(dependencies = {}) {
           if (body.stream_options?.include_usage) {
             res.write(`data: ${JSON.stringify({ id: completionId, object: 'chat.completion.chunk', created, model, choices: [], usage: openAIUsage(state.usage) })}\n\n`);
           }
+          clearKeepalive();
           res.write('data: [DONE]\n\n');
           res.end();
 
           await recordConnectedActivity({
             kind: '9router-stream',
             model,
-            account: account.email,
+            account: currentAccount?.email || null,
             ok: true,
             status: 200,
             ms: Date.now() - startedAt,
@@ -503,10 +640,11 @@ export function createOpenAIChatHandler(dependencies = {}) {
           res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(JSON.stringify(result));
 
+          clearKeepalive();
           await recordConnectedActivity({
             kind: '9router-chat',
             model,
-            account: account.email,
+            account: currentAccount?.email || null,
             ok: true,
             status: 200,
             ms: Date.now() - startedAt,
@@ -519,6 +657,7 @@ export function createOpenAIChatHandler(dependencies = {}) {
         }
       } catch (err) {
         clearEarlyHeaders();
+        clearKeepalive();
         if (signal.aborted || res.destroyed) return;
         const status = err.status || failureStatus;
         const error = { message: err.message, type: status === 502 ? 'gateway_error' : 'api_error' };
@@ -533,6 +672,7 @@ export function createOpenAIChatHandler(dependencies = {}) {
         await recordConnectedActivity({
           kind: isStream ? '9router-stream' : '9router-chat',
           model,
+          account: currentAccount?.email || null,
           ok: false,
           status,
           ms: Date.now() - startedAt,
@@ -549,4 +689,4 @@ export function createOpenAIChatHandler(dependencies = {}) {
   };
 }
 
-export const handleOpenAIChat = createOpenAIChatHandler({ activeToken, gatewayPost, appendActivity });
+export const handleOpenAIChat = createOpenAIChatHandler({ activeToken: globalActiveToken, gatewayPost, appendActivity, markRateLimited: persistRateLimit });

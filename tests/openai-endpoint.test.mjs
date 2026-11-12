@@ -4,7 +4,13 @@ import http from 'node:http';
 import { PassThrough, Writable } from 'node:stream';
 import { once } from 'node:events';
 import * as endpoint from '../src/routes/openai.mjs';
-import { gatewayPost } from '../src/data/antigravity.mjs';
+import {
+  gatewayPost,
+  selectActiveAccount,
+  markAccountRateLimited,
+  clearExpiredCooldowns,
+  parseQuotaResetMs
+} from '../src/data/antigravity.mjs';
 
 const requestBody = { model: 'grav/gemini-test', messages: [{ role: 'user', content: 'hello' }] };
 const frame = (parts, finishReason = 'STOP', usageMetadata) => ({ response: {
@@ -33,11 +39,13 @@ async function exchange(t, upstream, body = {}, overrides = {}) {
 }
 
 function events(text) {
-  return text.trim().split(/\r?\n\r?\n/).map((block) => {
-    assert.match(block, /^data: /);
-    const value = block.slice(6);
-    return value === '[DONE]' ? value : JSON.parse(value);
-  });
+  return text.trim().split(/\r?\n\r?\n/)
+    .filter((block) => block && !block.startsWith(':'))
+    .map((block) => {
+      assert.match(block, /^data: /);
+      const value = block.slice(6);
+      return value === '[DONE]' ? value : JSON.parse(value);
+    });
 }
 
 test('preserves incoming request UTF8 split across transport chunks', async () => {
@@ -542,4 +550,129 @@ test('does not commit early headers for non-stream completions', async (t) => {
   assert.equal(response.status, 200);
   assert.match(response.headers.get('content-type'), /application\/json/);
   assert.equal(JSON.parse(text).choices[0].message.content, 'buffered');
+});
+
+test('rotates to next eligible account on 429 QUOTA_EXHAUSTED and recovers when reset expires', async (t) => {
+  const futureResetIso = new Date(Date.now() + 3600_000).toISOString();
+  const vault = {
+    activeIndex: 0,
+    activeIndexByFamily: { gemini: 0 },
+    accounts: [
+      { id: 'acc-0', email: 'first@example.com', enabled: true, refreshToken: 'rt-0', projectId: 'proj-0' },
+      { id: 'acc-1', email: 'second@example.com', enabled: true, refreshToken: 'rt-1', projectId: 'proj-1' }
+    ]
+  };
+  const activities = [];
+  const handler = endpoint.createOpenAIChatHandler({
+    activeToken: async (model, excludeIds = new Set()) => {
+      clearExpiredCooldowns(vault);
+      const picked = selectActiveAccount(vault, model, { excludeIds });
+      if (!picked) throw new Error('No active account');
+      return { vault, account: picked.account, accessToken: `tok-${picked.account.id}` };
+    },
+    markRateLimited: async (account, model, resetAtMs) => {
+      markAccountRateLimited(vault, account, model, resetAtMs);
+    },
+    gatewayPost: async ({ accessToken }) => {
+      if (accessToken === 'tok-acc-0') {
+        return new Response(JSON.stringify({
+          error: {
+            code: 429,
+            status: 'RESOURCE_EXHAUSTED',
+            details: [{ metadata: { quotaResetTimeStamp: futureResetIso } }]
+          }
+        }), { status: 429 });
+      }
+      return new Response(sse(frame([{ text: 'from second account' }], 'STOP', usage)));
+    },
+    appendActivity: async (entry) => { activities.push(entry); }
+  });
+  const server = http.createServer(handler);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'grav/gemini-3.8-flash-high', stream: false, messages: [{ role: 'user', content: 'hi' }] })
+  });
+  const data = JSON.parse(await response.text());
+  assert.equal(response.status, 200);
+  assert.equal(data.choices[0].message.content, 'from second account');
+  assert.equal(activities.at(-1).account, 'second@example.com');
+  assert.equal(vault.activeIndexByFamily.gemini, 1);
+  assert.equal(vault.accounts[0].rateLimitResetTimes['gemini-3.8-flash-high'], Date.parse(futureResetIso));
+
+  // Simulate cooldown expiration: first account becomes selectable again.
+  const afterExpiry = selectActiveAccount(vault, 'gemini-3.8-flash-high', {
+    now: Date.parse(futureResetIso) + 1000,
+    excludeIds: new Set(['acc-1'])
+  });
+  assert.equal(afterExpiry?.account?.id, 'acc-0');
+});
+
+test('retries with next account when gatewayPost throws transient network error', async (t) => {
+  const accounts = [
+    { id: 'acc-0', email: 'first@example.com', projectId: 'p0' },
+    { id: 'acc-1', email: 'second@example.com', projectId: 'p1' }
+  ];
+  const handler = endpoint.createOpenAIChatHandler({
+    activeToken: async (_model, excludeIds = new Set()) => {
+      const account = accounts.find(a => !excludeIds.has(a.id));
+      if (!account) throw new Error('No accounts');
+      return { account, accessToken: `tok-${account.id}` };
+    },
+    gatewayPost: async ({ accessToken }) => {
+      if (accessToken === 'tok-acc-0') {
+        throw Object.assign(new Error('fetch failed'), { code: 'ECONNRESET' });
+      }
+      return new Response(sse(frame([{ text: 'recovered network' }], 'STOP', usage)));
+    },
+    appendActivity: async () => {}
+  });
+  const server = http.createServer(handler);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...requestBody, stream: false })
+  });
+  assert.equal(response.status, 200);
+  assert.equal(JSON.parse(await response.text()).choices[0].message.content, 'recovered network');
+});
+
+test('emits SSE keepalive comments while upstream is thinking', async (t) => {
+  const handler = endpoint.createOpenAIChatHandler({
+    activeToken: async () => ({ account: {}, accessToken: 'stub' }),
+    gatewayPost: async () => {
+      await new Promise(resolve => setTimeout(resolve, 140));
+      return new Response(sse(frame([{ text: 'done' }])));
+    },
+    appendActivity: async () => {},
+    earlyHeadersMs: 20,
+    keepaliveMs: 35
+  });
+  const server = http.createServer(handler);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...requestBody, stream: true })
+  });
+  const text = await response.text();
+  assert.ok(text.includes(': keepalive\n\n'), 'SSE keepalive comment must be sent while waiting');
+  const data = events(text);
+  assert.equal(data.filter((e) => e.choices?.[0]?.delta.content).map((e) => e.choices[0].delta.content).join(''), 'done');
+});
+
+test('parseQuotaResetMs extracts timestamp or delay from Google 429 error payloads', () => {
+  const now = 1_700_000_000_000;
+  const iso = '2026-11-12T11:31:13Z';
+  assert.equal(parseQuotaResetMs(`"quotaResetTimeStamp": "${iso}"`, null, now), Date.parse(iso));
+  assert.equal(parseQuotaResetMs('Resets in 1h30m10s.', null, now), now + (90 * 60 + 10) * 1000);
+  assert.equal(parseQuotaResetMs('generic 429', '15', now), now + 15_000);
 });
