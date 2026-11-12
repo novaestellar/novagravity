@@ -398,6 +398,40 @@ for (const stream of [false, true]) {
     assert.equal(result.calls.activity[0].upstreamTrace.retries.length, 2);
     assert.equal(result.calls.activity[0].upstreamTrace.retries[1].thoughtPartsCount, 1);
   });
+
+  test(`records a failed retry attempt with its upstream status (stream=${stream})`, async (t) => {
+    let attempts = 0;
+    const result = await exchange(t, () => {
+      attempts++;
+      if (attempts === 1) {
+        // Thinking-only frame: a signature without text, then EOF and no finish reason.
+        return new Response(sse({ response: {
+          candidates: [{ content: { role: 'model', parts: [{ thoughtSignature: 'sig-'.repeat(20) }] } }]
+        } }));
+      }
+      return new Response('upstream overloaded', { status: 503 });
+    }, { stream });
+    assert.equal(attempts, 2);
+    const entry = result.calls.activity.at(-1);
+    assert.equal(entry.ok, false);
+    const retries = entry.upstreamTrace.retries;
+    assert.equal(retries.length, 2);
+    assert.equal(retries[0].signaturePartsCount, 1);
+    assert.equal(retries[0].error, 'Upstream ended without a terminal finish reason');
+    assert.equal(retries[1].upstreamStatus, 503);
+    assert.match(retries[1].upstreamMessage, /upstream overloaded/);
+    assert.match(entry.error, /HTTP 503/);
+    if (stream) {
+      // Headers were committed on the first 200: the failure must stay inside SSE.
+      assert.equal(result.response.status, 200);
+      const data = events(result.text);
+      assert.ok(data.some((e) => e.error));
+      assert.equal(data.at(-1), '[DONE]');
+    } else {
+      assert.equal(result.response.status, 503);
+      assert.ok(JSON.parse(result.text).error);
+    }
+  });
 }
 
 test('gatewayPost sends Accept: text/event-stream only on streamGenerateContent requests', async () => {

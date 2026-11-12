@@ -145,6 +145,12 @@ function inspectFrame(payload, state) {
   state.lastFrameSnippet = payload.slice(0, 320);
   for (const part of parts) {
     if (part.thought) state.thoughtPartsCount = (state.thoughtPartsCount || 0) + 1;
+    // A thinking-only frame can carry just a signature and then close the stream.
+    // Counting those parts makes that exact disconnect visible in diagnostics.
+    if (typeof part.thoughtSignature === 'string' && part.thoughtSignature.length
+      && typeof part.text !== 'string' && part.functionCall === undefined) {
+      state.signaturePartsCount = (state.signaturePartsCount || 0) + 1;
+    }
     if (typeof part.text === 'string' && part.text.length && !part.thought) state.hasOutput = true;
     if (typeof part.functionCall?.name === 'string' && part.functionCall.name.length) {
       state.hasOutput = true;
@@ -161,6 +167,7 @@ function summarizeAttemptState(attempt, state, reasonOrError = null) {
     attempt: attempt + 1,
     framesCount: state?.framesCount || 0,
     thoughtPartsCount: state?.thoughtPartsCount || 0,
+    signaturePartsCount: state?.signaturePartsCount || 0,
     hasOutput: Boolean(state?.hasOutput),
     finishReason: state?.finishReason || null,
     promptTokens: state?.usage?.promptTokenCount ?? null,
@@ -302,6 +309,33 @@ export function createOpenAIChatHandler(dependencies = {}) {
           return response;
         };
 
+        // A retry can fail before it produces a single frame. Record that status
+        // and body, otherwise the trace hides the real cause behind the original
+        // disconnect error and only one attempt is visible.
+        const retryUpstream = async (attempt) => {
+          const retried = await openUpstream();
+          if (!retried) return null;
+          if (retried.status !== 200) {
+            let upstreamMessage;
+            try { upstreamMessage = (await retried.text()).slice(0, 200); }
+            catch { upstreamMessage = 'Unable to read upstream error body'; }
+            retryHistory.push({
+              attempt: attempt + 2,
+              framesCount: 0,
+              signaturePartsCount: 0,
+              hasOutput: false,
+              error: `Upstream retry returned HTTP ${retried.status}`,
+              upstreamStatus: retried.status,
+              upstreamMessage
+            });
+            throw Object.assign(
+              new Error(`Upstream retry failed with HTTP ${retried.status}${upstreamMessage ? `: ${upstreamMessage}` : ''}`),
+              { status: retried.status }
+            );
+          }
+          return retried;
+        };
+
         const response = await openUpstream();
         clearEarlyHeaders();
         if (!response) return;
@@ -387,9 +421,8 @@ export function createOpenAIChatHandler(dependencies = {}) {
                 && pendingToolCalls.size === 0
                 && err.message === 'Upstream ended without a terminal finish reason';
               if (!isPrematureNoOutputDisconnect || attempt === 2) throw err;
-              currentResponse = await openUpstream();
+              currentResponse = await retryUpstream(attempt);
               if (!currentResponse) return;
-              if (currentResponse.status !== 200) throw err;
             }
           }
 
@@ -439,9 +472,8 @@ export function createOpenAIChatHandler(dependencies = {}) {
               const isPrematureNoOutputDisconnect = !state.hasOutput
                 && err.message === 'Upstream ended without a terminal finish reason';
               if (!isPrematureNoOutputDisconnect || attempt === 2) throw err;
-              currentResponse = await openUpstream();
+              currentResponse = await retryUpstream(attempt);
               if (!currentResponse) return;
-              if (currentResponse.status !== 200) throw err;
             }
           }
           const parsed = convertGeminiResponse(frames.join(''), callIdSalt);
