@@ -26,6 +26,7 @@ antigravity-accounts.json
 # Local runtime and databases
 src/data/activity.json
 HANDOFF.md
+docs/
 
 # OS metadata
 .DS_Store

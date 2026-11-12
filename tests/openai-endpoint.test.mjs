@@ -1,0 +1,423 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { PassThrough, Writable } from 'node:stream';
+import { once } from 'node:events';
+import * as endpoint from '../src/routes/openai.mjs';
+import { gatewayPost } from '../src/data/antigravity.mjs';
+
+const requestBody = { model: 'grav/gemini-test', messages: [{ role: 'user', content: 'hello' }] };
+const frame = (parts, finishReason = 'STOP', usageMetadata) => ({ response: {
+  candidates: [{ content: { parts }, finishReason }], ...(usageMetadata ? { usageMetadata } : {})
+} });
+const sse = (value) => `data: ${JSON.stringify(value)}\n\n`;
+const usage = { promptTokenCount: 2, candidatesTokenCount: 3, totalTokenCount: 7 };
+
+async function exchange(t, upstream, body = {}, overrides = {}) {
+  assert.equal(typeof endpoint.createOpenAIChatHandler, 'function', 'injected handler factory must exist');
+  const calls = { token: 0, gateway: [], activity: [] };
+  const handler = endpoint.createOpenAIChatHandler({
+    activeToken: async () => { calls.token++; return { account: { email: 'stub', projectId: 'stub-project' }, accessToken: 'stub-token' }; },
+    gatewayPost: async (input) => { calls.gateway.push(input); return typeof upstream === 'function' ? upstream() : new Response(upstream); },
+    appendActivity: async (entry) => { calls.activity.push(entry); },
+    ...overrides
+  });
+  const server = http.createServer(handler);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }));
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/v1/chat/completions`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...requestBody, ...body })
+  });
+  const text = await response.text();
+  return { response, text, calls };
+}
+
+function events(text) {
+  return text.trim().split(/\r?\n\r?\n/).map((block) => {
+    assert.match(block, /^data: /);
+    const value = block.slice(6);
+    return value === '[DONE]' ? value : JSON.parse(value);
+  });
+}
+
+test('preserves incoming request UTF8 split across transport chunks', async () => {
+  const captured = [];
+  const handler = endpoint.createOpenAIChatHandler({
+    activeToken: async () => ({ account: {}, accessToken: 'stub' }),
+    gatewayPost: async input => { captured.push(input); return new Response(sse(frame([{ text: 'ok' }]))); },
+    appendActivity: async () => {}
+  });
+  const req = new PassThrough();
+  const res = new Writable({ write(_chunk, _encoding, done) { done(); } });
+  res.writeHead = () => {};
+  const finished = once(res, 'finish');
+  await handler(req, res);
+  const bytes = Buffer.from(JSON.stringify({ messages: [{ role: 'user', content: '中文 🌏' }] }));
+  for (const byte of bytes) req.write(Buffer.from([byte]));
+  req.end();
+  await finished;
+  assert.equal(captured[0].body.request.contents[0].parts[0].text, '中文 🌏');
+});
+
+for (const stream of [false, true]) {
+  for (const phase of ['token', 'gateway', 'read']) {
+    test(`disconnect cancels ${phase} without later writes or success (stream=${stream})`, async () => {
+      const deferred = () => {
+        let resolve;
+        const promise = new Promise(r => { resolve = r; });
+        return { promise, resolve };
+      };
+      const entered = deferred();
+      const release = deferred();
+      let cancelled = false;
+      let gatewaySignal;
+      let gatewayCalls = 0;
+      const activity = [];
+      const writes = [];
+      const upstream = new ReadableStream({
+        pull() { if (phase === 'read') entered.resolve(); },
+        cancel() { cancelled = true; }
+      }, { highWaterMark: 0 });
+      const handler = endpoint.createOpenAIChatHandler({
+        activeToken: async () => {
+          if (phase === 'token') { entered.resolve(); await release.promise; }
+          return { account: {}, accessToken: 'stub' };
+        },
+        gatewayPost: async input => {
+          gatewayCalls++;
+          gatewaySignal = input.signal;
+          if (phase === 'gateway') { entered.resolve(); await release.promise; }
+          return { status: 200, body: upstream };
+        },
+        appendActivity: async entry => { activity.push(entry); }
+      });
+      const req = new PassThrough();
+      const res = new Writable({ write(chunk, _encoding, done) { writes.push(String(chunk)); done(); } });
+      res.writeHead = () => { writes.push('headers'); };
+      const originalWrite = res.write.bind(res);
+      const originalEnd = res.end.bind(res);
+      let disconnected = false;
+      let lateWrites = 0;
+      res.write = (...args) => { if (disconnected) lateWrites++; return originalWrite(...args); };
+      res.end = (...args) => { if (disconnected) lateWrites++; return originalEnd(...args); };
+      await handler(req, res);
+      req.end(JSON.stringify({ ...requestBody, stream }));
+      await entered.promise;
+      const closed = once(res, 'close');
+      disconnected = true;
+      res.destroy();
+      await closed;
+      const before = writes.length;
+      release.resolve();
+      // Flush the stub's promise continuations; no network or live gateway is involved.
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(lateWrites, 0);
+      assert.equal(writes.length, before);
+      assert.equal(activity.some(entry => entry.ok), false);
+      if (phase === 'token') {
+        assert.equal(gatewayCalls, 0);
+      } else {
+        assert.equal(gatewaySignal?.aborted, true);
+        assert.equal(cancelled, true, 'pending reader or late response body must be cancelled');
+        assert.equal(upstream.locked, false);
+      }
+    });
+  }
+}
+
+// No fallback to real token, gateway, or activity dependencies is allowed in tests.
+test('factory requires all dependencies and preserves the production handler export', () => {
+  assert.equal(typeof endpoint.handleOpenAIChat, 'function');
+  assert.equal(typeof endpoint.createOpenAIChatHandler, 'function');
+  for (const missing of ['activeToken', 'gatewayPost', 'appendActivity']) {
+    const deps = { activeToken() {}, gatewayPost() {}, appendActivity() {} };
+    delete deps[missing];
+    assert.throws(() => endpoint.createOpenAIChatHandler(deps), /dependency/i);
+  }
+});
+
+test('stream emits each final tool snapshot once so append-based assembly stays valid', async (t) => {
+  const signature = 'later-upstream-signature-'.repeat(3);
+  const raw = sse(frame([
+    { functionCall: { id: 'call_a', name: 'lookup', args: {} } },
+    { functionCall: { id: 'call_b', name: 'lookup', args: { q: 'second' } } },
+    { text: 'checking' }
+  ])) + sse(frame([
+    { functionCall: { id: 'call_a', name: 'lookup', args: { q: 'first', limit: 2 } }, thoughtSignature: signature },
+    { text: ' done' }
+  ]));
+  const result = await exchange(t, raw, { stream: true });
+  const data = events(result.text);
+  const assembled = new Map();
+  const counts = new Map();
+  for (const event of data) {
+    for (const call of event.choices?.[0]?.delta.tool_calls || []) {
+      const previous = assembled.get(call.index) || { arguments: '' };
+      assembled.set(call.index, { id: call.id, signature: call.thought_signature, arguments: previous.arguments + call.function.arguments });
+      counts.set(call.index, (counts.get(call.index) || 0) + 1);
+    }
+  }
+  assert.equal(assembled.size, 2);
+  assert.deepEqual([...counts.values()], [1, 1]);
+  assert.equal(assembled.get(0).id, 'call_a');
+  assert.deepEqual(JSON.parse(assembled.get(0).arguments), { q: 'first', limit: 2 });
+  assert.equal(assembled.get(0).signature, signature);
+  assert.equal(assembled.get(1).id, 'call_b');
+  assert.deepEqual(JSON.parse(assembled.get(1).arguments), { q: 'second' });
+  const firstTool = data.findIndex((e) => e.choices?.[0]?.delta.tool_calls);
+  assert.equal(data.slice(0, firstTool).map((e) => e.choices?.[0]?.delta.content || '').join(''), 'checking done');
+  assert.equal(data.at(-2).choices[0].finish_reason, 'tool_calls');
+});
+
+for (const stream of [false, true]) {
+  test(`restores original tool names with request-local mapping (stream=${stream})`, async (t) => {
+    const upstream = sse(frame([{ functionCall: { name: 'default_api_read', args: { path: 'file.txt' } } }]));
+    const tools = [{ type: 'function', function: { name: 'default_api:read', parameters: { type: 'object', properties: {} } } }];
+    const restored = await exchange(t, upstream, { stream, tools });
+    assert.equal(restored.calls.gateway[0].body.request.tools[0].functionDeclarations[0].name, 'default_api_read');
+    const name = (result) => stream
+      ? events(result.text).find((e) => e.choices?.[0]?.delta.tool_calls).choices[0].delta.tool_calls[0].function.name
+      : JSON.parse(result.text).choices[0].message.tool_calls[0].function.name;
+    assert.equal(name(restored), 'default_api:read');
+    const independent = await exchange(t, upstream, { stream });
+    assert.equal(name(independent), 'default_api_read');
+  });
+
+  test(`text completion, usage and upstream SSE request (stream=${stream})`, async (t) => {
+    const result = await exchange(t, sse(frame([{ text: 'hello' }], 'STOP', usage)), {
+      stream, stream_options: { include_usage: true }
+    });
+    assert.equal(result.response.status, 200);
+    assert.equal(result.calls.token, 1);
+    assert.equal(result.calls.gateway.length, 1);
+    assert.equal(result.calls.gateway[0].pathName, '/v1internal:streamGenerateContent?alt=sse');
+    assert.equal(result.calls.gateway[0].body.model, 'gemini-test');
+    assert.equal(result.calls.gateway[0].body.project, 'stub-project');
+    assert.equal(result.calls.gateway[0].body.requestType, 'agent');
+    assert.equal(result.calls.gateway[0].body.userAgent, 'antigravity');
+    assert.match(result.calls.gateway[0].body.requestId, /^agent-[0-9a-f-]{36}$/);
+    assert.match(result.calls.gateway[0].body.request.sessionId, /^-[0-9a-f-]{36}:gemini-test:stub-project:seed-[0-9a-f]{16}$/);
+    const expectedUsage = { prompt_tokens: 2, completion_tokens: 3, total_tokens: 7 };
+    if (stream) {
+      const data = events(result.text);
+      assert.equal(data.at(-1), '[DONE]');
+      assert.equal(data.filter((e) => e.choices?.[0]?.delta.content).map((e) => e.choices[0].delta.content).join(''), 'hello');
+      assert.equal(data.find((e) => e.choices?.[0]?.finish_reason)?.choices[0].finish_reason, 'stop');
+      assert.deepEqual(data.find((e) => e.usage)?.usage, expectedUsage);
+      assert.deepEqual(data.find((e) => e.usage)?.choices, []);
+    } else {
+      const data = JSON.parse(result.text);
+      assert.equal(data.choices[0].message.content, 'hello');
+      assert.equal(data.choices[0].finish_reason, 'stop');
+      assert.deepEqual(data.usage, expectedUsage);
+    }
+  });
+
+  test(`tool-only completion has no fabricated signature (stream=${stream})`, async (t) => {
+    const result = await exchange(t, sse(frame([{ functionCall: { name: 'lookup', args: { q: 'x' } } }])), { stream });
+    assert.equal(result.response.status, 200);
+    const data = stream ? events(result.text) : JSON.parse(result.text);
+    const call = stream ? data.find((e) => e.choices?.[0]?.delta.tool_calls).choices[0].delta.tool_calls[0] : data.choices[0].message.tool_calls[0];
+    assert.equal(call.function.name, 'lookup');
+    assert.deepEqual(JSON.parse(call.function.arguments), { q: 'x' });
+    assert.equal(Object.hasOwn(call, 'thought_signature'), false);
+    const reason = stream ? data.find((e) => e.choices?.[0]?.finish_reason).choices[0].finish_reason : data.choices[0].finish_reason;
+    assert.equal(reason, 'tool_calls');
+  });
+
+  for (const [label, raw] of [
+    ['empty body', ''], ['malformed JSON', 'data: {broken\n\n'], ['unrecognized body', '{}'],
+    ['empty candidate', sse(frame([]))], ['empty text', sse(frame([{ text: '' }]))],
+    ['thought-only', sse(frame([{ text: 'private', thought: true }]))],
+    ['MAX_TOKENS without output', sse(frame([], 'MAX_TOKENS'))],
+    ['SAFETY without output', sse(frame([], 'SAFETY'))],
+    ['text EOF without finish reason', sse({ response: { candidates: [{ content: { parts: [{ text: 'partial' }] } }] } })],
+    ['tool EOF without finish reason', sse({ response: { candidates: [{ content: { parts: [{ functionCall: { name: 'lookup', args: { q: 'partial' } } }] } }] } })],
+    ['DONE without finish reason', sse({ response: { candidates: [{ content: { parts: [{ text: 'partial' }] } }] } }) + 'data: [DONE]\n\n'],
+    ['unknown finish reason', sse(frame([{ text: 'partial' }], 'UNRECOGNIZED'))],
+    ['partial tool arguments', sse(frame([{ functionCall: { name: 'lookup', partialArgs: [{ jsonPath: '$.q', stringValue: 'partial' }] } }]))],
+    ...[null, [], 42, true, 'not-json', '[]', 'null'].map(args => [
+      `invalid supplied tool args ${JSON.stringify(args)}`,
+      sse(frame([{ functionCall: { name: 'lookup', args } }]))
+    ]),
+    ...[null, '', 42, [], {}].map(id => [
+      `invalid explicit tool id ${JSON.stringify(id)}`,
+      sse(frame([{ functionCall: { id, name: 'lookup', args: {} } }]))
+    ]),
+    ['same tool id changes name',
+      sse(frame([{ functionCall: { id: 'call_a', name: 'lookup', args: {} } }]))
+      + sse(frame([{ functionCall: { id: 'call_a', name: 'different', args: {} } }]))],
+    ['usage-only', sse({ response: { usageMetadata: usage } })],
+    ['upstream error frame', sse({ error: { message: 'upstream failure' } })],
+    ['malformed after valid', sse(frame([{ text: 'partial' }])) + 'data: {bad\n\n'],
+    ['unknown frame after valid', sse(frame([{ text: 'partial' }])) + sse({ unrelated: true })],
+    ['invalid content after valid', sse(frame([{ text: 'partial' }])) + sse(frame([{ text: 42 }]))],
+    ['new content inherits old STOP', sse(frame([{ text: 'first' }])) + sse(frame([{ text: 'unfinished' }], null))],
+    ...[
+      { candidates: [42] }, { candidates: [null] }, { candidates: [[]] },
+      { candidates: [{ content: 42 }] }, { candidates: [{ content: [] }] },
+      { candidates: [{ content: null }] },
+      { candidates: [{ content: { parts: [[]] } }] },
+      { candidates: [{ content: { parts: [null] } }] },
+      { candidates: [{ content: { parts: [42] } }] },
+      { candidates: [{ content: { parts: {} } }] }
+    ].map((response, index) => [`malformed shape after STOP ${index}`, sse(frame([{ text: 'first' }])) + sse({ response })])
+  ]) {
+    test(`rejects ${label} (stream=${stream})`, async (t) => {
+      const result = await exchange(t, raw, { stream });
+      if (stream) {
+        assert.equal(result.response.status, 200); // Headers already committed: error travels in SSE.
+        const data = events(result.text);
+        assert.ok(data.some((e) => e.error));
+        assert.equal(data.some((e) => e.choices?.[0]?.finish_reason), false);
+        assert.equal(data.some((e) => e.choices?.[0]?.delta.tool_calls), false);
+        assert.equal(data.at(-1), '[DONE]');
+      } else {
+        assert.equal(result.response.status, 502);
+        assert.ok(JSON.parse(result.text).error);
+      }
+      assert.equal(result.calls.activity.some((e) => e.ok === true), false);
+    });
+  }
+
+  for (const [finishReason, expected] of [['MAX_TOKENS', 'length'], ['SAFETY', 'content_filter'], ['IMAGE_PROHIBITED_CONTENT', 'content_filter']]) {
+    test(`maps ${finishReason} with real partial output (stream=${stream})`, async (t) => {
+      const result = await exchange(t, sse(frame([{ text: 'partial' }], finishReason)), { stream });
+      assert.equal(result.response.status, 200);
+      const reason = stream ? events(result.text).find((e) => e.choices?.[0]?.finish_reason)?.choices[0].finish_reason : JSON.parse(result.text).choices[0].finish_reason;
+      assert.equal(reason, expected);
+      assert.ok(!result.text.includes('successfully'));
+    });
+  }
+
+  for (const [terminal, expected] of [['MAX_TOKENS', 'length'], ['SAFETY', 'content_filter']]) {
+    test(`suppresses buffered tools on ${terminal}, retaining partial text (stream=${stream})`, async (t) => {
+      const raw = sse(frame([{ text: 'partial' }, { functionCall: { name: 'lookup', args: { q: 'x' } } }], terminal));
+      const result = await exchange(t, raw, { stream });
+      assert.equal(result.response.status, 200);
+      if (stream) {
+        const data = events(result.text);
+        assert.equal(data.some(e => e.choices?.[0]?.delta.tool_calls), false);
+        assert.equal(data.filter(e => e.choices?.[0]?.delta.content).map(e => e.choices[0].delta.content).join(''), 'partial');
+        assert.equal(data.find(e => e.choices?.[0]?.finish_reason)?.choices[0].finish_reason, expected);
+      } else {
+        const choice = JSON.parse(result.text).choices[0];
+        assert.equal(choice.message.tool_calls, undefined);
+        assert.equal(choice.message.content, 'partial');
+        assert.equal(choice.finish_reason, expected);
+      }
+    });
+  }
+
+  test(`decodes split UTF8 and final frame without newline (stream=${stream})`, async (t) => {
+    const bytes = new TextEncoder().encode(sse(frame([{ text: 'Halo 🌏 中文' }])).trimEnd());
+    const result = await exchange(t, () => new Response(new ReadableStream({
+      start(controller) { for (const byte of bytes) controller.enqueue(Uint8Array.of(byte)); controller.close(); }
+    })), { stream });
+    assert.equal(result.response.status, 200);
+    const text = stream ? events(result.text).filter((e) => e.choices?.[0]?.delta.content).map((e) => e.choices[0].delta.content).join('') : JSON.parse(result.text).choices[0].message.content;
+    assert.equal(text, 'Halo 🌏 中文');
+  });
+
+  test(`accepts terminal finish reason in a separate final frame (stream=${stream})`, async (t) => {
+    const raw = sse({ response: { candidates: [{ content: { parts: [{ text: 'complete' }] } }] } })
+      + sse({ response: { candidates: [{ finishReason: 'STOP' }] } });
+    const result = await exchange(t, raw, { stream });
+    assert.equal(result.response.status, 200);
+    const reason = stream ? events(result.text).find((e) => e.choices?.[0]?.finish_reason)?.choices[0].finish_reason : JSON.parse(result.text).choices[0].finish_reason;
+    assert.equal(reason, 'stop');
+  });
+
+  test(`accepts CRLF multiline SSE and separate final usage frame (stream=${stream})`, async (t) => {
+    const content = JSON.stringify(frame([{ text: 'hello' }]), null, 2).split('\n').map((line) => `data: ${line}`).join('\r\n');
+    const raw = `: keepalive\r\nevent: message\r\n${content}\r\n\r\n` + sse({ response: { usageMetadata: usage } }) + 'data: [DONE]';
+    const result = await exchange(t, raw, { stream, stream_options: { include_usage: true } });
+    assert.equal(result.response.status, 200);
+    const data = stream ? events(result.text).find((e) => e.usage) : JSON.parse(result.text);
+    assert.equal(data.usage.total_tokens, 7);
+  });
+
+  test(`preserves real tool signature (stream=${stream})`, async (t) => {
+    const signature = 'real-upstream-signature-'.repeat(3);
+    const result = await exchange(t, sse(frame([{ functionCall: { name: 'lookup', args: {} }, thoughtSignature: signature }])), { stream });
+    const data = stream ? events(result.text) : JSON.parse(result.text);
+    const call = stream ? data.find((e) => e.choices?.[0]?.delta.tool_calls).choices[0].delta.tool_calls[0] : data.choices[0].message.tool_calls[0];
+    assert.equal(call.thought_signature, signature);
+  });
+
+  test(`upstream non-200 preserved even when activity logging fails (stream=${stream})`, async (t) => {
+    const result = await exchange(t, () => new Response('quota exhausted', { status: 429 }), { stream }, {
+      appendActivity: async () => { throw new Error('log unavailable'); }
+    });
+    assert.equal(result.response.status, 429);
+    assert.equal(JSON.parse(result.text).error.code, 429);
+  });
+
+  test(`reader failure stays in the correct response protocol (stream=${stream})`, async (t) => {
+    let reads = 0;
+    const result = await exchange(t, () => ({ ok: true, status: 200, body: new ReadableStream({
+      pull(controller) {
+        if (reads++ === 0) controller.enqueue(new TextEncoder().encode(sse(frame([{ text: 'partial' }]))));
+        else controller.error(new Error('stub read failed'));
+      }
+    }) }), { stream });
+    if (stream) {
+      assert.equal(result.response.status, 200);
+      assert.match(result.response.headers.get('content-type'), /text\/event-stream/);
+      const data = events(result.text);
+      assert.match(data.find((e) => e.error).error.message, /stub read failed/);
+      assert.equal(data.some((e) => e.choices?.[0]?.finish_reason), false);
+      assert.equal(data.at(-1), '[DONE]');
+    } else {
+      assert.equal(result.response.status, 502);
+      assert.match(JSON.parse(result.text).error.message, /stub read failed/);
+    }
+  });
+
+  test(`automatically retries premature upstream EOF during thinking frames and succeeds without 502 (stream=${stream})`, async (t) => {
+    let attempts = 0;
+    const result = await exchange(t, () => {
+      attempts++;
+      if (attempts === 1) return new Response('');
+      if (attempts === 2) {
+        return new Response(sse({
+          response: {
+            candidates: [{ content: { parts: [{ thought: true, text: 'thinking about archive...' }] } }]
+          }
+        }));
+      }
+      return new Response(sse(frame([{ text: 'recovered on attempt 3' }], 'STOP', usage)));
+    }, { stream });
+    assert.equal(result.response.status, 200);
+    assert.equal(attempts, 3);
+    const text = stream
+      ? events(result.text).filter((e) => e.choices?.[0]?.delta.content).map((e) => e.choices[0].delta.content).join('')
+      : JSON.parse(result.text).choices[0].message.content;
+    assert.equal(text, 'recovered on attempt 3');
+    assert.equal(result.calls.activity[0].ok, true);
+    assert.equal(result.calls.activity[0].upstreamTrace.retries.length, 2);
+    assert.equal(result.calls.activity[0].upstreamTrace.retries[1].thoughtPartsCount, 1);
+  });
+}
+
+test('gatewayPost sends Accept: text/event-stream only on streamGenerateContent requests', async () => {
+  const calls = [];
+  const fakeFetch = async (url, init) => {
+    calls.push({ url, init });
+    return new Response('{}', { status: 200 });
+  };
+  await gatewayPost({
+    accessToken: 'tok-123',
+    pathName: '/v1internal:streamGenerateContent?alt=sse',
+    body: { test: 1 }
+  }, fakeFetch);
+  await gatewayPost({
+    accessToken: 'tok-123',
+    pathName: '/v1internal:fetchAvailableModels',
+    body: { test: 2 }
+  }, fakeFetch);
+
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].init.headers.Accept, 'text/event-stream');
+  assert.equal(calls[1].init.headers.Accept, undefined);
+});

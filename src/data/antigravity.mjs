@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
 /**
@@ -81,7 +82,8 @@ export async function pluginBridge() {
         redirectUri: constants.ANTIGRAVITY_REDIRECT_URI,
         endpoint: constants.ANTIGRAVITY_ENDPOINT,
         prodEndpoint: constants.ANTIGRAVITY_ENDPOINT_PROD,
-        userAgent: constants.getAntigravityUserAgent()
+        userAgent: constants.getAntigravityUserAgent(),
+        systemInstruction: constants.ANTIGRAVITY_SYSTEM_INSTRUCTION
       };
     })();
   }
@@ -111,18 +113,22 @@ export async function getAccessToken(refreshToken) {
   return payload;
 }
 
-export async function gatewayPost({ accessToken, pathName, body, signal }) {
-  const bridge = await pluginBridge();
-  return fetch(`${bridge.endpoint}${pathName}`, {
-    method: 'POST',
-    signal,
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
-      'User-Agent': bridge.userAgent
-    },
-    body: JSON.stringify(body)
-  });
+export function gatewayPost({ accessToken, pathName, body, signal }, fetchImpl = fetch) {
+  return (async () => {
+    const bridge = await pluginBridge();
+    const isStream = String(pathName || '').includes('streamGenerateContent');
+    return fetchImpl(`${bridge.endpoint}${pathName}`, {
+      method: 'POST',
+      signal,
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+        ...(isStream ? { Accept: 'text/event-stream' } : {}),
+        'User-Agent': bridge.userAgent
+      },
+      body: JSON.stringify(body)
+    });
+  })();
 }
 
 export async function loadCodeAssist(accessToken, signal) {
@@ -393,8 +399,11 @@ export async function requestChat({ accessToken, projectId, model, prompt, signa
     body: {
       project: projectId,
       model,
+      requestType: 'agent',
       userAgent: 'antigravity',
+      requestId: `agent-${crypto.randomUUID()}`,
       request: {
+        sessionId: `ng-chat-${crypto.randomUUID().slice(0, 12)}`,
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
         generationConfig: { temperature: 0.4, maxOutputTokens: 2048 }
       }

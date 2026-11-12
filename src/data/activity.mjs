@@ -41,6 +41,8 @@ export function appendActivity(entry) {
     inputTokens: Number.isFinite(entry.inputTokens) ? entry.inputTokens : null,
     outputTokens: Number.isFinite(entry.outputTokens) ? entry.outputTokens : null,
     totalTokens: Number.isFinite(entry.totalTokens) ? entry.totalTokens : null,
+    ...(entry.signatures ? { signatures: entry.signatures } : {}),
+    ...(entry.upstreamTrace ? { upstreamTrace: entry.upstreamTrace } : {}),
     error: entry.error ? String(entry.error).slice(0, 300) : null
   };
 

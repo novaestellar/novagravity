@@ -31,7 +31,7 @@
 | 🛡️ **一键账号风控解锁** | 自动检测网关 `VALIDATION_REQUIRED (403)` 拦截，直出官方一次性 Google 验证链接，解锁后立即恢复可用 |
 | 📊 **真实配额与倒计时** | 从 Google Cloud Code (`fetchAvailableModels`) 与 Gemini CLI (`retrieveUserQuota`) 拉取实时剩余比例与精确重置倒计时 |
 | 🔌 **OpenAI 兼容接口 & 9Router 注入** | 内置 `/v1/models` 与 `/v1/chat/completions`，支持将网关作为 `grav/*` 节点一键注入/移除出本地 9Router (`:20128`) |
-| 🛠️ **原生工具调用 (Function Calling)** | 支持将 OpenAI `tools`、`tool_choice` 及 `role: "tool"` 完整转译至 Gemini 函数声明，并在多轮交互中自动保留 Google `thought_signature` |
+| 🛠️ **原生工具调用 (Function Calling)** | 支持将 OpenAI `tools`、`tool_choice` 及 `role: "tool"` 完整转译至 Gemini 函数声明，内置服务端 `tool_call.id` 签名缓存以在多轮长会话中自动保留与恢复真实的 Google `thought_signature` |
 | 👻 **静默后台运行** | Windows 下可通过 `novagravity.vbs` 以完全无窗口模式常驻后台 |
 
 ---
@@ -157,20 +157,20 @@ novagravity/
 │       ├── openai.mjs              # OpenAI /v1 路由与流式分发
 │       ├── openai-conversion.mjs   # OpenAI <-> Gemini 工具调用与签名转换器
 │       └── status.mjs              # 状态输出防泄露过滤器
-└── tests/                          # 自动化测试套件 (33 项测试全覆盖)
+└── tests/                          # 自动化测试套件 (198 项测试全覆盖)
 ```
 
 ---
 
 ## 🧪 测试与验证
 
-运行全量单元测试验证所有核心模块（HTTP 安全边界、Token 脱敏、模型目录过滤、工具调用转换及 UI 规范）：
+运行全量单元测试验证所有核心模块（HTTP 安全边界、Token 脱敏、模型目录过滤、工具调用与签名缓存恢复、SSE 流式完整性及 UI 规范）：
 
 ```bash
 npm test
 ```
 
-预期输出：`33 tests, 33 pass, 0 fail`。
+预期输出：`198 tests, 198 pass, 0 fail`。
 
 ---
 
