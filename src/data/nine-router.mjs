@@ -100,7 +100,7 @@ export async function injectNineRouter() {
       body: JSON.stringify({
         provider: nodeId,
         name: 'NovaGravity Local Gateway',
-        apiKey: 'sk-novagravity-local',
+        apiKey: process.env.NINEROUTER_NODE_API_KEY || 'sk-novagravity-local',
         priority: 50,
         isActive: true,
         testStatus: 'active'

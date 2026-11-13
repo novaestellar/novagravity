@@ -97,8 +97,16 @@ async function globalActiveToken(model = '', excludeIds = new Set()) {
 export async function handleOpenAIModels(req, res) {
   try {
     const modelsFile = path.resolve('src/data/models-cache.json');
-    const raw = await fs.readFile(modelsFile, 'utf-8');
-    const cache = JSON.parse(raw);
+    let cache;
+    try {
+      const raw = await fs.readFile(modelsFile, 'utf-8');
+      cache = JSON.parse(raw);
+    } catch {
+      // models-cache.json is a runtime artifact and is deliberately untracked.
+      // A fresh clone has no cache until someone refreshes the catalog, so an
+      // empty list is the correct answer here, not a 500.
+      cache = { models: [] };
+    }
     const models = (cache.models || []).filter((m) => !m.disabled);
 
     const list = models.map((m) => ({

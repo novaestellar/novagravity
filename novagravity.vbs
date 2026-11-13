@@ -1,3 +1,4 @@
 Set WshShell = CreateObject("WScript.Shell")
-WshShell.CurrentDirectory = "D:\Labs\novagravity"
+Set fso = CreateObject("Scripting.FileSystemObject")
+WshShell.CurrentDirectory = fso.GetParentFolderName(WScript.ScriptFullName)
 WshShell.Run "node server.mjs", 0, False

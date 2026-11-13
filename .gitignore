@@ -25,6 +25,7 @@ antigravity-accounts.json
 
 # Local runtime and databases
 src/data/activity.json
+src/data/models-cache.json
 HANDOFF.md
 docs/
 
