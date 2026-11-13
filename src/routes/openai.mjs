@@ -9,6 +9,7 @@ import {
   markAccountRateLimited,
   markAccountVerificationRequired,
   extractVerificationUrl,
+  recordAccountLatency,
   clearExpiredCooldowns,
   parseQuotaResetMs
 } from '../data/antigravity.mjs';
@@ -42,6 +43,18 @@ async function persistVerificationRequired(account, model, verificationUrl) {
   vaultWriteQueue = vaultWriteQueue.then(async () => {
     const vault = await readVault();
     markAccountVerificationRequired(vault, account, { model, verificationUrl });
+    await writeVault(vault);
+  }).catch(() => {});
+  return vaultWriteQueue;
+}
+
+// Time-to-first-byte from Google feeds the latency ranking. Failures never reach
+// this path, so a slow 429/503 cannot make a healthy account look bad.
+async function persistLatency(account, ms) {
+  if (!account || !Number.isFinite(ms) || ms <= 0) return;
+  vaultWriteQueue = vaultWriteQueue.then(async () => {
+    const vault = await readVault();
+    recordAccountLatency(vault, account, ms);
     await writeVault(vault);
   }).catch(() => {});
   return vaultWriteQueue;
@@ -257,6 +270,9 @@ export function createOpenAIChatHandler(dependencies = {}) {
   const markVerificationRequired = typeof dependencies.markVerificationRequired === 'function'
     ? dependencies.markVerificationRequired
     : (activeToken === globalActiveToken ? persistVerificationRequired : async () => {});
+  const markLatency = typeof dependencies.markLatency === 'function'
+    ? dependencies.markLatency
+    : (activeToken === globalActiveToken ? persistLatency : async () => {});
   const earlyHeadersMs = Number.isFinite(dependencies.earlyHeadersMs) && dependencies.earlyHeadersMs >= 0
     ? dependencies.earlyHeadersMs
     : DEFAULT_EARLY_HEADERS_MS;
@@ -406,6 +422,7 @@ export function createOpenAIChatHandler(dependencies = {}) {
           let lastNon200 = null;
           for (let rot = 0; rot < MAX_ACCOUNT_ROTATIONS; rot++) {
             const acctId = activeCreds.account?.id || activeCreds.account?.email || activeCreds.accessToken;
+            const attemptStartedAt = Date.now();
             let resp;
             try {
               resp = await openUpstreamForCreds(activeCreds);
@@ -432,6 +449,12 @@ export function createOpenAIChatHandler(dependencies = {}) {
               continue;
             }
             if (!resp) return null;
+
+            if (resp.status === 200) {
+              // Fire-and-forget: the write queue serializes vault updates and the
+              // response must never wait on telemetry.
+              void markLatency(activeCreds.account, Date.now() - attemptStartedAt);
+            }
 
             if (resp.status === 403) {
               let errText = '';

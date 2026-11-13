@@ -464,6 +464,49 @@ function quotaFamilyKey(model = '') {
   return String(model).toLowerCase().includes('claude') ? 'claude' : 'gemini';
 }
 
+// Latency-aware rotation. Every HTTP 200 records time-to-first-byte from Google
+// in a per-account EWMA, which selectActiveAccount() uses to prefer accounts
+// that actually answer quickly. A vault with no samples keeps the historical
+// sticky/round-robin order untouched, so an unmeasured pool cannot regress.
+const LATENCY_RECENT_WINDOW_MS = 60_000;
+
+function measuredLatency(account) {
+  const value = account?.latencyEwmaMs;
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function latencyScore(account, fallbackMs, now) {
+  const base = measuredLatency(account) ?? fallbackMs;
+  const servedAt = account?.lastServedAt;
+  const fresh = typeof servedAt === 'number' && servedAt <= now && now - servedAt < LATENCY_RECENT_WINDOW_MS
+    ? 1 - (now - servedAt) / LATENCY_RECENT_WINDOW_MS
+    : 0;
+  return base * (1 + 0.6 * fresh);
+}
+
+/** Fold one observed time-to-first-byte into the account's latency EWMA. */
+export function recordAccountLatency(vault, account, ms, now = Date.now()) {
+  if (!account) return null;
+  const accounts = Array.isArray(vault?.accounts) ? vault.accounts : [];
+  // Match on any stable handle so a caller holding only the email (activity
+  // records, external probes) still lands on the right account.
+  const target = accounts.find((a) => {
+    if (!a) return false;
+    if (account.id && a.id === account.id) return true;
+    if (account.email && a.email === account.email) return true;
+    if (account.refreshToken && a.refreshToken === account.refreshToken) return true;
+    return false;
+  });
+  if (!target) return null;
+  if (!Number.isFinite(ms) || ms <= 0) return measuredLatency(target);
+  const sample = Math.min(Math.max(Math.round(ms), 1), 600_000);
+  const previous = measuredLatency(target);
+  target.latencyEwmaMs = previous === null ? sample : Math.round(previous * 0.7 + sample * 0.3);
+  target.latencySamples = (Number.isFinite(target.latencySamples) ? target.latencySamples : 0) + 1;
+  target.lastServedAt = now;
+  return target.latencyEwmaMs;
+}
+
 function parseDurationMs(text) {
   if (typeof text !== 'string' || !text.trim()) return null;
   let total = 0;
@@ -549,15 +592,38 @@ export function selectActiveAccount(vault, model = '', { now = Date.now(), exclu
     : (typeof vault?.activeIndex === 'number' ? vault.activeIndex : 0);
   const safeStart = ((start % accounts.length) + accounts.length) % accounts.length;
 
+  const eligible = [];
   for (let offset = 0; offset < accounts.length; offset++) {
     const index = (safeStart + offset) % accounts.length;
     const account = accounts[index];
     if (excludeIds.has(accountIdentity(account))) continue;
-    if (isAccountEligible(account, model, now)) {
-      return { account, index };
+    if (!isAccountEligible(account, model, now)) continue;
+    eligible.push({ account, index });
+  }
+  if (!eligible.length) return null;
+  if (eligible.length === 1) return { account: eligible[0].account, index: eligible[0].index };
+
+  // No measurement anywhere means the pool has never served a 200: keep the
+  // exact historical pick so behaviour is unchanged until real data exists.
+  const known = eligible.map((entry) => measuredLatency(entry.account)).filter((value) => value !== null);
+  if (!known.length) return { account: eligible[0].account, index: eligible[0].index };
+
+  // Unmeasured accounts inherit the median so they are explored instead of
+  // being starved forever by accounts that already have samples.
+  const sorted = [...known].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  const fallback = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+
+  let best = eligible[0];
+  let bestScore = Infinity;
+  for (const entry of eligible) {
+    const score = latencyScore(entry.account, fallback, now);
+    if (score < bestScore) {
+      bestScore = score;
+      best = entry;
     }
   }
-  return null;
+  return { account: best.account, index: best.index };
 }
 
 export function markAccountRateLimited(vault, account, model, resetAtMs, now = Date.now()) {
