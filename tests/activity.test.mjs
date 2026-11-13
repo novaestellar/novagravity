@@ -15,18 +15,21 @@ test.after(async () => {
 test('activity_persists_and_summarizes_real_requests', async () => {
   await appendActivity({ kind: 'chat', model: 'gemini-3.8-flash-high', ok: true, status: 200, ms: 1200, inputTokens: 10, outputTokens: 5, totalTokens: 15 });
   await appendActivity({ kind: 'chat', model: 'gemini-3.8-flash-high', ok: false, status: 403, ms: 300, error: 'VALIDATION_REQUIRED' });
+  await appendActivity({ kind: '9router-stream', model: 'gemini-3.8-flash-high', ok: true, status: 200, ms: 1500, inputTokens: 20, outputTokens: 10, totalTokens: 30 });
+  await appendActivity({ kind: '9router-chat', model: 'gemini-2.5-flash-lite', ok: true, status: 200, ms: 800, inputTokens: 5, outputTokens: 5, totalTokens: 10 });
   await appendActivity({ kind: 'refresh', ok: true, status: 200 });
 
   const entries = await readActivity(10);
-  assert.equal(entries.length, 3);
+  assert.equal(entries.length, 5);
   assert.equal(entries[0].kind, 'refresh'); // newest first
 
   const summary = summarizeActivity(entries);
-  assert.equal(summary.total, 2);
-  assert.equal(summary.ok, 1);
+  assert.equal(summary.total, 4);
+  assert.equal(summary.ok, 3);
   assert.equal(summary.fail, 1);
-  assert.deepEqual(summary.byModel[0], { model: 'gemini-3.8-flash-high', count: 2 });
-  assert.equal(summary.totalTokens, 15);
+  assert.deepEqual(summary.byModel[0], { model: 'gemini-3.8-flash-high', count: 3 });
+  assert.deepEqual(summary.byModel[1], { model: 'gemini-2.5-flash-lite', count: 1 });
+  assert.equal(summary.totalTokens, 55);
 });
 
 test('activity_survives_corrupt_file', async () => {

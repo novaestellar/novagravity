@@ -74,7 +74,7 @@ export function summarizeActivity(entries) {
   let totalTokens = 0;
 
   for (const entry of entries) {
-    if (entry.kind !== 'chat') continue;
+    if (!['chat', '9router-chat', '9router-stream'].includes(entry.kind)) continue;
     if (entry.ok) ok += 1;
     else fail += 1;
     inputTokens += Number(entry.inputTokens) || 0;

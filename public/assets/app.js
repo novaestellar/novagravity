@@ -565,7 +565,13 @@ function familyLabel(family) {
 }
 
 function rateGroupLabel(g) {
-  if (g.modelId) return g.displayName || g.modelId;
+  if (g.modelId) {
+    const name = g.displayName || g.modelId;
+    if (g.modelId.startsWith('gemini-2.5-')) {
+      return `${name} (${g.modelId.replace('gemini-', '')})`;
+    }
+    return name;
+  }
   if (g.family === 'claude') return t('family_claude');
   if (g.family === 'gemini-pro') return t('family_gemini_pro');
   if (g.family === 'gemini-flash') return t('family_gemini_flash');
@@ -725,14 +731,31 @@ function quotaCell(model) {
 function accountRows(accounts) {
   if (!accounts.length) return `<tr><td colspan="5" class="muted">${t('no_accounts')}</td></tr>`;
   const activeIdx = state.status?.activeIndex ?? 0;
+  const now = Date.now();
   return accounts.map((a, i) => {
     const isActive = i === activeIdx;
+    let healthBadge = `<span class="badge ${a.enabled ? 'badge-ok' : 'badge-fail'}">${a.enabled ? t('enabled') : t('disabled')}</span>`;
+    if (a.verificationRequired) {
+      healthBadge = `<span class="badge badge-fail" title="Google verification required">Needs Verif</span>`;
+    } else if (a.coolingDownUntil && a.coolingDownUntil > now) {
+      const mins = Math.ceil((a.coolingDownUntil - now) / 60000);
+      healthBadge = `<span class="badge badge-warn" title="Cooldown until reset">Cooldown (${mins}m)</span>`;
+    } else if (a.rateLimitResetTimes) {
+      const activeResets = Object.entries(a.rateLimitResetTimes).filter(([, until]) => typeof until === 'number' && until > now);
+      if (activeResets.length) {
+        const maxUntil = Math.max(...activeResets.map(([, u]) => u));
+        const mins = Math.ceil((maxUntil - now) / 60000);
+        healthBadge = `<span class="badge badge-warn" title="Rate-limited: ${activeResets.map(([m]) => m).join(', ')}">Rate-Limited (${mins}m)</span>`;
+      }
+    }
+    const tierBadge = `<span class="badge badge-soft">${escapeHtml(a.tier || 'Starter Quota')}</span>`;
     return `<tr>
       <td><b>${escapeHtml(a.email || 'unknown')}</b> ${isActive ? `<span class="badge badge-ok">${t('active_badge')}</span>` : ''}</td>
-      <td><span class="badge ${a.enabled ? 'badge-ok' : 'badge-fail'}">${a.enabled ? t('enabled') : t('disabled')}</span></td>
+      <td>${healthBadge}</td>
+      <td>${tierBadge}</td>
       <td><code>${escapeHtml(a.projectId || 'aicode-consumers')}</code></td>
       <td>
-        ${!isActive ? `<button class="btn btn-muted small-btn" onclick="setActiveAccount(${i})">${t('set_active')}</button>` : ''}
+        ${!isActive && a.enabled && !a.verificationRequired ? `<button class="btn btn-muted small-btn" onclick="setActiveAccount(${i})">${t('set_active')}</button>` : ''}
         <button class="btn btn-muted small-btn" onclick="toggleAccountEnabled('${a.email}', ${!a.enabled})">${a.enabled ? 'Disable' : 'Enable'}</button>
       </td>
     </tr>`;
@@ -776,7 +799,7 @@ function renderOverview() {
     <div class="panel">
       <h2>${t('accounts_summary')}</h2>
       <div class="table-scroll"><table>
-        <thead><tr><th>${t('email')}</th><th>${t('status')}</th><th>${t('project')}</th><th>${t('action')}</th></tr></thead>
+        <thead><tr><th>${t('email')}</th><th>${t('status')}</th><th>${t('tier')}</th><th>${t('project')}</th><th>${t('action')}</th></tr></thead>
         <tbody>${accountRows(state.status?.accounts || [])}</tbody>
       </table></div>
     </div>`;
@@ -792,7 +815,7 @@ function renderAccounts() {
       </h2>
       <div class="notice-panel-inline">Accounts registered in the OpenCode Antigravity Vault. The active primary account is used for outbound generation. Multi-account requests rotate automatically via the hybrid algorithm.</div>
       <div class="table-scroll"><table>
-        <thead><tr><th>${t('email')}</th><th>${t('status')}</th><th>${t('project')}</th><th>${t('action')}</th></tr></thead>
+        <thead><tr><th>${t('email')}</th><th>${t('status')}</th><th>${t('tier')}</th><th>${t('project')}</th><th>${t('action')}</th></tr></thead>
         <tbody>${accountRows(state.status?.accounts || [])}</tbody>
       </table></div>
     </div>`;

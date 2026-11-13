@@ -364,6 +364,7 @@ body {
   grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
   gap: 20px;
   margin-bottom: 22px;
+  align-items: start;
 }
 
 .panel {
@@ -537,6 +538,9 @@ tr:last-child td {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding-right: 6px;
 }
 
 .legend-row {

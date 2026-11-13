@@ -179,6 +179,9 @@ export async function readPluginStatus({ configDir, modelsCache } = {}) {
             enabled: acc.enabled !== false,
             projectId: acc.projectId || null,
             verificationRequired: Boolean(acc.verificationRequired),
+            coolingDownUntil: typeof acc.coolingDownUntil === 'number' ? acc.coolingDownUntil : null,
+            rateLimitResetTimes: acc.rateLimitResetTimes && typeof acc.rateLimitResetTimes === 'object' ? acc.rateLimitResetTimes : null,
+            tier: acc.tier || (acc.managedProjectId ? 'Antigravity Starter' : 'Antigravity'),
             addedAt: acc.addedAt || null,
             lastUsed: acc.lastUsed || null
           };
