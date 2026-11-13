@@ -607,6 +607,36 @@ export function markAccountVerificationRequired(vault, account, { model = '', ve
   return next;
 }
 
+/**
+ * Drop one account from the vault and keep every active pointer coherent.
+ * Returns the removed account, or null when nothing matched.
+ */
+export function removeAccountFromVault(vault, { email = null, id = null } = {}) {
+  const accounts = Array.isArray(vault?.accounts) ? vault.accounts : [];
+  const index = accounts.findIndex((a) => (email && a?.email === email) || (id && a?.id === id));
+  if (index < 0) return null;
+
+  const [removed] = accounts.splice(index, 1);
+  const lastIndex = Math.max(0, accounts.length - 1);
+
+  if (typeof vault.activeIndex === 'number') {
+    if (vault.activeIndex > index) vault.activeIndex -= 1;
+    else if (vault.activeIndex > lastIndex) vault.activeIndex = lastIndex;
+  } else {
+    vault.activeIndex = 0;
+  }
+
+  if (vault.activeIndexByFamily && typeof vault.activeIndexByFamily === 'object') {
+    for (const [family, value] of Object.entries(vault.activeIndexByFamily)) {
+      if (typeof value !== 'number') continue;
+      if (value > index) vault.activeIndexByFamily[family] = value - 1;
+      else if (value === index) vault.activeIndexByFamily[family] = Math.min(value, lastIndex);
+    }
+  }
+
+  return removed;
+}
+
 export function activeAccount(vault, model = '') {
   const selected = selectActiveAccount(vault, model);
   if (selected) return selected.account;

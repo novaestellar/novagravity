@@ -14,7 +14,8 @@ import {
   buildQuotaGroups,
   collectNotices,
   requestChat,
-  activeAccount
+  activeAccount,
+  removeAccountFromVault
 } from '../data/antigravity.mjs';
 import { appendActivity, readActivity, summarizeActivity, clearActivity } from '../data/activity.mjs';
 import {
@@ -533,6 +534,34 @@ export async function handleAction(req, res) {
         return;
       }
       json(res, 404, { error: 'Account not found in vault.' });
+      return;
+    }
+
+    // 2d-2. Remove Account from Vault (snapshot the vault before mutating)
+    if (url.pathname === '/api/action/remove-account' && req.method === 'POST') {
+      const raw = await readBody(req);
+      const body = JSON.parse(raw || '{}');
+      const vaultRaw = await fs.readFile(VAULT_FILE, 'utf-8');
+      const vault = JSON.parse(vaultRaw);
+      const removed = removeAccountFromVault(vault, { email: body.email || null, id: body.id || null });
+      if (!removed) {
+        json(res, 404, { error: 'Account not found in vault.' });
+        return;
+      }
+      const backupDir = path.join(os.tmpdir(), 'opencode', 'vault-backups');
+      await fs.mkdir(backupDir, { recursive: true });
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const backupFile = path.join(backupDir, `antigravity-accounts-${stamp}.json`);
+      await fs.writeFile(backupFile, vaultRaw, 'utf-8');
+      await writeVault(vault);
+      await appendActivity({ kind: 'account-remove', ok: true, status: 200, account: removed.email });
+      json(res, 200, {
+        ok: true,
+        email: removed.email,
+        remaining: vault.accounts.length,
+        activeIndex: vault.activeIndex,
+        backup: backupFile
+      });
       return;
     }
 

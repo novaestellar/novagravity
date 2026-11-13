@@ -49,6 +49,7 @@ const UI_TEXT = {
     rate_partial: 'The lowest remaining quota is displayed as the safe boundary for that model family.',
     accounts_summary: 'Account Pool Summary', email: 'email', status: 'status', project: 'project', action: 'action', no_accounts: 'No accounts registered in OpenCode vault.',
     accounts_title: 'Account Pool', enabled: 'active', disabled: 'disabled', tier: 'plan', set_active: 'Set Active', active_badge: 'Active Primary',
+    remove: 'Remove', remove_confirm: 'Remove this account from the OpenCode vault? A backup of the vault file is written first.',
     model_catalog: 'Antigravity Model Catalog', model_id: 'model', family: 'family', max_tokens: 'max tokens', output_tokens: 'max output', quota: 'remaining quota', reset: 'reset', note: 'note', disabled_tag: 'unavailable',
     playground_title: 'Model Check & Playground', quota_warning: 'Quota Notice: This test sends a live request to Google Cloud Code and consumes quota from the selected account.', target_model: 'target model', prompt: 'test prompt', consent: 'I understand this sends a live request and consumes Antigravity quota.', send_test: 'Send Test Request', refresh_models: '↻ Refresh Catalog', result_placeholder: 'Test response will appear here.', latency: 'latency', tokens: 'tokens', thought: 'thinking process',
     activity_title: 'Dashboard Request Audit', activity_note: 'Real requests executed through this dashboard interface.', time: 'time', event: 'event', result: 'result', ok: 'success', fail: 'failed',
@@ -108,6 +109,7 @@ const UI_TEXT = {
     rate_partial: '以最低剩余配额作为该模型系列的安全上限。',
     accounts_summary: '账户池摘要', email: '邮箱', status: '状态', project: '项目', action: '操作', no_accounts: '账户库中暂无账号。',
     accounts_title: '账户池', enabled: '启用', disabled: '停用', tier: '套餐', set_active: '设为主账号', active_badge: '当前主账号',
+    remove: '移除', remove_confirm: '确定从 OpenCode 账户库移除此账号？操作前会先备份账户库文件。',
     model_catalog: 'Antigravity 模型目录', model_id: '模型', family: '系列', max_tokens: '最大令牌', output_tokens: '最大输出', quota: '剩余配额', reset: '重置时间', note: '提示', disabled_tag: '不可用',
     playground_title: '模型测试', quota_warning: '配额提示：此测试会向 Google Cloud Code 发送真实请求并消耗选中账号的配额。', target_model: '目标模型', prompt: '测试提示词', consent: '我了解这是真实请求并会消耗 Antigravity 配额。', send_test: '发送测试请求', refresh_models: '↻ 刷新目录', result_placeholder: '测试结果将在此显示。', latency: '延迟', tokens: '令牌', thought: '思考过程',
     activity_title: '面板请求审计', activity_note: '通过本面板执行的真实请求记录。', time: '时间', event: '事件', result: '结果', ok: '成功', fail: '失败',
@@ -435,6 +437,21 @@ async function toggleAccountEnabled(email, enabled) {
   }
 }
 
+async function removeAccount(email) {
+  if (!email) return;
+  if (!confirm(`${t('remove_confirm')}\n\n${email}`)) return;
+  const res = await getJson('/api/action/remove-account', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email })
+  });
+  if (res.ok) {
+    await loadAll();
+  } else {
+    alert(res.error || 'Failed to remove account');
+  }
+}
+
 async function refreshCatalog(btn) {
   if (btn) btn.disabled = true;
   await getJson('/api/action/refresh-models', { method: 'POST' });
@@ -757,6 +774,7 @@ function accountRows(accounts) {
       <td>
         ${!isActive && a.enabled && !a.verificationRequired ? `<button class="btn btn-muted small-btn" onclick="setActiveAccount(${i})">${t('set_active')}</button>` : ''}
         <button class="btn btn-muted small-btn" onclick="toggleAccountEnabled('${a.email}', ${!a.enabled})">${a.enabled ? 'Disable' : 'Enable'}</button>
+        <button class="btn btn-muted small-btn" data-email="${escapeHtml(a.email || '')}" onclick="removeAccount(this.dataset.email)">${t('remove')}</button>
       </td>
     </tr>`;
   }).join('');
