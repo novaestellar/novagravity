@@ -7,6 +7,8 @@ import {
   activeAccount,
   selectActiveAccount,
   markAccountRateLimited,
+  markAccountVerificationRequired,
+  extractVerificationUrl,
   clearExpiredCooldowns,
   parseQuotaResetMs
 } from '../data/antigravity.mjs';
@@ -28,6 +30,17 @@ async function persistRateLimit(account, model, resetAtMs) {
   vaultWriteQueue = vaultWriteQueue.then(async () => {
     const vault = await readVault();
     markAccountRateLimited(vault, account, model, resetAtMs);
+    await writeVault(vault);
+  }).catch(() => {});
+  return vaultWriteQueue;
+}
+
+// 403 + VALIDATION_REQUIRED is a human-only gate on the Google account. Persist
+// it so the vault stops selecting the account on every later request.
+async function persistVerificationRequired(account, model, verificationUrl) {
+  vaultWriteQueue = vaultWriteQueue.then(async () => {
+    const vault = await readVault();
+    markAccountVerificationRequired(vault, account, { model, verificationUrl });
     await writeVault(vault);
   }).catch(() => {});
   return vaultWriteQueue;
@@ -240,6 +253,9 @@ export function createOpenAIChatHandler(dependencies = {}) {
   const markRateLimited = typeof dependencies.markRateLimited === 'function'
     ? dependencies.markRateLimited
     : (activeToken === globalActiveToken ? persistRateLimit : async () => {});
+  const markVerificationRequired = typeof dependencies.markVerificationRequired === 'function'
+    ? dependencies.markVerificationRequired
+    : (activeToken === globalActiveToken ? persistVerificationRequired : async () => {});
   const earlyHeadersMs = Number.isFinite(dependencies.earlyHeadersMs) && dependencies.earlyHeadersMs >= 0
     ? dependencies.earlyHeadersMs
     : DEFAULT_EARLY_HEADERS_MS;
@@ -415,6 +431,45 @@ export function createOpenAIChatHandler(dependencies = {}) {
               continue;
             }
             if (!resp) return null;
+
+            if (resp.status === 403) {
+              let errText = '';
+              try { errText = await resp.text(); } catch { errText = 'Forbidden (403)'; }
+              let payload = null;
+              try { payload = JSON.parse(errText); } catch { payload = null; }
+              const validationRequired = /VALIDATION_REQUIRED/.test(errText)
+                || (Array.isArray(payload?.error?.details)
+                  && payload.error.details.some((detail) => detail?.reason === 'VALIDATION_REQUIRED'));
+              // A plain 403 is an authorization answer, not an account-health
+              // signal: pass it through untouched instead of burning rotation.
+              if (!validationRequired) return new Response(errText, { status: 403, headers: resp.headers });
+
+              // Retrying the same token can never clear this gate, so flag the
+              // account (the vault then stops selecting it) and try a peer.
+              const verificationUrl = extractVerificationUrl(payload);
+              await markVerificationRequired(activeCreds.account, model, verificationUrl);
+              retryHistory.push({
+                attempt: retryHistory.length + 1,
+                account: activeCreds.account?.email || null,
+                framesCount: 0,
+                signaturePartsCount: 0,
+                hasOutput: false,
+                error: 'Upstream returned HTTP 403 VALIDATION_REQUIRED',
+                upstreamStatus: 403,
+                upstreamMessage: errText.slice(0, 200),
+                verificationRequired: true
+              });
+              lastNon200 = new Response(errText, { status: 403, headers: resp.headers });
+              triedAccountIds.add(acctId);
+              let nextCreds = null;
+              try { nextCreds = await pickAccount(); } catch { nextCreds = null; }
+              const nextId = nextCreds?.account?.id || nextCreds?.account?.email || nextCreds?.accessToken;
+              if (!nextCreds || triedAccountIds.has(nextId)) return lastNon200;
+              activeCreds = nextCreds;
+              currentAccount = activeCreds.account;
+              continue;
+            }
+
             if (resp.status !== 429) return resp;
 
             let errText = '';

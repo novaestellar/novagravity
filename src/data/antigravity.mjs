@@ -581,6 +581,32 @@ export function markAccountRateLimited(vault, account, model, resetAtMs, now = D
   return next;
 }
 
+/**
+ * Google answered 403 + VALIDATION_REQUIRED. No retry on the same account can
+ * succeed until a human clears the check, so persist the flag (and the
+ * verification link) and move the active pointer to a healthy account.
+ */
+export function markAccountVerificationRequired(vault, account, { model = '', verificationUrl = null, reason = 'VALIDATION_REQUIRED', now = Date.now() } = {}) {
+  const accounts = Array.isArray(vault?.accounts) ? vault.accounts : [];
+  const targetId = accountIdentity(account);
+  const target = accounts.find((a) => accountIdentity(a) === targetId);
+  if (target) {
+    target.verificationRequired = true;
+    target.verificationRequiredAt = new Date(now).toISOString();
+    target.verificationRequiredReason = reason;
+    if (typeof verificationUrl === 'string' && verificationUrl.startsWith('https://')) {
+      target.verificationUrl = verificationUrl;
+    }
+  }
+  const family = quotaFamilyKey(model);
+  const next = selectActiveAccount(vault, model, { now, excludeIds: new Set([targetId]) });
+  if (next) {
+    vault.activeIndex = next.index;
+    vault.activeIndexByFamily = { ...(vault.activeIndexByFamily || {}), [family]: next.index };
+  }
+  return next;
+}
+
 export function activeAccount(vault, model = '') {
   const selected = selectActiveAccount(vault, model);
   if (selected) return selected.account;
