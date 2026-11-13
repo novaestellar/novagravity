@@ -15,13 +15,14 @@ import {
 import { appendActivity } from '../data/activity.mjs';
 import { convertOpenAIChatRequest, convertGeminiResponse, parseGeminiStreamEvent, mapGeminiFinishReason } from './openai-conversion.mjs';
 
-// OpenAI-compatible clients (9Router included, default FETCH_CONNECT_TIMEOUT_MS=60s)
-// abort an outbound fetch when response headers never arrive. Committing headers
-// too early (e.g. 5s) masks real 429/502 failures as HTTP 200 SSE streams, which
-// 9Router treats as "success" ([Empty streaming response]). Wait 45s so normal
-// requests & retries can still return real HTTP status codes, while keeping
-// >45s thinking requests alive before the 60s client timeout.
-const DEFAULT_EARLY_HEADERS_MS = 45_000;
+// OpenAI-compatible clients abort an outbound fetch when response headers never
+// arrive. This deployment's 9Router drops the connection after 20s ("fetch
+// connect timeout (reset after 20s)"), so headers must be committed well before
+// that or long thinking turns die with a 502 that is really a client timeout.
+// Committing too early masks real 429/403/503 answers as HTTP 200 SSE streams,
+// but waiting until 10s still leaves room for fast failures to arrive as real
+// status codes, while keepalives cover the rest of the thinking window.
+const DEFAULT_EARLY_HEADERS_MS = 10_000;
 const DEFAULT_KEEPALIVE_MS = 10_000;
 const MAX_ACCOUNT_ROTATIONS = 7;
 
@@ -460,6 +461,27 @@ export function createOpenAIChatHandler(dependencies = {}) {
                 verificationRequired: true
               });
               lastNon200 = new Response(errText, { status: 403, headers: resp.headers });
+              triedAccountIds.add(acctId);
+              let nextCreds = null;
+              try { nextCreds = await pickAccount(); } catch { nextCreds = null; }
+              const nextId = nextCreds?.account?.id || nextCreds?.account?.email || nextCreds?.accessToken;
+              if (!nextCreds || triedAccountIds.has(nextId)) return lastNon200;
+              activeCreds = nextCreds;
+              currentAccount = activeCreds.account;
+              continue;
+            }
+
+            // Google answers 503 ("No capacity available for model ...") when the
+            // backend pool behind the selected account is saturated. Waiting on the
+            // same account just burns the client's connect timeout, so treat it as a
+            // rotation signal like 429. Bounded by MAX_ACCOUNT_ROTATIONS.
+            if (resp.status === 503) {
+              let errText = '';
+              try { errText = await resp.text(); } catch { errText = 'Service unavailable (503)'; }
+              // No retryHistory entry here: when this 503 terminates a retry,
+              // retryUpstream() records the attempt itself, and pushing twice makes
+              // the trace report one more attempt than actually happened.
+              lastNon200 = new Response(errText, { status: 503, headers: resp.headers });
               triedAccountIds.add(acctId);
               let nextCreds = null;
               try { nextCreds = await pickAccount(); } catch { nextCreds = null; }
