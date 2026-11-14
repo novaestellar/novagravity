@@ -183,7 +183,19 @@ export async function readPluginStatus({ configDir, modelsCache } = {}) {
             rateLimitResetTimes: acc.rateLimitResetTimes && typeof acc.rateLimitResetTimes === 'object' ? acc.rateLimitResetTimes : null,
             tier: acc.tier || (acc.managedProjectId ? 'Antigravity Starter' : 'Antigravity'),
             addedAt: acc.addedAt || null,
-            lastUsed: acc.lastUsed || null
+            lastUsed: acc.lastUsed || null,
+            blockedReason: acc.blockedReason || null,
+            blockedAt: typeof acc.blockedAt === 'number' ? acc.blockedAt : null,
+            healthyAt: typeof acc.healthyAt === 'number' ? acc.healthyAt : null,
+            latencyEwmaMs: typeof acc.latencyEwmaMs === 'number' ? acc.latencyEwmaMs : null,
+            lastProbe: acc.lastProbe && typeof acc.lastProbe === 'object'
+              ? {
+                at: acc.lastProbe.at || null,
+                http: typeof acc.lastProbe.http === 'number' ? acc.lastProbe.http : null,
+                reason: acc.lastProbe.reason || null,
+                ok: Boolean(acc.lastProbe.ok)
+              }
+              : null
           };
           if (acc.nested) safe.nested = sanitizeObject(acc.nested);
           return safe;

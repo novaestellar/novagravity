@@ -356,6 +356,20 @@ export function extractVerificationUrl(payload) {
   return null;
 }
 
+/**
+ * The machine-readable reason Google attached to an error, e.g.
+ * `TOS_VIOLATION` or `VALIDATION_REQUIRED`. The gateway used to special-case
+ * only VALIDATION_REQUIRED by substring, which silently swallowed every other
+ * account-level block (most notably a ToS ban) into a generic 403.
+ */
+export function extractErrorReason(payload) {
+  const details = payload?.error?.details || [];
+  for (const detail of details) {
+    if (typeof detail?.reason === 'string' && detail.reason) return detail.reason;
+  }
+  return null;
+}
+
 export function extractSseText(raw) {
   const texts = [];
   const thoughts = [];
@@ -456,7 +470,7 @@ export async function requestChat({ accessToken, projectId, model, prompt, signa
   };
 }
 
-function accountIdentity(account) {
+export function accountIdentity(account) {
   return account?.id || account?.email || account?.refreshToken || '';
 }
 
@@ -565,6 +579,7 @@ export function clearExpiredCooldowns(vault, now = Date.now()) {
 
 export function isAccountEligible(account, model = '', now = Date.now()) {
   if (!account || account.enabled === false || !account.refreshToken) return false;
+  if (account.blockedReason) return false;
   if (account.verificationRequired) return false;
   if (typeof account.coolingDownUntil === 'number' && account.coolingDownUntil > now) return false;
   const resets = account.rateLimitResetTimes;
@@ -582,7 +597,7 @@ export function isAccountEligible(account, model = '', now = Date.now()) {
   return true;
 }
 
-export function selectActiveAccount(vault, model = '', { now = Date.now(), excludeIds = new Set() } = {}) {
+export function selectActiveAccount(vault, model = '', { now = Date.now(), excludeIds = new Set(), preferId = null } = {}) {
   const accounts = Array.isArray(vault?.accounts) ? vault.accounts : [];
   if (!accounts.length) return null;
   const family = quotaFamilyKey(model);
@@ -591,6 +606,17 @@ export function selectActiveAccount(vault, model = '', { now = Date.now(), exclu
     ? familyIdx
     : (typeof vault?.activeIndex === 'number' ? vault.activeIndex : 0);
   const safeStart = ((start % accounts.length) + accounts.length) % accounts.length;
+
+  // Conversation affinity: hold one conversation on one Google account instead of
+  // letting the latency/round-robin pick move it on the next turn. The preference
+  // only wins while the account is still eligible, so an account that got blocked
+  // (blockedReason / verificationRequired) falls back to normal selection.
+  if (typeof preferId === 'string' && preferId && !excludeIds.has(preferId)) {
+    const preferredIndex = accounts.findIndex((candidate) => accountIdentity(candidate) === preferId);
+    if (preferredIndex >= 0 && isAccountEligible(accounts[preferredIndex], model, now)) {
+      return { account: accounts[preferredIndex], index: preferredIndex };
+    }
+  }
 
   const eligible = [];
   for (let offset = 0; offset < accounts.length; offset++) {
@@ -645,6 +671,64 @@ export function markAccountRateLimited(vault, account, model, resetAtMs, now = D
     vault.activeIndexByFamily = { ...(vault.activeIndexByFamily || {}), [family]: next.index };
   }
   return next;
+}
+
+/**
+ * Fold one observed upstream outcome into the account's persisted health.
+ *
+ * This is the only place that CLEARS `verificationRequired`: a live 2xx proves
+ * the human gate is gone, which is exactly what the dashboard could never see
+ * before (the flag was write-once). A 403 ToS ban is recorded as a distinct
+ * `blockedReason` so a dead account stops being rendered as healthy.
+ */
+export function markAccountProbeResult(vault, account, { http = 0, reason = null, model = '', now = Date.now(), rotate = false } = {}) {
+  const accounts = Array.isArray(vault?.accounts) ? vault.accounts : [];
+  const targetId = accountIdentity(account);
+  const target = accounts.find((a) => accountIdentity(a) === targetId);
+  if (!target) return null;
+
+  const ok = Number.isFinite(http) && http >= 200 && http < 300;
+  target.lastProbe = {
+    at: new Date(now).toISOString(),
+    http: Number.isFinite(http) ? http : null,
+    reason: reason || null,
+    ok
+  };
+
+  if (ok) {
+    delete target.verificationRequired;
+    delete target.verificationRequiredAt;
+    delete target.verificationRequiredReason;
+    delete target.verificationUrl;
+    delete target.blockedReason;
+    delete target.blockedAt;
+    target.healthyAt = now;
+  } else if (reason === 'TOS_VIOLATION') {
+    target.blockedReason = 'TOS_VIOLATION';
+    target.blockedAt = now;
+    // A ToS ban is not a verification gate; showing both would be misleading.
+    delete target.verificationRequired;
+    delete target.verificationRequiredAt;
+    delete target.verificationRequiredReason;
+    delete target.verificationUrl;
+  } else if (reason === 'VALIDATION_REQUIRED') {
+    target.blockedReason = 'VALIDATION_REQUIRED';
+    target.blockedAt = now;
+    target.verificationRequired = true;
+    target.verificationRequiredAt = new Date(now).toISOString();
+    target.verificationRequiredReason = 'VALIDATION_REQUIRED';
+  }
+
+  if (rotate && !ok) {
+    const family = quotaFamilyKey(model);
+    const next = selectActiveAccount(vault, model, { now, excludeIds: new Set([targetId]) });
+    if (next) {
+      vault.activeIndex = next.index;
+      vault.activeIndexByFamily = { ...(vault.activeIndexByFamily || {}), [family]: next.index };
+    }
+    return next;
+  }
+  return null;
 }
 
 /**

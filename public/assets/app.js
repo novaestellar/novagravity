@@ -47,6 +47,8 @@ const UI_TEXT = {
     model_alias_note: 'Legacy Google model aliases are preserved; canonical gateway route IDs are shown below each title.',
     rate_all_full: 'Gateway reports 100% because no request has been served yet. Quota will decrement once requests are processed.',
     rate_partial: 'The lowest remaining quota is displayed as the safe boundary for that model family.',
+    probe_accounts: 'Probe Accounts', probe_running: 'Probing...',
+    quota_synced: 'Quota synced', quota_stale: 'Quota stale', quota_never: 'Quota never synced',
     accounts_summary: 'Account Pool Summary', email: 'email', status: 'status', project: 'project', action: 'action', no_accounts: 'No accounts registered in OpenCode vault.',
     accounts_title: 'Account Pool', enabled: 'active', disabled: 'disabled', tier: 'plan', set_active: 'Set Active', active_badge: 'Active Primary',
     remove: 'Remove', remove_confirm: 'Remove this account from the OpenCode vault? A backup of the vault file is written first.',
@@ -107,6 +109,8 @@ const UI_TEXT = {
     model_alias_note: '保留旧版显示名称；底层真实网关 ID 显示在下方。',
     rate_all_full: '网关显示 100%，因为尚未处理任何请求。处理请求后数值会动态更新。',
     rate_partial: '以最低剩余配额作为该模型系列的安全上限。',
+    probe_accounts: '探测账户', probe_running: '探测中...',
+    quota_synced: '配额已同步', quota_stale: '配额已过期', quota_never: '配额从未同步',
     accounts_summary: '账户池摘要', email: '邮箱', status: '状态', project: '项目', action: '操作', no_accounts: '账户库中暂无账号。',
     accounts_title: '账户池', enabled: '启用', disabled: '停用', tier: '套餐', set_active: '设为主账号', active_badge: '当前主账号',
     remove: '移除', remove_confirm: '确定从 OpenCode 账户库移除此账号？操作前会先备份账户库文件。',
@@ -283,6 +287,11 @@ function resetText(iso) {
 setInterval(() => {
   document.querySelectorAll('[data-reset-time]').forEach((el) => {
     el.textContent = resetText(el.getAttribute('data-reset-time'));
+  });
+  document.querySelectorAll('[data-quota-age]').forEach((el) => {
+    const st = quotaAgeState();
+    el.textContent = st.text;
+    el.className = `badge ${st.stale ? 'badge-warn' : 'badge-soft'}`;
   });
 }, 15000);
 
@@ -462,6 +471,13 @@ async function refreshCatalog(btn) {
 async function refreshRateLimits(btn) {
   if (btn) btn.disabled = true;
   await getJson('/api/action/refresh-rate-limits', { method: 'POST' });
+  if (btn) btn.disabled = false;
+  await loadAll({ silent: true });
+}
+
+async function probeAccounts(btn) {
+  if (btn) { btn.disabled = true; btn.textContent = t('probe_running'); }
+  await getJson('/api/action/probe-accounts?force=1', { method: 'POST' });
   if (btn) btn.disabled = false;
   await loadAll({ silent: true });
 }
@@ -752,7 +768,9 @@ function accountRows(accounts) {
   return accounts.map((a, i) => {
     const isActive = i === activeIdx;
     let healthBadge = `<span class="badge ${a.enabled ? 'badge-ok' : 'badge-fail'}">${a.enabled ? t('enabled') : t('disabled')}</span>`;
-    if (a.verificationRequired) {
+    if (a.blockedReason === 'TOS_VIOLATION') {
+      healthBadge = `<span class="badge badge-fail" title="Google disabled this account for a Terms of Service violation">ToS Blocked</span>`;
+    } else if (a.verificationRequired || a.blockedReason === 'VALIDATION_REQUIRED') {
       healthBadge = `<span class="badge badge-fail" title="Google verification required">Needs Verif</span>`;
     } else if (a.coolingDownUntil && a.coolingDownUntil > now) {
       const mins = Math.ceil((a.coolingDownUntil - now) / 60000);
@@ -828,7 +846,8 @@ function renderAccounts() {
     ${requestBanner()}
     <div class="panel">
       <h2 class="with-sub">
-        <span>${t('accounts_title')}</span>
+        <span>${t('accounts_title')} ${quotaAgeBadge()}</span>
+        <button class="btn small-btn" onclick="probeAccounts(this)">${t('probe_accounts')}</button>
         <button class="btn small-btn" onclick="startAddAccount()">${t('add_account')}</button>
       </h2>
       <div class="notice-panel-inline">Accounts registered in the OpenCode Antigravity Vault. The active primary account is used for outbound generation. Multi-account requests rotate automatically via the hybrid algorithm.</div>
@@ -837,6 +856,25 @@ function renderAccounts() {
         <tbody>${accountRows(state.status?.accounts || [])}</tbody>
       </table></div>
     </div>`;
+}
+
+// Quota bars come from models-cache.json. Show how old that snapshot is instead
+// of letting a 30-hour-old number masquerade as live data.
+function quotaAgeState() {
+  const genAt = state.status?.generatedAt;
+  if (!genAt) return { text: t('quota_never'), stale: true };
+  const ms = Date.now() - Date.parse(genAt);
+  if (!Number.isFinite(ms)) return { text: t('quota_never'), stale: true };
+  const mins = Math.max(0, Math.floor(ms / 60000));
+  const dur = mins < 1 ? '<1m' : mins < 60 ? `${mins}m` : `${Math.floor(mins / 60)}h ${mins % 60}m`;
+  const stale = ms > 30 * 60_000;
+  return { text: `${stale ? t('quota_stale') : t('quota_synced')} · ${dur}`, stale };
+}
+
+function quotaAgeBadge() {
+  const st = quotaAgeState();
+  const cls = st.stale ? 'badge-warn' : 'badge-soft';
+  return `<span class="badge ${cls}" data-quota-age="1">${st.text}</span>`;
 }
 
 function renderModels() {
@@ -858,7 +896,7 @@ function renderModels() {
     ${argon ? `<div class="notice-panel-inline">${t('argon_notice')}</div>` : ''}
     <div class="panel">
       <h2 class="with-sub">
-        <span>${t('model_catalog')} · ${models.filter((m) => !m.disabled).length}</span>
+        <span>${t('model_catalog')} · ${models.filter((m) => !m.disabled).length} ${quotaAgeBadge()}</span>
         <button class="btn btn-muted small-btn" onclick="refreshCatalog(this)">${t('refresh_models')}</button>
       </h2>
       <div class="table-scroll"><table>

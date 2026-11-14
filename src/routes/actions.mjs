@@ -15,7 +15,10 @@ import {
   collectNotices,
   requestChat,
   activeAccount,
-  removeAccountFromVault
+  removeAccountFromVault,
+  gatewayPost,
+  extractErrorReason,
+  markAccountProbeResult
 } from '../data/antigravity.mjs';
 import { appendActivity, readActivity, summarizeActivity, clearActivity } from '../data/activity.mjs';
 import {
@@ -166,6 +169,98 @@ async function buildVerifyStatus({ force = false } = {}) {
   return result;
 }
 
+/* ------------------------ account health probe ------------------------ */
+
+// A live probe is the only way to know whether Google still serves an account:
+// local flags (enabled, verificationRequired) are written once and never
+// re-validated, which is exactly how a ToS-blocked account kept rendering as
+// healthy. One tiny generation per account, serialised, cached for 5 minutes.
+const PROBE_TTL_MS = 5 * 60_000;
+const PROBE_MODEL = 'gemini-3.8-flash-medium';
+const probeCache = new Map();
+
+async function probeOneAccount(account) {
+  const startedAt = Date.now();
+  const base = { email: account?.email || account?.id || null, at: new Date(startedAt).toISOString() };
+  let token;
+  try {
+    token = await getAccessToken(account.refreshToken);
+  } catch (err) {
+    return { ...base, http: 0, ok: false, reason: 'TOKEN_ERROR', message: String(err?.message || err).slice(0, 200), ms: Date.now() - startedAt };
+  }
+
+  let response;
+  try {
+    response = await gatewayPost({
+      accessToken: token.access_token,
+      pathName: '/v1internal:streamGenerateContent?alt=sse',
+      body: {
+        project: account.projectId || 'aicode-consumers',
+        model: PROBE_MODEL,
+        requestType: 'agent',
+        userAgent: 'antigravity',
+        requestId: `probe-${crypto.randomUUID()}`,
+        request: {
+          sessionId: `probe-${crypto.randomUUID().slice(0, 12)}`,
+          contents: [{ role: 'user', parts: [{ text: 'ok' }] }],
+          generationConfig: { maxOutputTokens: 8 }
+        }
+      }
+    });
+  } catch (err) {
+    return { ...base, http: 0, ok: false, reason: 'NETWORK_ERROR', message: String(err?.message || err).slice(0, 200), ms: Date.now() - startedAt };
+  }
+
+  let raw = '';
+  try { raw = await response.text(); } catch { raw = ''; }
+
+  let reason = null;
+  if (response.status !== 200) {
+    let payload = null;
+    try { payload = JSON.parse(raw); } catch { payload = null; }
+    reason = extractErrorReason(payload) || `HTTP_${response.status}`;
+  }
+
+  return {
+    ...base,
+    http: response.status,
+    ok: response.status === 200,
+    reason,
+    ms: Date.now() - startedAt
+  };
+}
+
+async function probeAccounts({ force = false } = {}) {
+  const vault = await readVault();
+  const accounts = Array.isArray(vault.accounts) ? vault.accounts : [];
+  const results = [];
+
+  for (const account of accounts) {
+    if (!account || typeof account !== 'object') continue;
+    if (account.enabled === false) {
+      results.push({ email: account.email || null, skipped: true, reason: 'DISABLED' });
+      continue;
+    }
+    const key = account.email || account.id || '';
+    const cached = probeCache.get(key);
+    let result;
+    if (!force && cached && Date.now() - cached.at < PROBE_TTL_MS) {
+      result = { ...cached.result, cached: true };
+    } else {
+      result = await probeOneAccount(account);
+      probeCache.set(key, { at: Date.now(), result });
+    }
+    markAccountProbeResult(vault, account, { http: result.http, reason: result.reason, model: PROBE_MODEL });
+    results.push(result);
+    // Space the probes out: a burst of parallel calls across every account is
+    // itself a usage pattern no real IDE produces.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  }
+
+  await writeVault(vault);
+  return { probedAt: new Date().toISOString(), model: PROBE_MODEL, accounts: results };
+}
+
 /* --------------------------- model refresh --------------------------- */
 
 async function buildQuotaSnapshot() {
@@ -201,6 +296,42 @@ async function buildQuotaSnapshot() {
 async function refreshModelsCache() {
   return buildQuotaSnapshot();
 }
+
+/* ------------------------ quota auto-refresh ------------------------ */
+
+// Quota bars used to freeze at the last manual click (29h stale in practice).
+// Refresh on a timer so generatedAt tracks reality. A failure must never take
+// the gateway down, and overlapping ticks must not stampede Google.
+const QUOTA_REFRESH_INTERVAL_MS = 15 * 60_000;
+let quotaRefreshTimer = null;
+let quotaRefreshInFlight = null;
+
+export async function refreshQuotaNow() {
+  if (quotaRefreshInFlight) return quotaRefreshInFlight;
+  quotaRefreshInFlight = (async () => {
+    try {
+      const snapshot = await refreshModelsCache();
+      return { ok: true, snapshot };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err).slice(0, 300) };
+    } finally {
+      quotaRefreshInFlight = null;
+    }
+  })();
+  return quotaRefreshInFlight;
+}
+
+export function startQuotaAutoRefresh({ intervalMs = QUOTA_REFRESH_INTERVAL_MS } = {}) {
+  if (quotaRefreshTimer) return quotaRefreshTimer;
+  const tick = () => { void refreshQuotaNow(); };
+  // Correct a stale cache shortly after boot instead of waiting a full interval.
+  const warmup = setTimeout(tick, 30_000);
+  warmup.unref?.();
+  quotaRefreshTimer = setInterval(tick, intervalMs);
+  quotaRefreshTimer.unref?.();
+  return quotaRefreshTimer;
+}
+
 
 /* ------------------------------- OAuth ------------------------------- */
 
@@ -647,6 +778,14 @@ export async function handleAction(req, res) {
 
     if (url.pathname === '/api/action/9router-test' && req.method === 'POST') {
       const result = await testNineRouterRoute();
+      json(res, 200, result);
+      return;
+    }
+
+    // 3a. Live account health probe: Google's verdict per account, cached 5 min.
+    if (url.pathname === '/api/action/probe-accounts' && req.method === 'POST') {
+      const force = String(req.url || '').includes('force=1');
+      const result = await probeAccounts({ force });
       json(res, 200, result);
       return;
     }

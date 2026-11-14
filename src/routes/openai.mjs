@@ -8,10 +8,13 @@ import {
   selectActiveAccount,
   markAccountRateLimited,
   markAccountVerificationRequired,
+  markAccountProbeResult,
+  extractErrorReason,
   extractVerificationUrl,
   recordAccountLatency,
   clearExpiredCooldowns,
-  parseQuotaResetMs
+  parseQuotaResetMs,
+  accountIdentity
 } from '../data/antigravity.mjs';
 import { appendActivity } from '../data/activity.mjs';
 import { convertOpenAIChatRequest, convertGeminiResponse, parseGeminiStreamEvent, mapGeminiFinishReason } from './openai-conversion.mjs';
@@ -26,6 +29,107 @@ import { convertOpenAIChatRequest, convertGeminiResponse, parseGeminiStreamEvent
 const DEFAULT_EARLY_HEADERS_MS = 10_000;
 const DEFAULT_KEEPALIVE_MS = 10_000;
 const MAX_ACCOUNT_ROTATIONS = 7;
+
+// One conversation should stay on one Google account. Without this, the hybrid
+// picker can move the same thread to another account on the next turn, so each
+// account receives a fragment of a conversation it never saw the start of.
+// Rotation still happens for infrastructure failures (503 capacity, 429,
+// network, blocked account) but never merely because a peer looks faster.
+const AFFINITY_TTL_MS = 30 * 60_000;
+const AFFINITY_MAX = 500;
+const conversationAffinity = new Map();
+
+// One generation at a time per Google account. Firing parallel requests at the
+// same account is a usage pattern no IDE produces, and it also makes Google
+// queue us behind ourselves. Waiting is strictly capped so a busy account can
+// never push a turn past the 20s client connect timeout.
+const ACCOUNT_SLOT_MAX_WAIT_MS = 2_000;
+const ACCOUNT_SLOT_MIN_GAP_MS = 300;
+const REQUEST_JITTER_MIN_MS = 200;
+const REQUEST_JITTER_MAX_MS = 800;
+const accountGates = new Map(); // accountId -> { busy, lastAt }
+
+function accountGate(key) {
+  const id = typeof key === 'string' && key ? key : 'unknown';
+  let gate = accountGates.get(id);
+  if (!gate) {
+    gate = { busy: false, lastAt: 0 };
+    accountGates.set(id, gate);
+  }
+  return gate;
+}
+
+const sleep = (ms) => new Promise((resolve) => {
+  const timer = setTimeout(resolve, ms);
+  timer.unref?.();
+});
+
+// Returns a release handle, or null when the wait budget ran out (in which case
+// the caller proceeds anyway: starving a turn is worse than overlapping once).
+async function acquireAccountSlot(key, { signal = null, skip = false } = {}) {
+  if (skip) return null;
+  const gate = accountGate(key);
+  const deadline = Date.now() + ACCOUNT_SLOT_MAX_WAIT_MS;
+  while (gate.busy || Date.now() - gate.lastAt < ACCOUNT_SLOT_MIN_GAP_MS) {
+    if (signal && signal.aborted) return null;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return null;
+    const gapLeft = ACCOUNT_SLOT_MIN_GAP_MS - (Date.now() - gate.lastAt);
+    await sleep(Math.min(remaining, Math.max(25, gate.busy ? 50 : gapLeft)));
+  }
+  gate.busy = true;
+  let released = false;
+  return {
+    release() {
+      if (released) return;
+      released = true;
+      gate.busy = false;
+      gate.lastAt = Date.now();
+    }
+  };
+}
+
+async function requestJitter() {
+  const span = REQUEST_JITTER_MAX_MS - REQUEST_JITTER_MIN_MS;
+  await sleep(REQUEST_JITTER_MIN_MS + Math.floor(Math.random() * (span + 1)));
+}
+
+// convertOpenAIChatRequest builds `${pluginSession}:${model}:${project}:${key}`.
+// The conversation key is everything after the third separator.
+function conversationKeyOf(sessionId) {
+  if (typeof sessionId !== 'string') return null;
+  const parts = sessionId.split(':');
+  if (parts.length < 4) return null;
+  return parts.slice(3).join(':') || null;
+}
+
+function rememberAffinity(key, account, now = Date.now()) {
+  if (!key || !account) return;
+  const accountId = accountIdentity(account);
+  if (!accountId) return;
+  conversationAffinity.delete(key);
+  conversationAffinity.set(key, { accountId, at: now });
+  if (conversationAffinity.size <= AFFINITY_MAX) return;
+  for (const [oldKey, value] of conversationAffinity) {
+    if (now - value.at > AFFINITY_TTL_MS) conversationAffinity.delete(oldKey);
+  }
+  while (conversationAffinity.size > AFFINITY_MAX) {
+    const oldest = conversationAffinity.keys().next().value;
+    if (oldest === undefined) break;
+    conversationAffinity.delete(oldest);
+  }
+}
+
+function preferredAffinity(key, now = Date.now()) {
+  if (!key) return null;
+  const hit = conversationAffinity.get(key);
+  if (!hit) return null;
+  if (now - hit.at > AFFINITY_TTL_MS) {
+    conversationAffinity.delete(key);
+    return null;
+  }
+  return hit.accountId;
+}
 
 let vaultWriteQueue = Promise.resolve();
 async function persistRateLimit(account, model, resetAtMs) {
@@ -48,6 +152,19 @@ async function persistVerificationRequired(account, model, verificationUrl) {
   return vaultWriteQueue;
 }
 
+// Google's account-level verdict (ToS ban, verification gate) must survive a
+// restart, otherwise the dashboard reports the local `enabled` flag as health
+// while every request is refused upstream.
+async function persistProbe(account, { http = 0, reason = null, model = '' } = {}) {
+  if (!account) return;
+  vaultWriteQueue = vaultWriteQueue.then(async () => {
+    const vault = await readVault();
+    markAccountProbeResult(vault, account, { http, reason, model });
+    await writeVault(vault);
+  }).catch(() => {});
+  return vaultWriteQueue;
+}
+
 // Time-to-first-byte from Google feeds the latency ranking. Failures never reach
 // this path, so a slow 429/503 cannot make a healthy account look bad.
 async function persistLatency(account, ms) {
@@ -55,6 +172,7 @@ async function persistLatency(account, ms) {
   vaultWriteQueue = vaultWriteQueue.then(async () => {
     const vault = await readVault();
     recordAccountLatency(vault, account, ms);
+    markAccountProbeResult(vault, account, { http: 200 });
     await writeVault(vault);
   }).catch(() => {});
   return vaultWriteQueue;
@@ -84,10 +202,10 @@ async function writeVault(vault) {
   await fs.rename(tmp, VAULT_FILE);
 }
 
-async function globalActiveToken(model = '', excludeIds = new Set()) {
+async function globalActiveToken(model = '', excludeIds = new Set(), preferId = null) {
   const vault = await readVault();
   clearExpiredCooldowns(vault);
-  const selected = selectActiveAccount(vault, model, { excludeIds });
+  const selected = selectActiveAccount(vault, model, { excludeIds, preferId });
   const account = selected?.account || activeAccount(vault, model);
   if (!account?.refreshToken) throw new Error('No active account found in OpenCode vault.');
   const token = await getAccessToken(account.refreshToken);
@@ -281,6 +399,9 @@ export function createOpenAIChatHandler(dependencies = {}) {
   const markLatency = typeof dependencies.markLatency === 'function'
     ? dependencies.markLatency
     : (activeToken === globalActiveToken ? persistLatency : async () => {});
+  const markProbe = typeof dependencies.markProbe === 'function'
+    ? dependencies.markProbe
+    : (activeToken === globalActiveToken ? persistProbe : async () => {});
   const earlyHeadersMs = Number.isFinite(dependencies.earlyHeadersMs) && dependencies.earlyHeadersMs >= 0
     ? dependencies.earlyHeadersMs
     : DEFAULT_EARLY_HEADERS_MS;
@@ -332,6 +453,10 @@ export function createOpenAIChatHandler(dependencies = {}) {
       const model = converted.model;
       const requestPayload = converted.request;
       const isStream = Boolean(body.stream);
+      // Tool calls are the slowest path already (11.7s to first byte in the baseline),
+      // so they skip both the jitter and the account slot rather than risk the 20s
+      // client timeout for nothing.
+      const hasTools = Array.isArray(body?.tools) && body.tools.length > 0;
       const completionId = `chatcmpl-${crypto.randomBytes(12).toString('hex')}`;
       const callIdSalt = completionId.slice(-8);
       const created = Math.floor(Date.now() / 1000);
@@ -392,33 +517,46 @@ export function createOpenAIChatHandler(dependencies = {}) {
       try {
         const triedAccountIds = new Set();
         const baseSessionId = requestPayload.sessionId;
+        const conversationKey = conversationKeyOf(baseSessionId);
         const pickAccount = async () => {
-          const picked = await activeToken(model, triedAccountIds);
+          // Prefer the account this conversation already used. activeToken falls back
+          // to normal selection when that account is no longer eligible or was tried.
+          const pinned = preferredAffinity(conversationKey);
+          const prefer = pinned && !triedAccountIds.has(pinned) ? pinned : null;
+          const picked = await activeToken(model, triedAccountIds, prefer);
           ensureConnected();
           return picked;
         };
 
         let activeCreds = await pickAccount();
         currentAccount = activeCreds.account;
+        rememberAffinity(conversationKey, activeCreds.account);
 
         const openUpstreamForCreds = async (creds) => {
           const proj = creds.account?.projectId || 'aicode-consumers';
           const payloadReq = baseSessionId
             ? { ...requestPayload, sessionId: baseSessionId.replace(':default:', `:${proj}:`) }
             : requestPayload;
-          const response = await gatewayPost({
-            accessToken: creds.accessToken,
-            signal,
-            pathName: '/v1internal:streamGenerateContent?alt=sse',
-            body: {
-              project: proj,
-              model,
-              requestType: 'agent',
-              userAgent: 'antigravity',
-              requestId: `agent-${crypto.randomUUID()}`,
-              request: payloadReq
-            }
-          });
+          if (!hasTools) await requestJitter();
+          const slot = await acquireAccountSlot(accountIdentity(creds.account), { signal, skip: hasTools });
+          let response;
+          try {
+            response = await gatewayPost({
+              accessToken: creds.accessToken,
+              signal,
+              pathName: '/v1internal:streamGenerateContent?alt=sse',
+              body: {
+                project: proj,
+                model,
+                requestType: 'agent',
+                userAgent: 'antigravity',
+                requestId: `agent-${crypto.randomUUID()}`,
+                request: payloadReq
+              }
+            });
+          } finally {
+            slot?.release();
+          }
           if (signal.aborted || res.destroyed) {
             try { await response.body?.cancel(); } catch {}
             return null;
@@ -454,6 +592,7 @@ export function createOpenAIChatHandler(dependencies = {}) {
               }
               activeCreds = nextCreds;
               currentAccount = activeCreds.account;
+              rememberAffinity(conversationKey, activeCreds.account);
               continue;
             }
             if (!resp) return null;
@@ -469,9 +608,40 @@ export function createOpenAIChatHandler(dependencies = {}) {
               try { errText = await resp.text(); } catch { errText = 'Forbidden (403)'; }
               let payload = null;
               try { payload = JSON.parse(errText); } catch { payload = null; }
-              const validationRequired = /VALIDATION_REQUIRED/.test(errText)
-                || (Array.isArray(payload?.error?.details)
-                  && payload.error.details.some((detail) => detail?.reason === 'VALIDATION_REQUIRED'));
+              const errorReason = extractErrorReason(payload)
+                || (/TOS_VIOLATION/.test(errText) ? 'TOS_VIOLATION' : null)
+                || (/VALIDATION_REQUIRED/.test(errText) ? 'VALIDATION_REQUIRED' : null);
+              const validationRequired = errorReason === 'VALIDATION_REQUIRED';
+              const tosViolation = errorReason === 'TOS_VIOLATION';
+
+              // An account-level ban is account health, not authorization: record it and
+              // move to a peer. Otherwise every later request retries a dead account and
+              // the dashboard keeps calling it healthy.
+              if (tosViolation) {
+                await markProbe(activeCreds.account, { http: resp.status, reason: errorReason, model });
+                retryHistory.push({
+                  attempt: retryHistory.length + 1,
+                  account: activeCreds.account?.email || null,
+                  framesCount: 0,
+                  signaturePartsCount: 0,
+                  hasOutput: false,
+                  error: 'Upstream returned HTTP 403 TOS_VIOLATION',
+                  upstreamStatus: 403,
+                  upstreamMessage: errText.slice(0, 200),
+                  tosViolation: true
+                });
+                lastNon200 = new Response(errText, { status: 403, headers: resp.headers });
+                triedAccountIds.add(acctId);
+                let nextCreds = null;
+                try { nextCreds = await pickAccount(); } catch { nextCreds = null; }
+                const nextId = nextCreds?.account?.id || nextCreds?.account?.email || nextCreds?.accessToken;
+                if (!nextCreds || triedAccountIds.has(nextId)) return lastNon200;
+                activeCreds = nextCreds;
+                currentAccount = activeCreds.account;
+                rememberAffinity(conversationKey, activeCreds.account);
+                continue;
+              }
+
               // A plain 403 is an authorization answer, not an account-health
               // signal: pass it through untouched instead of burning rotation.
               if (!validationRequired) return new Response(errText, { status: 403, headers: resp.headers });
@@ -480,6 +650,7 @@ export function createOpenAIChatHandler(dependencies = {}) {
               // account (the vault then stops selecting it) and try a peer.
               const verificationUrl = extractVerificationUrl(payload);
               await markVerificationRequired(activeCreds.account, model, verificationUrl);
+              await markProbe(activeCreds.account, { http: resp.status, reason: errorReason, model });
               retryHistory.push({
                 attempt: retryHistory.length + 1,
                 account: activeCreds.account?.email || null,
@@ -499,6 +670,7 @@ export function createOpenAIChatHandler(dependencies = {}) {
               if (!nextCreds || triedAccountIds.has(nextId)) return lastNon200;
               activeCreds = nextCreds;
               currentAccount = activeCreds.account;
+              rememberAffinity(conversationKey, activeCreds.account);
               continue;
             }
 
@@ -520,6 +692,7 @@ export function createOpenAIChatHandler(dependencies = {}) {
               if (!nextCreds || triedAccountIds.has(nextId)) return lastNon200;
               activeCreds = nextCreds;
               currentAccount = activeCreds.account;
+              rememberAffinity(conversationKey, activeCreds.account);
               continue;
             }
 
@@ -549,6 +722,7 @@ export function createOpenAIChatHandler(dependencies = {}) {
             if (!nextCreds || triedAccountIds.has(nextId)) return lastNon200;
             activeCreds = nextCreds;
             currentAccount = activeCreds.account;
+            rememberAffinity(conversationKey, activeCreds.account);
           }
           return lastNon200;
         };
@@ -800,4 +974,4 @@ export function createOpenAIChatHandler(dependencies = {}) {
   };
 }
 
-export const handleOpenAIChat = createOpenAIChatHandler({ activeToken: globalActiveToken, gatewayPost, appendActivity, markRateLimited: persistRateLimit });
+export const handleOpenAIChat = createOpenAIChatHandler({ activeToken: globalActiveToken, gatewayPost, appendActivity, markRateLimited: persistRateLimit, markProbe: persistProbe });
