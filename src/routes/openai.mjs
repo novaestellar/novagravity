@@ -43,6 +43,10 @@ const conversationAffinity = new Map();
 // same account is a usage pattern no IDE produces, and it also makes Google
 // queue us behind ourselves. Waiting is strictly capped so a busy account can
 // never push a turn past the 20s client connect timeout.
+//
+// The slot is held for the whole generation, not just until headers: gatewayPost
+// resolves on response headers while the SSE body is still streaming, so a release
+// at that point (the original bug) let two generations overlap on one account.
 const ACCOUNT_SLOT_MAX_WAIT_MS = 2_000;
 const ACCOUNT_SLOT_MIN_GAP_MS = 300;
 const REQUEST_JITTER_MIN_MS = 200;
@@ -92,6 +96,29 @@ async function acquireAccountSlot(key, { signal = null, skip = false } = {}) {
 async function requestJitter() {
   const span = REQUEST_JITTER_MAX_MS - REQUEST_JITTER_MIN_MS;
   await sleep(REQUEST_JITTER_MIN_MS + Math.floor(Math.random() * (span + 1)));
+}
+
+// A slot is released exactly once, from the point where the response is truly
+// finished (stream EOF, error body read, or the handler's finally). The watchdog
+// is a safety net only: if some future exit path forgets to release, the account
+// is still freed instead of staying busy forever.
+const SLOT_HOLD_WATCHDOG_MS = 60_000;
+
+function slotLease(slot, accountId) {
+  if (!slot || typeof slot.release !== 'function') return null;
+  let released = false;
+  const finish = () => {
+    if (released) return;
+    released = true;
+    clearTimeout(watchdog);
+    try { slot.release(); } catch { /* gate is advisory; never throw here */ }
+  };
+  const watchdog = setTimeout(() => {
+    console.warn(`[novagravity] account slot watchdog released ${accountId || 'unknown'}`);
+    finish();
+  }, SLOT_HOLD_WATCHDOG_MS);
+  watchdog.unref?.();
+  return { release: finish };
 }
 
 // convertOpenAIChatRequest builds `${pluginSession}:${model}:${project}:${key}`.
@@ -514,6 +541,7 @@ export function createOpenAIChatHandler(dependencies = {}) {
       }
 
       let currentAccount = null;
+      let activeLease = null;
       try {
         const triedAccountIds = new Set();
         const baseSessionId = requestPayload.sessionId;
@@ -538,7 +566,13 @@ export function createOpenAIChatHandler(dependencies = {}) {
             ? { ...requestPayload, sessionId: baseSessionId.replace(':default:', `:${proj}:`) }
             : requestPayload;
           if (!hasTools) await requestJitter();
-          const slot = await acquireAccountSlot(accountIdentity(creds.account), { signal, skip: hasTools });
+          // Leaving the previous account parked is the one mistake this gate can
+          // make permanent, so a new attempt always frees the old lease first.
+          activeLease?.release();
+          activeLease = null;
+          const accountId = accountIdentity(creds.account);
+          const slot = await acquireAccountSlot(accountId, { signal, skip: hasTools });
+          activeLease = slotLease(slot, accountId);
           let response;
           try {
             response = await gatewayPost({
@@ -554,8 +588,11 @@ export function createOpenAIChatHandler(dependencies = {}) {
                 request: payloadReq
               }
             });
-          } finally {
-            slot?.release();
+          } catch (err) {
+            // Nothing was streamed, so the account can be freed immediately.
+            activeLease?.release();
+            activeLease = null;
+            throw err;
           }
           if (signal.aborted || res.destroyed) {
             try { await response.body?.cancel(); } catch {}
@@ -969,6 +1006,10 @@ export function createOpenAIChatHandler(dependencies = {}) {
             }
           } : {})
         });
+      } finally {
+        // Covers every exit: stream EOF, error body read, network throw, client abort.
+        activeLease?.release();
+        activeLease = null;
       }
     });
   };

@@ -597,6 +597,31 @@ export function isAccountEligible(account, model = '', now = Date.now()) {
   return true;
 }
 
+// Affinity is a comfort feature, not a hostage situation. If the pinned account is
+// more than this many times slower than the fastest eligible peer, the pin is dropped
+// for that turn. 3x is deliberately loose: live samples on this pool swing roughly 2x
+// from ordinary upstream variance, so a tighter ratio would thrash the pin on noise.
+const AFFINITY_LATENCY_TOLERANCE = 3;
+
+function isPinnedLatencyAcceptable(pinned, eligible) {
+  const pinnedMs = measuredLatency(pinned);
+  if (pinnedMs === null) return true;
+  const pinnedId = accountIdentity(pinned);
+  let bestMs = null;
+  for (const entry of eligible) {
+    if (accountIdentity(entry.account) === pinnedId) continue;
+    const ms = measuredLatency(entry.account);
+    if (ms === null) continue;
+    if (bestMs === null || ms < bestMs) bestMs = ms;
+  }
+  if (bestMs === null) return true;
+  if (pinnedMs <= bestMs * AFFINITY_LATENCY_TOLERANCE) return true;
+  console.warn(
+    `[novagravity] affinity pin released: ${pinnedId} ${Math.round(pinnedMs)}ms vs best peer ${Math.round(bestMs)}ms`
+  );
+  return false;
+}
+
 export function selectActiveAccount(vault, model = '', { now = Date.now(), excludeIds = new Set(), preferId = null } = {}) {
   const accounts = Array.isArray(vault?.accounts) ? vault.accounts : [];
   if (!accounts.length) return null;
@@ -607,17 +632,6 @@ export function selectActiveAccount(vault, model = '', { now = Date.now(), exclu
     : (typeof vault?.activeIndex === 'number' ? vault.activeIndex : 0);
   const safeStart = ((start % accounts.length) + accounts.length) % accounts.length;
 
-  // Conversation affinity: hold one conversation on one Google account instead of
-  // letting the latency/round-robin pick move it on the next turn. The preference
-  // only wins while the account is still eligible, so an account that got blocked
-  // (blockedReason / verificationRequired) falls back to normal selection.
-  if (typeof preferId === 'string' && preferId && !excludeIds.has(preferId)) {
-    const preferredIndex = accounts.findIndex((candidate) => accountIdentity(candidate) === preferId);
-    if (preferredIndex >= 0 && isAccountEligible(accounts[preferredIndex], model, now)) {
-      return { account: accounts[preferredIndex], index: preferredIndex };
-    }
-  }
-
   const eligible = [];
   for (let offset = 0; offset < accounts.length; offset++) {
     const index = (safeStart + offset) % accounts.length;
@@ -627,6 +641,23 @@ export function selectActiveAccount(vault, model = '', { now = Date.now(), exclu
     eligible.push({ account, index });
   }
   if (!eligible.length) return null;
+
+  // Conversation affinity: hold one conversation on one Google account instead of
+  // letting the latency pick move it on the next turn. The preference only wins while
+  // the account is still eligible, so one that got blocked (blockedReason /
+  // verificationRequired) or is already in excludeIds falls back to normal selection.
+  //
+  // The pin is not a hostage situation. Before this hatch a conversation that landed on
+  // a slow account stayed there forever: 16s EWMA against a 1.3s idle peer, measured
+  // live. A badly degraded pin is dropped for this turn only, and the caller re-pins to
+  // whatever actually served it, so a conversation can move at most once per degradation.
+  if (typeof preferId === 'string' && preferId) {
+    const preferred = eligible.find((entry) => accountIdentity(entry.account) === preferId);
+    if (preferred && isPinnedLatencyAcceptable(preferred.account, eligible)) {
+      return { account: preferred.account, index: preferred.index };
+    }
+  }
+
   if (eligible.length === 1) return { account: eligible[0].account, index: eligible[0].index };
 
   // No measurement anywhere means the pool has never served a 200: keep the
