@@ -29,6 +29,12 @@ import { convertOpenAIChatRequest, convertGeminiResponse, parseGeminiStreamEvent
 // status codes, while keepalives cover the rest of the thinking window.
 const DEFAULT_EARLY_HEADERS_MS = 10_000;
 const DEFAULT_KEEPALIVE_MS = 10_000;
+// An account whose EWMA is below this answers quickly, so a silence longer than
+// the normal window means it is about to return an error rather than a slow answer.
+const DEFAULT_FAST_ACCOUNT_EWMA_MS = 3_000;
+// How long a fast account may stay silent before the 200 is committed anyway.
+// The 9Router client gives up at 20s, so this leaves 5s of headroom.
+const DEFAULT_EARLY_HEADERS_FAST_MS = 15_000;
 const MAX_ACCOUNT_ROTATIONS = 7;
 
 // One conversation should stay on one Google account. Without this, the hybrid
@@ -436,6 +442,12 @@ export function createOpenAIChatHandler(dependencies = {}) {
   const keepaliveMs = Number.isFinite(dependencies.keepaliveMs) && dependencies.keepaliveMs > 0
     ? dependencies.keepaliveMs
     : DEFAULT_KEEPALIVE_MS;
+  const fastAccountEwmaMs = Number.isFinite(dependencies.fastAccountEwmaMs) && dependencies.fastAccountEwmaMs > 0
+    ? dependencies.fastAccountEwmaMs
+    : DEFAULT_FAST_ACCOUNT_EWMA_MS;
+  const earlyHeadersFastMs = Number.isFinite(dependencies.earlyHeadersFastMs) && dependencies.earlyHeadersFastMs >= 0
+    ? dependencies.earlyHeadersFastMs
+    : DEFAULT_EARLY_HEADERS_FAST_MS;
   const recordActivity = async (entry) => {
     try { await appendActivity(entry); } catch { /* Logging must not change the response protocol/status. */ }
   };
@@ -544,15 +556,44 @@ export function createOpenAIChatHandler(dependencies = {}) {
         if (earlyHeadersTimer) clearTimeout(earlyHeadersTimer);
         earlyHeadersTimer = null;
       };
-      // A non-stream turn can outlast the client connect timeout just as easily as a
-      // stream one (measured: 41.9s to the first byte), so the same early commit
-      // applies. Only the SSE keepalive is withheld, because it would corrupt JSON.
-      earlyHeadersTimer = setTimeout(() => {
-        earlyHeadersTimer = null;
-        if (signal.aborted) return;
-        try { commitEarlyHeaders(isStream); } catch { /* client left while waiting */ }
-      }, earlyHeadersMs);
-      earlyHeadersTimer.unref?.();
+
+      // When to stop waiting for a real status and commit 200 anyway.
+      //
+      // The commit exists so a long turn outlives the 9Router connect timeout, but
+      // it costs honesty: once the status line is out, a later 429/503/403 can only
+      // be reported inside the body. That trade only pays for accounts that are
+      // genuinely slow.
+      //
+      // A latencyEwmaMs sample is exactly this pool's observed time-to-first-byte for
+      // that account, so it answers the question directly. A fast account that stays
+      // silent for the whole window is not having a slow day, it is about to return an
+      // error - and those are the responses worth reporting with their real status. A
+      // slow account is expected to blow the window, so for it the early commit is the
+      // only thing keeping the request alive.
+      const earlyHeadersFor = (account) => {
+        // Tool turns are slow by nature (11.7s baseline to first byte), so a fast
+        // account still gets the base window: waiting longer would spend the margin
+        // that keepalives need against the 20s client timeout.
+        if (hasTools) return earlyHeadersMs;
+        const sample = account?.latencyEwmaMs;
+        const measured = typeof sample === 'number' && Number.isFinite(sample) && sample > 0;
+        if (!measured) return earlyHeadersMs;                        // never sampled: historical behaviour
+        if (sample > fastAccountEwmaMs) return earlyHeadersMs;       // measured slow: stay safe
+        return Math.max(earlyHeadersMs, earlyHeadersFastMs);         // measured fast: hold out for the truth
+      };
+
+      // Re-armed for every attempt: a timer belonging to the previous account must
+      // never fire while the request has already rotated to a different one.
+      const armEarlyHeaders = (account) => {
+        clearEarlyHeaders();
+        const delay = Math.max(0, startedAt + earlyHeadersFor(account) - Date.now());
+        earlyHeadersTimer = setTimeout(() => {
+          earlyHeadersTimer = null;
+          if (signal.aborted) return;
+          try { commitEarlyHeaders(isStream); } catch { /* client left while waiting */ }
+        }, delay);
+        earlyHeadersTimer.unref?.();
+      };
 
       let currentAccount = null;
       let activeLease = null;
@@ -587,6 +628,9 @@ export function createOpenAIChatHandler(dependencies = {}) {
           const accountId = accountIdentity(creds.account);
           const slot = await acquireAccountSlot(accountId, { signal, skip: hasTools });
           activeLease = slotLease(slot, accountId);
+          // Only now is it known which account answers, and therefore how long a
+          // normal answer from it takes.
+          armEarlyHeaders(creds.account);
           let response;
           try {
             response = await gatewayPost({
@@ -1032,6 +1076,8 @@ export function createOpenAIChatHandler(dependencies = {}) {
         });
       } finally {
         // Covers every exit: stream EOF, error body read, network throw, client abort.
+        clearEarlyHeaders();
+        clearKeepalive();
         activeLease?.release();
         activeLease = null;
       }

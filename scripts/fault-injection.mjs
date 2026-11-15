@@ -16,11 +16,10 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /* ----------------------------------------------------------------- fixtures */
 
-const ACCOUNTS = [
+const DEFAULT_ACCOUNTS = [
   { id: 'acct-a', email: 'a@fixture.invalid', projectId: 'proj-a', refreshToken: 'fixture-refresh-a' },
   { id: 'acct-b', email: 'b@fixture.invalid', projectId: 'proj-b', refreshToken: 'fixture-refresh-b' }
 ];
-const ACCOUNT_BY_TOKEN = new Map(ACCOUNTS.map((a) => ['token-' + a.id, a]));
 const SSE_HEADERS = { 'content-type': 'text/event-stream' };
 
 function sseOk(text) {
@@ -42,6 +41,13 @@ function check(name, pass, detail = '') {
 /* --------------------------------------------------------------- test server */
 
 async function makeServer(overrides = {}) {
+  // A scenario may bring its own account list (with latencyEwmaMs) and its own
+  // header thresholds. Everything else is forwarded as handler dependencies.
+  const { accounts: accountOverride, ...deps } = overrides;
+  const accounts = Array.isArray(accountOverride) && accountOverride.length
+    ? accountOverride
+    : DEFAULT_ACCOUNTS;
+  const accountByToken = new Map(accounts.map((a) => ['token-' + a.id, a]));
   const rec = { tokenCalls: [], gatewayCalls: [], rateLimits: [], verifications: [], probes: [] };
   let responder = async () => new Response('responder not configured', { status: 500 });
 
@@ -51,18 +57,18 @@ async function makeServer(overrides = {}) {
     let preferId = null;
     for (let i = 1; i < args.length; i += 1) if (typeof args[i] === 'string') preferId = args[i];
     rec.tokenCalls.push({ model, excluded: [...excludeIds], preferId });
-    const allowed = ACCOUNTS.filter((a) => !excludeIds.has(a.id) && !excludeIds.has(a.email));
+    const allowed = accounts.filter((a) => !excludeIds.has(a.id) && !excludeIds.has(a.email));
     const chosen = (preferId && allowed.find((a) => a.id === preferId || a.email === preferId)) || allowed[0];
     if (!chosen) throw new Error('No active account found in fixture vault.');
     return {
-      vault: { accounts: ACCOUNTS, activeIndex: 0, activeIndexByFamily: {} },
+      vault: { accounts, activeIndex: 0, activeIndexByFamily: {} },
       account: chosen,
       accessToken: 'token-' + chosen.id
     };
   };
 
   const gatewayPost = async (ctx) => {
-    const account = ACCOUNT_BY_TOKEN.get(ctx.accessToken) || null;
+    const account = accountByToken.get(ctx.accessToken) || null;
     const call = { accessToken: ctx.accessToken, account: account ? account.id : null, at: Date.now(), doneAt: null, status: null };
     rec.gatewayCalls.push(call);
     if (ctx.signal && ctx.signal.aborted) throw Object.assign(new Error('aborted by client'), { name: 'AbortError' });
@@ -93,7 +99,7 @@ async function makeServer(overrides = {}) {
       rec.probes.push({ account: account ? account.id : null, ...(info || {}) });
     },
     markLatency: async () => {},
-    ...overrides
+    ...deps
   });
 
   const server = http.createServer((req, res) => {
@@ -345,6 +351,53 @@ await scenario('7. the slot is free again after a failed turn', {}, async (env, 
     after.map((s) => s.account).join('/'));
   check('no slot wait beyond ordinary jitter (limit 1200ms)', typeof afterLag === 'number' && afterLag < 1200,
     'baseline=' + baseLag + 'ms after=' + afterLag + 'ms');
+});
+
+// The two scenarios below are the point of the EWMA gate: the same late 503, the
+// same threshold, only the account's measured latency differs.
+const LATE_503_FIXTURE = [
+  {
+    // The upstream call itself is delayed by the request jitter (200-800ms) before
+    // the scripted 1200ms sleep, so a "fast" window of 1500ms could fire before the
+    // 503 ever arrived. 3000ms sits clear of jitter + sleep (max ~2000ms) and still
+    // proves the gate: the slow account below uses the 300ms base window instead.
+    earlyHeadersMs: 300,
+    earlyHeadersFastMs: 3000,
+    fastAccountEwmaMs: 3000
+  },
+  async (env, chat) => {
+    env.setResponder(async () => {
+      await sleep(1200);
+      return new Response('No capacity available for model ' + MODEL, { status: 503 });
+    });
+  }
+];
+
+await scenario('5c. fast account holds out, so a late 503 keeps its real status', {
+  accounts: [{ id: 'acct-fast', email: 'fast@fixture.invalid', projectId: 'proj-fast', refreshToken: 'fixture-refresh-fast', latencyEwmaMs: 800 }],
+  earlyHeadersMs: LATE_503_FIXTURE[0].earlyHeadersMs,
+  earlyHeadersFastMs: LATE_503_FIXTURE[0].earlyHeadersFastMs,
+  fastAccountEwmaMs: LATE_503_FIXTURE[0].fastAccountEwmaMs
+}, async (env, chat) => {
+  await LATE_503_FIXTURE[1](env, chat);
+  const r = await chat({ conversationId: 'fi-gate-fast' });
+  check('client sees the real 503', r.status === 503, 'status=' + r.status);
+  check('headers waited for the answer', r.headersMs >= 1100, 'headers=' + r.headersMs + 'ms');
+  check('no 200 was committed early', !/: keepalive/.test(r.body), JSON.stringify(r.body.slice(0, 60)));
+  check('only one account was tried', env.rec.gatewayCalls.length === 1, 'calls=' + env.rec.gatewayCalls.length);
+});
+
+await scenario('5d. slow account still commits 200 early (same late 503)', {
+  accounts: [{ id: 'acct-slow', email: 'slow@fixture.invalid', projectId: 'proj-slow', refreshToken: 'fixture-refresh-slow', latencyEwmaMs: 20000 }],
+  earlyHeadersMs: LATE_503_FIXTURE[0].earlyHeadersMs,
+  earlyHeadersFastMs: LATE_503_FIXTURE[0].earlyHeadersFastMs,
+  fastAccountEwmaMs: LATE_503_FIXTURE[0].fastAccountEwmaMs
+}, async (env, chat) => {
+  await LATE_503_FIXTURE[1](env, chat);
+  const r = await chat({ conversationId: 'fi-gate-slow' });
+  check('status was committed as 200 before the error', r.status === 200, 'status=' + r.status);
+  check('headers left before the answer', r.headersMs < 900, 'headers=' + r.headersMs + 'ms total=' + r.totalMs + 'ms');
+  check('the failure is only inside the body', /"error"/.test(r.body) && !r.body.includes('OK'), JSON.stringify(r.body.slice(0, 100)));
 });
 
 /* ---------------------------------------------------------------- summary */
