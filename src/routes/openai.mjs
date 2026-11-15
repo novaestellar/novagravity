@@ -23,6 +23,7 @@ import { convertOpenAIChatRequest, convertGeminiResponse, parseGeminiStreamEvent
 // arrive. This deployment's 9Router drops the connection after 20s ("fetch
 // connect timeout (reset after 20s)"), so headers must be committed well before
 // that or long thinking turns die with a 502 that is really a client timeout.
+// This applies to streaming and non-streaming turns alike.
 // Committing too early masks real 429/403/503 answers as HTTP 200 SSE streams,
 // but waiting until 10s still leaves room for fast failures to arrive as real
 // status codes, while keepalives cover the rest of the thinking window.
@@ -501,21 +502,33 @@ export function createOpenAIChatHandler(dependencies = {}) {
         if (keepaliveTimer) clearInterval(keepaliveTimer);
         keepaliveTimer = null;
       };
-      const commitStreamHeaders = (sendKeepalive = false) => {
+      // Both response shapes need their headers on the wire well before the client
+      // gives up, but they cannot share the same body rules. A stream proves liveness
+      // with SSE comments; a JSON response cannot, because any byte written before the
+      // object would corrupt it. So a non-stream turn commits an empty 200 with JSON
+      // headers and then stays silent until the whole object is ready.
+      const commitEarlyHeaders = (sendKeepalive = false) => {
         if (!headersCommitted && !res.destroyed && !res.writableEnded) {
           headersCommitted = true;
-          res.writeHead(200, {
-            'Content-Type': 'text/event-stream; charset=utf-8',
-            'Cache-Control': 'no-cache, no-transform',
-            Connection: 'keep-alive',
-            'X-Accel-Buffering': 'no'
-          });
+          res.writeHead(200, isStream
+            ? {
+              'Content-Type': 'text/event-stream; charset=utf-8',
+              'Cache-Control': 'no-cache, no-transform',
+              Connection: 'keep-alive',
+              'X-Accel-Buffering': 'no'
+            }
+            : {
+              'Content-Type': 'application/json; charset=utf-8',
+              'Cache-Control': 'no-transform',
+              Connection: 'keep-alive',
+              'X-Accel-Buffering': 'no'
+            });
           if (typeof res.flushHeaders === 'function') res.flushHeaders();
         }
-        if (sendKeepalive && headersCommitted && !res.destroyed && !res.writableEnded) {
+        if (sendKeepalive && isStream && headersCommitted && !res.destroyed && !res.writableEnded) {
           res.write(': keepalive\n\n');
         }
-        if (!keepaliveTimer && headersCommitted && !res.destroyed && !res.writableEnded) {
+        if (isStream && !keepaliveTimer && headersCommitted && !res.destroyed && !res.writableEnded) {
           keepaliveTimer = setInterval(() => {
             if (signal.aborted || res.destroyed || res.writableEnded) {
               clearKeepalive();
@@ -531,14 +544,15 @@ export function createOpenAIChatHandler(dependencies = {}) {
         if (earlyHeadersTimer) clearTimeout(earlyHeadersTimer);
         earlyHeadersTimer = null;
       };
-      if (isStream) {
-        earlyHeadersTimer = setTimeout(() => {
-          earlyHeadersTimer = null;
-          if (signal.aborted) return;
-          try { commitStreamHeaders(true); } catch { /* client left while waiting */ }
-        }, earlyHeadersMs);
-        earlyHeadersTimer.unref?.();
-      }
+      // A non-stream turn can outlast the client connect timeout just as easily as a
+      // stream one (measured: 41.9s to the first byte), so the same early commit
+      // applies. Only the SSE keepalive is withheld, because it would corrupt JSON.
+      earlyHeadersTimer = setTimeout(() => {
+        earlyHeadersTimer = null;
+        if (signal.aborted) return;
+        try { commitEarlyHeaders(isStream); } catch { /* client left while waiting */ }
+      }, earlyHeadersMs);
+      earlyHeadersTimer.unref?.();
 
       let currentAccount = null;
       let activeLease = null;
@@ -814,9 +828,12 @@ export function createOpenAIChatHandler(dependencies = {}) {
           });
           ensureConnected();
           const error = { message: errText.slice(0, 500), type: 'gateway_error', code: response.status };
-          if (headersCommitted) {
+          if (headersCommitted && isStream) {
             // Headers are already on the wire: the status line cannot change.
             res.end(`data: ${JSON.stringify({ error })}\n\ndata: [DONE]\n\n`);
+          } else if (headersCommitted) {
+            // Only the body can carry the failure now; the status line is spent.
+            res.end(JSON.stringify({ error }));
           } else {
             res.writeHead(response.status, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ error }));
@@ -826,7 +843,7 @@ export function createOpenAIChatHandler(dependencies = {}) {
 
         if (isStream) {
           clearEarlyHeaders();
-          commitStreamHeaders();
+          commitEarlyHeaders();
 
           let toolIndexes;
           let pendingToolCalls;
@@ -959,7 +976,11 @@ export function createOpenAIChatHandler(dependencies = {}) {
           };
 
           ensureConnected();
-          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          // The early commit may already have sent the 200 line; writing it a second
+          // time throws ERR_HTTP_HEADERS_SENT and turns a good answer into a 502.
+          if (!headersCommitted && !res.headersSent) {
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          }
           res.end(JSON.stringify(result));
 
           clearKeepalive();
@@ -984,8 +1005,11 @@ export function createOpenAIChatHandler(dependencies = {}) {
         const status = err.status || failureStatus;
         const error = { message: err.message, type: status === 502 ? 'gateway_error' : 'api_error' };
         if (!res.writableEnded && !res.destroyed) {
-          if (headersCommitted || res.headersSent) {
+          if ((headersCommitted || res.headersSent) && isStream) {
             res.end(`data: ${JSON.stringify({ error })}\n\ndata: [DONE]\n\n`);
+          } else if (headersCommitted || res.headersSent) {
+            // Only the body can carry the failure now; the status line is spent.
+            res.end(JSON.stringify({ error }));
           } else {
             res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ error }));
