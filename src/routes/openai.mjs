@@ -13,7 +13,7 @@ import {
   extractVerificationUrl,
   recordAccountLatency,
   clearExpiredCooldowns,
-  parseQuotaResetMs,
+  classify429,
   accountIdentity
 } from '../data/antigravity.mjs';
 import { appendActivity } from '../data/activity.mjs';
@@ -36,6 +36,11 @@ const DEFAULT_FAST_ACCOUNT_EWMA_MS = 3_000;
 // The 9Router client gives up at 20s, so this leaves 5s of headroom.
 const DEFAULT_EARLY_HEADERS_FAST_MS = 15_000;
 const MAX_ACCOUNT_ROTATIONS = 7;
+// The old 200-character cap silently cut the fields a human actually needs:
+// `appeal_url` (recover a TOS ban) and `quotaResetTimeStamp` (know when quota
+// returns) both sit deep inside Google's structured error payload. Keeping the
+// full body (bounded) makes activity.json self-explanatory after the fact.
+const MAX_ERROR_BODY_CHARS = 4_000;
 
 // One conversation should stay on one Google account. Without this, the hybrid
 // picker can move the same thread to another account on the next turn, so each
@@ -100,9 +105,13 @@ async function acquireAccountSlot(key, { signal = null, skip = false } = {}) {
   };
 }
 
-async function requestJitter() {
-  const span = REQUEST_JITTER_MAX_MS - REQUEST_JITTER_MIN_MS;
-  await sleep(REQUEST_JITTER_MIN_MS + Math.floor(Math.random() * (span + 1)));
+// Jitter is injectable so a test can pin header timing without waiting out a
+// random 200-800 ms sleep that has nothing to do with the behaviour under test.
+async function requestJitter(minMs = REQUEST_JITTER_MIN_MS, maxMs = REQUEST_JITTER_MAX_MS) {
+  if (!(maxMs > 0)) return;
+  const lo = Math.max(0, Math.min(minMs, maxMs));
+  const span = maxMs - lo;
+  await sleep(lo + Math.floor(Math.random() * (span + 1)));
 }
 
 // A slot is released exactly once, from the point where the response is truly
@@ -448,6 +457,15 @@ export function createOpenAIChatHandler(dependencies = {}) {
   const earlyHeadersFastMs = Number.isFinite(dependencies.earlyHeadersFastMs) && dependencies.earlyHeadersFastMs >= 0
     ? dependencies.earlyHeadersFastMs
     : DEFAULT_EARLY_HEADERS_FAST_MS;
+  // jitterMaxMs: 0 disables the pre-request delay (tests pin header timing).
+  const jitterMaxMs = Number.isFinite(dependencies.jitterMaxMs)
+    ? Math.max(0, dependencies.jitterMaxMs)
+    : REQUEST_JITTER_MAX_MS;
+  const jitterMinMs = jitterMaxMs === 0
+    ? 0
+    : (Number.isFinite(dependencies.jitterMinMs)
+      ? Math.max(0, Math.min(dependencies.jitterMinMs, jitterMaxMs))
+      : REQUEST_JITTER_MIN_MS);
   const recordActivity = async (entry) => {
     try { await appendActivity(entry); } catch { /* Logging must not change the response protocol/status. */ }
   };
@@ -620,7 +638,7 @@ export function createOpenAIChatHandler(dependencies = {}) {
           const payloadReq = baseSessionId
             ? { ...requestPayload, sessionId: baseSessionId.replace(':default:', `:${proj}:`) }
             : requestPayload;
-          if (!hasTools) await requestJitter();
+          if (!hasTools) await requestJitter(jitterMinMs, jitterMaxMs);
           // Leaving the previous account parked is the one mistake this gate can
           // make permanent, so a new attempt always frees the old lease first.
           activeLease?.release();
@@ -722,7 +740,7 @@ export function createOpenAIChatHandler(dependencies = {}) {
                   hasOutput: false,
                   error: 'Upstream returned HTTP 403 TOS_VIOLATION',
                   upstreamStatus: 403,
-                  upstreamMessage: errText.slice(0, 200),
+                  upstreamMessage: errText.slice(0, MAX_ERROR_BODY_CHARS),
                   tosViolation: true
                 });
                 lastNon200 = new Response(errText, { status: 403, headers: resp.headers });
@@ -754,7 +772,7 @@ export function createOpenAIChatHandler(dependencies = {}) {
                 hasOutput: false,
                 error: 'Upstream returned HTTP 403 VALIDATION_REQUIRED',
                 upstreamStatus: 403,
-                upstreamMessage: errText.slice(0, 200),
+                upstreamMessage: errText.slice(0, MAX_ERROR_BODY_CHARS),
                 verificationRequired: true
               });
               lastNon200 = new Response(errText, { status: 403, headers: resp.headers });
@@ -796,7 +814,13 @@ export function createOpenAIChatHandler(dependencies = {}) {
             let errText = '';
             try { errText = await resp.text(); } catch { errText = 'Rate limited (429)'; }
             const retryAfter = resp.headers?.get?.('retry-after') || null;
-            const resetAtMs = parseQuotaResetMs(errText, retryAfter);
+            // Classify before benching. A bare "RESOURCE_EXHAUSTED (e.g. check
+            // quota)" is the generic Google throttle, not an account quota verdict:
+            // it stays at 60s as it always did. Only a body that actually names
+            // spent quota may bench an account for hours, and a capacity marker is
+            // capped so a mislabelled long delay cannot delete a working account.
+            const verdict = classify429(errText, retryAfter);
+            const resetAtMs = verdict.resetAtMs;
             await markRateLimited(activeCreds.account, model, resetAtMs);
             retryHistory.push({
               attempt: retryHistory.length + 1,
@@ -806,7 +830,10 @@ export function createOpenAIChatHandler(dependencies = {}) {
               hasOutput: false,
               error: 'Upstream returned HTTP 429',
               upstreamStatus: 429,
-              upstreamMessage: errText.slice(0, 200),
+              upstreamMessage: errText.slice(0, MAX_ERROR_BODY_CHARS),
+              quota429Kind: verdict.kind,
+              cooldownMs: verdict.cooldownMs,
+              cooldownClamped: verdict.clamped,
               resetAt: new Date(resetAtMs).toISOString()
             });
             lastNon200 = new Response(errText, { status: 429, headers: resp.headers });
@@ -830,7 +857,7 @@ export function createOpenAIChatHandler(dependencies = {}) {
           if (!retried) return null;
           if (retried.status !== 200) {
             let upstreamMessage;
-            try { upstreamMessage = (await retried.text()).slice(0, 200); }
+            try { upstreamMessage = (await retried.text()).slice(0, MAX_ERROR_BODY_CHARS); }
             catch { upstreamMessage = 'Unable to read upstream error body'; }
             retryHistory.push({
               attempt: attempt + 2,
@@ -867,7 +894,7 @@ export function createOpenAIChatHandler(dependencies = {}) {
             ok: false,
             status: response.status,
             ms: Date.now() - startedAt,
-            error: errText.slice(0, 200),
+            error: errText.slice(0, MAX_ERROR_BODY_CHARS),
             ...(retryHistory.length ? { upstreamTrace: { retries: retryHistory } } : {})
           });
           ensureConnected();

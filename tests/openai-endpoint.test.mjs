@@ -472,7 +472,12 @@ test('commits stream headers during long upstream thinking to survive client con
       return new Response(sse(frame([{ text: 'late answer' }])));
     },
     appendActivity: async () => {},
-    earlyHeadersMs: 40
+    earlyHeadersMs: 40,
+    // The pre-request jitter (200-800ms) is real production behaviour but it has
+    // nothing to do with this assertion, and on a slow machine it alone can push
+    // header arrival past the 200ms bound. Pin it off so the test measures the
+    // early-header timer only.
+    jitterMaxMs: 0
   });
   const server = http.createServer(handler);
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

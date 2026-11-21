@@ -535,14 +535,101 @@ function parseDurationMs(text) {
   return matched && total > 0 ? Math.ceil(total) : null;
 }
 
-export function parseQuotaResetMs(errText, retryAfterHeader = null, now = Date.now()) {
+/**
+ * Cooldown policy per 429 kind.
+ *
+ * - `fallbackMs` applies when Google sent no reset marker at all.
+ * - `ceilingMs` caps a marker that is implausibly long for that kind.
+ *
+ * Quota markers are trusted: Google is naming when the window reopens, and the
+ * alternative is hammering an account that cannot answer. A capacity or
+ * rate-limit marker must NOT be trusted the same way - we have no evidence the
+ * marker's unit describes the throttle, so a mislabelled hour would silently
+ * delete a working account from the pool. Those get a ceiling instead.
+ */
+export const COOLDOWN_429_POLICY = Object.freeze({
+  quota_exhausted: { fallbackMs: 15 * 60_000, ceilingMs: 7 * 24 * 3_600_000 },
+  capacity: { fallbackMs: 30_000, ceilingMs: 2 * 60_000 },
+  rate_limit: { fallbackMs: 60_000, ceilingMs: 15 * 60_000 },
+  unknown: { fallbackMs: 60_000, ceilingMs: 5 * 60_000 }
+});
+
+// Deliberately narrow. "Resource has been exhausted (e.g. check quota)" is the
+// generic Google throttle and must NOT read as an account quota verdict, so no
+// pattern here matches a bare "quota" mention.
+const QUOTA_429_PATTERNS = [
+  /\bQUOTA_EXHAUSTED\b/i,
+  /\bquota\s+(?:has\s+been\s+)?(?:reached|exceeded|exhausted|depleted|used\s+up)\b/i,
+  /\bexceeded\s+your\s+(?:current\s+)?quota\b/i,
+  /\bindividual\s+quota\b/i,
+  /\b(?:daily|monthly|weekly)\s+(?:quota|limit|usage)\b/i,
+  /\b(?:insufficient|not\s+enough)\s+credits?\b/i,
+  /\bcredits?\s+balance\s+is\s+too\s+low\b/i,
+  /\bquota\s+will\s+reset\b/i,
+  /\bupgrade\s+your\s+subscription\b/i
+];
+
+const CAPACITY_429_PATTERNS = [
+  /\bMODEL_CAPACITY_EXHAUSTED\b/i,
+  /\bhigh\s+(?:traffic|demand)\b/i,
+  /\boverloaded\b/i,
+  /\bcapacity\b/i
+];
+
+const RATE_LIMIT_429_PATTERNS = [
+  /\bRESOURCE_EXHAUSTED\b/i,
+  /\bresource\s+has\s+been\s+exhausted\b/i,
+  /\btoo\s+many\s+requests\b/i,
+  /\brate[\s_-]?limit/i
+];
+
+/**
+ * A `quotaResetTimeStamp` / `quotaResetDelay` field is itself the quota verdict:
+ * Google only emits those inside a quota payload. The message text is unreliable
+ * in that case - the real 160h payload says only "Resource has been exhausted"
+ * and still carries an explicit reset - so the marker outranks the wording.
+ *
+ * `RetryInfo.retryDelay` and a bare `retry-after` header are NOT included: both
+ * are generic backoff signals that also appear on capacity throttles.
+ */
+const QUOTA_MARKER_PATTERNS = [
+  /"quotaResetTimeStamp"\s*:/,
+  /"quotaResetDelay"\s*:/
+];
+
+export function hasQuotaResetMarker(errText) {
+  const raw = String(errText || '');
+  return QUOTA_MARKER_PATTERNS.some((re) => re.test(raw));
+}
+
+/** Classify a 429 body into quota_exhausted | capacity | rate_limit | unknown. */
+export function classify429Kind(errText) {
+  const text = String(errText || '');
+  if (!text.trim()) return 'unknown';
+  if (QUOTA_429_PATTERNS.some((re) => re.test(text))) return 'quota_exhausted';
+  if (CAPACITY_429_PATTERNS.some((re) => re.test(text))) return 'capacity';
+  if (RATE_LIMIT_429_PATTERNS.some((re) => re.test(text))) return 'rate_limit';
+  return 'unknown';
+}
+
+/**
+ * Reset time Google actually stated, or null when it stated nothing.
+ * Unlike parseQuotaResetMs this never invents a default, so callers can tell
+ * "the upstream named a time" from "we guessed".
+ */
+export function parseExplicitQuotaResetMs(errText, retryAfterHeader = null, now = Date.now()) {
   const raw = String(errText || '');
   const tsMatch = raw.match(/"quotaResetTimeStamp"\s*:\s*"([^"]+)"/);
   if (tsMatch) {
     const parsed = Date.parse(tsMatch[1]);
     if (Number.isFinite(parsed) && parsed > now) return parsed;
   }
-  const delayMatch = raw.match(/"quotaResetDelay"\s*:\s*"([^"]+)"/) || raw.match(/Resets in\s+([0-9hms.\s]+)/i);
+  // google.rpc.RetryInfo carries `retryDelay: "120s"`; the quota payload carries
+  // `quotaResetDelay`; older text bodies say "reset after 1h2m" or "Resets in".
+  const delayMatch = raw.match(/"quotaResetDelay"\s*:\s*"([^"]+)"/)
+    || raw.match(/"retryDelay"\s*:\s*"([^"]+)"/)
+    || raw.match(/\breset\s+after\s+([0-9hms.\s]+)/i)
+    || raw.match(/Resets in\s+([0-9hms.\s]+)/i);
   if (delayMatch) {
     const ms = parseDurationMs(delayMatch[1]);
     if (ms) return now + ms;
@@ -553,7 +640,46 @@ export function parseQuotaResetMs(errText, retryAfterHeader = null, now = Date.n
     const dateMs = Date.parse(retryAfterHeader);
     if (Number.isFinite(dateMs) && dateMs > now) return dateMs;
   }
-  return now + 60_000;
+  return null;
+}
+
+export function parseQuotaResetMs(errText, retryAfterHeader = null, now = Date.now()) {
+  const explicit = parseExplicitQuotaResetMs(errText, retryAfterHeader, now);
+  return explicit === null ? now + COOLDOWN_429_POLICY.unknown.fallbackMs : explicit;
+}
+
+/**
+ * One 429 -> one verdict. Separating "what kind is this" from "how long do we
+ * bench the account" is the whole point: the old path only knew the status code,
+ * so a capacity throttle carrying a long marker benched an account for as long
+ * as the marker claimed.
+ */
+export function classify429(errText, retryAfterHeader = null, now = Date.now()) {
+  // A quota reset field is the verdict, not a hint: Google only ships those
+  // inside a quota payload, and the surrounding message can still read like the
+  // generic throttle. Without this, a real 1h quota reset was clamped to the
+  // 15-minute rate-limit ceiling and the account came back too early.
+  const kind = hasQuotaResetMarker(errText) ? 'quota_exhausted' : classify429Kind(errText);
+  const policy = COOLDOWN_429_POLICY[kind] || COOLDOWN_429_POLICY.unknown;
+  const explicitResetMs = parseExplicitQuotaResetMs(errText, retryAfterHeader, now);
+  if (explicitResetMs === null) {
+    return {
+      kind,
+      cooldownMs: policy.fallbackMs,
+      resetAtMs: now + policy.fallbackMs,
+      explicitResetMs: null,
+      clamped: false
+    };
+  }
+  const requestedMs = Math.max(1, explicitResetMs - now);
+  const cooldownMs = Math.min(requestedMs, policy.ceilingMs);
+  return {
+    kind,
+    cooldownMs,
+    resetAtMs: now + cooldownMs,
+    explicitResetMs,
+    clamped: cooldownMs < requestedMs
+  };
 }
 
 export function clearExpiredCooldowns(vault, now = Date.now()) {

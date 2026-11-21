@@ -222,6 +222,80 @@ await scenario('2. 429 marks the account rate-limited and rotates', {}, async (e
     env.rec.gatewayCalls.map((c) => c.account).join(' -> '));
 });
 
+// The three scenarios below use the exact 429 bodies found in activity.json.
+// They exist because the old code treated every 429 identically: a generic
+// throttle and a spent-quota verdict both went through the same cooldown.
+const BODY_429_GENERIC = JSON.stringify({
+  error: { code: 429, message: 'Resource has been exhausted (e.g. check quota).', status: 'RESOURCE_EXHAUSTED' }
+});
+
+function cooldownMsOf(mark) {
+  return mark && Number.isFinite(mark.resetAtMs) ? mark.resetAtMs - Date.now() : null;
+}
+
+await scenario('2a. a bare RESOURCE_EXHAUSTED 429 keeps the 60s cooldown', {}, async (env, chat) => {
+  const before = Date.now();
+  env.setResponder(async ({ account }) => {
+    if (account && account.id === 'acct-a') {
+      return new Response(BODY_429_GENERIC, { status: 429, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response(sseOk('OK'), { status: 200, headers: SSE_HEADERS });
+  });
+  const r = await chat({ conversationId: 'fi-429-bare' });
+  const mark = env.rec.rateLimits[0];
+  check('client still gets 200 from the peer', r.status === 200, 'status=' + r.status);
+  check('bare 429 marks the account', env.rec.rateLimits.length === 1, 'marks=' + env.rec.rateLimits.length);
+  check('bare 429 cooldown is one minute, not hours', mark && mark.resetAtMs - before >= 58_000
+    && mark.resetAtMs - before <= 62_000, String(cooldownMsOf(mark)) + 'ms');
+  check('bare 429 still rotates to the peer', env.rec.gatewayCalls.length === 2
+    && env.rec.gatewayCalls[0].account !== env.rec.gatewayCalls[1].account,
+    env.rec.gatewayCalls.map((c) => c.account).join(' -> '));
+});
+
+await scenario('2b. an explicit quota 429 honours the stated reset', {}, async (env, chat) => {
+  const before = Date.now();
+  const resetIso = new Date(before + 3 * 3600_000).toISOString();
+  env.setResponder(async ({ account }) => {
+    if (account && account.id === 'acct-a') {
+      return new Response(JSON.stringify({
+        error: {
+          code: 429,
+          status: 'RESOURCE_EXHAUSTED',
+          message: 'Individual quota reached. Please upgrade your subscription to increase your limits.',
+          details: [{ metadata: { quotaResetTimeStamp: resetIso } }]
+        }
+      }), { status: 429, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response(sseOk('OK'), { status: 200, headers: SSE_HEADERS });
+  });
+  const r = await chat({ conversationId: 'fi-429-quota' });
+  const mark = env.rec.rateLimits[0];
+  check('client recovers on the peer', r.status === 200, 'status=' + r.status);
+  check('quota 429 benches the account until the stated reset',
+    mark && Math.abs(mark.resetAtMs - Date.parse(resetIso)) < 2_000,
+    mark ? new Date(mark.resetAtMs).toISOString() : '-');
+});
+
+await scenario('2c. a capacity 429 with an absurd retry-after is capped', {}, async (env, chat) => {
+  const before = Date.now();
+  env.setResponder(async ({ account }) => {
+    if (account && account.id === 'acct-a') {
+      return new Response(JSON.stringify({
+        error: { code: 429, message: 'MODEL_CAPACITY_EXHAUSTED: server overloaded', status: 'RESOURCE_EXHAUSTED' }
+      }), { status: 429, headers: { 'content-type': 'application/json', 'retry-after': '3600' } });
+    }
+    return new Response(sseOk('OK'), { status: 200, headers: SSE_HEADERS });
+  });
+  const r = await chat({ conversationId: 'fi-429-capacity' });
+  const mark = env.rec.rateLimits[0];
+  const delta = mark ? mark.resetAtMs - before : null;
+  check('client recovers on the peer', r.status === 200, 'status=' + r.status);
+  check('capacity cooldown is capped at two minutes',
+    Number.isFinite(delta) && delta > 0 && delta <= 123_000, String(delta) + 'ms (header said 1h)');
+  check('capacity 429 does not treat the account as spent quota',
+    Number.isFinite(delta) && delta < 3_600_000, 'not an hour');
+});
+
 await scenario('3. 403 TOS_VIOLATION records the account verdict', {}, async (env, chat) => {
   env.setResponder(async ({ account }) => {
     if (account && account.id === 'acct-a') {
