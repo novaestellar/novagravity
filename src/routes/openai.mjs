@@ -268,7 +268,10 @@ export async function handleOpenAIModels(req, res) {
       // empty list is the correct answer here, not a 500.
       cache = { models: [] };
     }
-    const models = (cache.models || []).filter((m) => !m.disabled);
+    // Defensive: a blank id cannot be addressed by an [OI] client, so it must never
+    // be advertised. The live catalog has no such entry today; this guards against a
+    // corrupt or partially-written runtime cache, not an observed Google payload.
+    const models = (cache.models || []).filter((m) => !m.disabled && typeof m.id === 'string' && m.id.trim());
 
     const list = models.map((m) => ({
       id: m.id,

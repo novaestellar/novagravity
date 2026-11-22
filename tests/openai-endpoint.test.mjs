@@ -9,7 +9,8 @@ import {
   selectActiveAccount,
   markAccountRateLimited,
   clearExpiredCooldowns,
-  parseQuotaResetMs
+  parseQuotaResetMs,
+  isAccountEligible
 } from '../src/data/antigravity.mjs';
 
 const requestBody = { model: 'grav/gemini-test', messages: [{ role: 'user', content: 'hello' }] };
@@ -614,6 +615,143 @@ test('rotates to next eligible account on 429 QUOTA_EXHAUSTED and recovers when 
     excludeIds: new Set(['acc-1'])
   });
   assert.equal(afterExpiry?.account?.id, 'acc-0');
+});
+
+test('a generic RESOURCE_EXHAUSTED 429 keeps a short model cooldown and rotates without affecting other models', async (t) => {
+  const now = Date.now();
+  const vault = {
+    activeIndex: 0,
+    activeIndexByFamily: { gemini: 0 },
+    accounts: [
+      { id: 'acc-0', email: 'first@example.com', enabled: true, refreshToken: 'rt-0', projectId: 'p0' },
+      { id: 'acc-1', email: 'second@example.com', enabled: true, refreshToken: 'rt-1', projectId: 'p1' }
+    ]
+  };
+  const calls = [];
+  const handler = endpoint.createOpenAIChatHandler({
+    activeToken: async (model, excludeIds = new Set()) => {
+      clearExpiredCooldowns(vault);
+      const selected = selectActiveAccount(vault, model, { excludeIds });
+      if (!selected) throw new Error('No eligible accounts');
+      return { vault, account: selected.account, accessToken: `tok-${selected.account.id}` };
+    },
+    markRateLimited: async (account, model, resetAtMs) => {
+      markAccountRateLimited(vault, account, model, resetAtMs);
+    },
+    gatewayPost: async ({ accessToken }) => {
+      calls.push(accessToken);
+      if (accessToken === 'tok-acc-0') {
+        return new Response(JSON.stringify({ error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'Resource has been exhausted (e.g. check quota).' } }), { status: 429 });
+      }
+      return new Response(sse(frame([{ text: 'rotated successfully' }], 'STOP', usage)));
+    },
+    appendActivity: async () => {}
+  });
+  const server = http.createServer(handler);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }));
+
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'grav/gemini-3.8-flash-medium', stream: false, messages: [{ role: 'user', content: 'hi' }] })
+  });
+  const data = JSON.parse(await response.text());
+  assert.equal(response.status, 200);
+  assert.equal(data.choices[0].message.content, 'rotated successfully');
+  assert.deepEqual(calls, ['tok-acc-0', 'tok-acc-1']);
+  const reset = vault.accounts[0].rateLimitResetTimes['gemini-3.8-flash-medium'];
+  assert.ok(reset > now && reset - now <= 90_000, `generic throttle must remain short despite request/rotation overhead, got ${reset - now}ms`);
+  assert.equal(vault.accounts[0].rateLimitResetTimes.gemini, undefined);
+  assert.equal(isAccountEligible(vault.accounts[0], 'gemini-3.8-flash-medium'), false);
+  assert.equal(isAccountEligible(vault.accounts[0], 'gemini-3.8-flash-low'), true);
+  assert.equal(isAccountEligible(vault.accounts[0], 'gpt-oss-120b-medium'), true);
+});
+
+test('a quota-reset 429 cools only the rejected model with the explicit reset and uses the next peer', async (t) => {
+  const resetIso = new Date(Date.now() + 90 * 60_000).toISOString();
+  const vault = {
+    activeIndex: 0,
+    activeIndexByFamily: { gemini: 0 },
+    accounts: [
+      { id: 'acc-0', email: 'first@example.com', enabled: true, refreshToken: 'rt-0', projectId: 'p0' },
+      { id: 'acc-1', email: 'second@example.com', enabled: true, refreshToken: 'rt-1', projectId: 'p1' }
+    ]
+  };
+  const calls = [];
+  const handler = endpoint.createOpenAIChatHandler({
+    activeToken: async (model, excludeIds = new Set()) => {
+      clearExpiredCooldowns(vault);
+      const selected = selectActiveAccount(vault, model, { excludeIds });
+      if (!selected) throw new Error('No eligible accounts');
+      return { vault, account: selected.account, accessToken: `tok-${selected.account.id}` };
+    },
+    markRateLimited: async (account, model, resetAtMs) => {
+      markAccountRateLimited(vault, account, model, resetAtMs);
+    },
+    gatewayPost: async ({ accessToken }) => {
+      calls.push(accessToken);
+      if (accessToken === 'tok-acc-0') {
+        return new Response(JSON.stringify({ error: { code: 429, status: 'RESOURCE_EXHAUSTED', details: [{ metadata: { quotaResetTimeStamp: resetIso } }] } }), { status: 429 });
+      }
+      return new Response(sse(frame([{ text: 'peer remains healthy' }], 'STOP', usage)));
+    },
+    appendActivity: async () => {}
+  });
+  const server = http.createServer(handler);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }));
+
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'grav/gemini-3.8-flash-medium', stream: false, messages: [{ role: 'user', content: 'hi' }] })
+  });
+  const data = JSON.parse(await response.text());
+  assert.equal(response.status, 200);
+  assert.equal(data.choices[0].message.content, 'peer remains healthy');
+  assert.deepEqual(calls, ['tok-acc-0', 'tok-acc-1']);
+  assert.equal(vault.accounts[0].rateLimitResetTimes['gemini-3.8-flash-medium'], Date.parse(resetIso));
+  assert.equal(vault.accounts[0].rateLimitResetTimes.gemini, undefined, 'individual model quota must not poison the whole family');
+  assert.equal(isAccountEligible(vault.accounts[0], 'gemini-3.8-flash-medium'), false);
+  assert.equal(isAccountEligible(vault.accounts[0], 'gemini-3.8-flash-low'), true);
+  assert.equal(isAccountEligible(vault.accounts[1], 'gemini-3.8-flash-medium'), true, 'the peer remains eligible');
+});
+
+test('MAX_TOKENS without usable content does not mark the account rate-limited', async (t) => {
+  const accounts = [
+    { id: 'acc-0', email: 'first@example.com', projectId: 'p0' },
+    { id: 'acc-1', email: 'second@example.com', projectId: 'p1' }
+  ];
+  const marks = [];
+  const handler = endpoint.createOpenAIChatHandler({
+    activeToken: async () => ({ account: accounts[0], accessToken: 'tok-acc-0' }),
+    gatewayPost: async () => new Response(sse({ response: {
+      candidates: [{ content: { parts: [] }, finishReason: 'MAX_TOKENS' }]
+    } }), { status: 200, headers: { 'content-type': 'text/event-stream' } }),
+    markRateLimited: async (...args) => { marks.push(args); },
+    appendActivity: async () => {}
+  });
+  const server = http.createServer(handler);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }));
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/v1/chat/completions`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...requestBody, stream: false })
+  });
+  await response.text();
+  assert.equal(marks.length, 0, 'MAX_TOKENS is an output-budget/request result, not quota exhaustion');
+});
+
+test('a 429 cooldown on one model leaves the account eligible for a different model', () => {
+  const vault = {
+    activeIndex: 0,
+    accounts: [{ id: 'a', email: 'a@example.com', enabled: true, refreshToken: 'rt-a', projectId: 'p' }]
+  };
+  const account = vault.accounts[0];
+  markAccountRateLimited(vault, account, 'gemini-3.8-flash-medium', Date.now() + 3_600_000);
+  assert.equal(isAccountEligible(account, 'gemini-3.8-flash-medium'), false, 'the throttled model stays benched');
+  assert.equal(isAccountEligible(account, 'gemini-3.8-flash-low'), true, 'a sibling model must not inherit the cooldown');
+  assert.equal(isAccountEligible(account, 'gpt-oss-120b-medium'), true, 'another family must not inherit the cooldown');
 });
 
 test('retries with next account when gatewayPost throws transient network error', async (t) => {
