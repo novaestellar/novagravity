@@ -122,6 +122,56 @@ test('unmeasured accounts inherit the median so they are still explored', () => 
   assert.ok(['fresh', 'slow1', 'slow2'].includes(next.account.id));
 });
 
+// A latency sample describes the routing path it was measured on, not the account
+// forever. portableworkerindonesia carried a 29.2s EWMA measured 158h earlier, so
+// it lost every selection, and an account that is never selected is never
+// re-measured: the number could not recover.
+const HOUR_MS = 3_600_000;
+const STALE_AT = 1_700_000_000_000;
+
+test('a measurement older than the trust window stops counting as evidence', () => {
+  const vault = vaultWith([
+    account('peer', 4_000, { lastServedAt: STALE_AT }),
+    account('stale', 29_206, { lastServedAt: STALE_AT - 25 * HOUR_MS })
+  ]);
+  // peer scores 4000 * 1.6 = 6400 because it was just served; the stale account
+  // has no usable evidence, so it inherits the pool median (4000) and wins.
+  assert.equal(selectActiveAccount(vault, 'gemini-3.8-flash-medium', { now: STALE_AT }).account.id, 'stale');
+});
+
+test('a measurement inside the trust window is still preferred when faster', () => {
+  const vault = vaultWith([
+    account('fast', 4_000, { lastServedAt: STALE_AT - 2 * HOUR_MS }),
+    account('slow', 20_000, { lastServedAt: STALE_AT - 2 * HOUR_MS })
+  ]);
+  assert.equal(selectActiveAccount(vault, 'gemini-3.8-flash-medium', { now: STALE_AT }).account.id, 'fast');
+});
+
+test('a stale account that is blocked or excluded is still never selected', () => {
+  const vault = vaultWith([
+    account('stale-blocked', 29_206, { lastServedAt: STALE_AT - 25 * HOUR_MS, verificationRequired: true }),
+    account('stale-excluded', 29_206, { lastServedAt: STALE_AT - 25 * HOUR_MS }),
+    account('peer', 4_000, { lastServedAt: STALE_AT - 25 * HOUR_MS })
+  ]);
+  const picked = selectActiveAccount(vault, 'gemini-3.8-flash-medium', {
+    now: STALE_AT,
+    excludeIds: new Set(['stale-excluded'])
+  });
+  assert.equal(picked.account.id, 'peer');
+});
+
+test('re-measuring a stale account replaces the EWMA instead of blending into it', () => {
+  const vault = vaultWith([account('stale', 29_206, { lastServedAt: STALE_AT - 25 * HOUR_MS, latencySamples: 45 })]);
+  assert.equal(recordAccountLatency(vault, vault.accounts[0], 5_000, STALE_AT), 5_000);
+  assert.equal(vault.accounts[0].latencySamples, 46);
+  assert.equal(vault.accounts[0].lastServedAt, STALE_AT);
+});
+
+test('re-measuring a fresh account keeps blending so one bad sample cannot flip it', () => {
+  const vault = vaultWith([account('warm', 4_000, { lastServedAt: STALE_AT - HOUR_MS })]);
+  assert.equal(recordAccountLatency(vault, vault.accounts[0], 20_000, STALE_AT), 8_800);
+});
+
 test('ineligible accounts stay out of the latency ranking', () => {
   const vault = vaultWith([
     account('blocked', 100, { verificationRequired: true }),

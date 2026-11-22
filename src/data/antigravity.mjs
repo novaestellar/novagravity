@@ -90,38 +90,68 @@ export async function pluginBridge() {
   return bridgePromise;
 }
 
+let gatewayPostImpl = null;
+
+/** Test seam: restore null after a test to use the official plugin gateway. */
+export function setGatewayPostForTests(fetcher = null) {
+  gatewayPostImpl = typeof fetcher === 'function' ? fetcher : null;
+}
+
 const tokenCache = new Map(); // refreshToken -> { access_token, expiresAt }
+
+/** Coalesce concurrent work for the same private key; completed values are not cached. */
+export async function coalesceByKey(inFlight, key, work) {
+  if (inFlight.has(key)) return inFlight.get(key);
+  const promise = Promise.resolve().then(work);
+  inFlight.set(key, promise);
+  try {
+    return await promise;
+  } finally {
+    if (inFlight.get(key) === promise) inFlight.delete(key);
+  }
+}
+
+const tokenRefreshInFlight = new Map();
 
 export async function getAccessToken(refreshToken) {
   const cached = tokenCache.get(refreshToken);
   if (cached && cached.expiresAt > Date.now() + 60_000) {
     return { access_token: cached.access_token, expires_in: Math.floor((cached.expiresAt - Date.now()) / 1000) };
   }
-  const bridge = await pluginBridge();
-  const response = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      client_id: bridge.clientId,
-      client_secret: bridge.clientSecret,
-      refresh_token: refreshToken,
-      grant_type: 'refresh_token'
-    })
+  return coalesceByKey(tokenRefreshInFlight, refreshToken, async () => {
+    // A peer request may have refreshed and populated cache while this request
+    // waited for the in-flight promise to be installed.
+    const secondLook = tokenCache.get(refreshToken);
+    if (secondLook && secondLook.expiresAt > Date.now() + 60_000) {
+      return { access_token: secondLook.access_token, expires_in: Math.floor((secondLook.expiresAt - Date.now()) / 1000) };
+    }
+    const bridge = await pluginBridge();
+    const response = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: bridge.clientId,
+        client_secret: bridge.clientSecret,
+        refresh_token: refreshToken,
+        grant_type: 'refresh_token'
+      })
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok || !payload.access_token) {
+      throw new Error(
+        `Google token refresh gagal (${response.status}): ${
+          payload.error_description || payload.error || 'tanpa keterangan'
+        }`
+      );
+    }
+    const ttlMs = (Number(payload.expires_in) || 3600) * 1000;
+    tokenCache.set(refreshToken, { access_token: payload.access_token, expiresAt: Date.now() + ttlMs });
+    return payload;
   });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok || !payload.access_token) {
-    throw new Error(
-      `Google token refresh gagal (${response.status}): ${
-        payload.error_description || payload.error || 'tanpa keterangan'
-      }`
-    );
-  }
-  const ttlMs = (Number(payload.expires_in) || 3600) * 1000;
-  tokenCache.set(refreshToken, { access_token: payload.access_token, expiresAt: Date.now() + ttlMs });
-  return payload;
 }
 
 export function gatewayPost({ accessToken, pathName, body, signal }, fetchImpl = fetch) {
+  if (gatewayPostImpl) return gatewayPostImpl({ accessToken, pathName, body, signal });
   return (async () => {
     const bridge = await pluginBridge();
     const isStream = String(pathName || '').includes('streamGenerateContent');
@@ -173,6 +203,84 @@ export async function fetchAvailableModels(accessToken, projectId, signal) {
   return { status: response.status, ok: response.ok, payload, text };
 }
 
+/**
+ * Parse the quota-summary API's weekly buckets into a small, stable shape.
+ * We keep Google's remaining fraction and reset timestamp verbatim; do not
+ * derive an invented token total from the fraction.
+ */
+export function parseWeeklyQuotaSummary(data) {
+  const groups = Array.isArray(data?.groups)
+    ? data.groups
+    : Array.isArray(data?.quotaSummary?.groups)
+      ? data.quotaSummary.groups
+      : Array.isArray(data?.response?.groups)
+        ? data.response.groups
+        : null;
+  if (!groups) return {};
+
+  const weekly = {};
+  for (const group of groups) {
+    if (!group || typeof group !== 'object') continue;
+    const name = String(group.displayName || '').toLowerCase();
+    const key = name.includes('gemini')
+      ? 'gemini_weekly'
+      : name.includes('claude') || name.includes('gpt')
+        ? 'third_party_weekly'
+        : null;
+    if (!key || weekly[key]) continue;
+
+    const buckets = Array.isArray(group.buckets) ? group.buckets : [];
+    for (const bucket of buckets) {
+      if (!bucket || typeof bucket !== 'object' || bucket.disabled === true) continue;
+      const windowType = String(bucket.window || '').toLowerCase();
+      const bucketText = `${bucket.bucketId || ''} ${bucket.displayName || ''}`.toLowerCase();
+      if (windowType !== 'weekly' && !bucketText.includes('weekly')) continue;
+      const remainingFraction = Number(bucket.remainingFraction);
+      if (!Number.isFinite(remainingFraction) || remainingFraction < 0 || remainingFraction > 1) continue;
+      const resetTime = typeof bucket.resetTime === 'number'
+        ? new Date(bucket.resetTime < 1e12 ? bucket.resetTime * 1000 : bucket.resetTime).toISOString()
+        : (typeof bucket.resetTime === 'string' && Number.isFinite(Date.parse(bucket.resetTime)) ? new Date(bucket.resetTime).toISOString() : null);
+      weekly[key] = {
+        remainingFraction,
+        resetTime,
+        displayName: String(group.displayName || (key === 'gemini_weekly' ? 'Gemini Models' : 'Claude and GPT models'))
+      };
+      break;
+    }
+  }
+  return weekly;
+}
+
+/** Fetch the live weekly summary. This is optional and never breaks quota refresh. */
+const WEEKLY_QUOTA_TTL_MS = 3 * 60_000;
+const weeklyQuotaCache = new Map();
+export async function fetchWeeklyQuotaSummary(accessToken, projectId, { now = Date.now(), signal, request = gatewayPost } = {}) {
+  const key = `${accessToken}:${projectId || ''}`;
+  const hit = weeklyQuotaCache.get(key);
+  if (hit?.promise) return hit.promise;
+  if (hit && hit.expiresAt > now) return hit.value;
+  const promise = (async () => {
+    try {
+      const response = await request({
+        accessToken,
+        pathName: '/v1internal:retrieveUserQuotaSummary',
+        body: projectId ? { project: projectId } : {},
+        signal
+      });
+      if (!response.ok) return {};
+      const payload = await response.json().catch(() => null);
+      return parseWeeklyQuotaSummary(payload);
+    } catch {
+      return {};
+    }
+  })();
+  weeklyQuotaCache.set(key, { promise });
+  const value = await promise;
+  if (Object.keys(value).length) weeklyQuotaCache.set(key, { value, expiresAt: now + WEEKLY_QUOTA_TTL_MS });
+  else weeklyQuotaCache.delete(key);
+  return value;
+}
+
 /** Fetch the live Gemini CLI rate-limit buckets (the 5-hour window). */
 export async function fetchRateLimitBuckets(accessToken, projectId, signal) {
   const bridge = await pluginBridge();
@@ -222,11 +330,14 @@ export function classifyFamily(modelId, displayName = '') {
 const INTERNAL_ID = /^(chat_|tab_)|-tiered$/;
 const LEGACY_MODEL_IDS = new Set(['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-flash-thinking']);
 
-const LEGACY_DISPLAY_NAMES = {
-  'gemini-2.5-flash': 'Gemini 3.5 Flash Lite',
-  'gemini-2.5-flash-lite': 'Gemini 3.5 Flash Lite',
-  'gemini-2.5-flash-thinking': 'Gemini 3.5 Flash Thinking'
-};
+/** Google sometimes omits displayName; derive a readable one from the real ID. */
+function displayNameFromId(id) {
+  const words = String(id || '').split('-').filter(Boolean);
+  if (!words.length) return String(id || '');
+  return words
+    .map((word) => (/^[a-z]/.test(word) ? word[0].toUpperCase() + word.slice(1) : word))
+    .join(' ');
+}
 
 export function buildCatalog(payload) {
   const models = payload?.models || {};
@@ -252,19 +363,13 @@ export function buildCatalog(payload) {
 
     const match = id.match(/^(gemini|claude)-(\d+)(?:\.(\d+))?(?:-(.*))?$/i);
     const legacyModelId = LEGACY_MODEL_IDS.has(id) || Boolean(match && Number(match[2]) < 3);
-    const selectedName = entry.displayName || id;
-    let displayName = LEGACY_DISPLAY_NAMES[id] || selectedName;
-    let notice = entry.tagDescription || null;
-    let noticeTitle = entry.tagTitle || null;
-
-    // Google's notice is about the newly announced 5.5 models, while the API
-    // continues exposing the 4.6 backing IDs. Show the announced names clearly
-    // but retain the exact API model ID as canonical/selectable identifier.
-    if (id === 'claude-opus-4-6-thinking') {
-      displayName = 'Claude Opus 5.5 (via 4.6 thinking route)';
-    } else if (id === 'claude-sonnet-4-6') {
-      displayName = 'Claude Sonnet 5.5 (via 4.6 route)';
-    }
+    // Google's own displayName is the source of truth. Never rewrite it into a
+    // name that does not exist upstream (e.g. an announced "5.5" that the API
+    // never returns); only fall back to the ID when Google sends no name.
+    const selectedName = entry.displayName || displayNameFromId(id);
+    const displayName = selectedName;
+    const notice = entry.tagDescription || null;
+    const noticeTitle = entry.tagTitle || null;
 
     catalog.push({
       id,
@@ -282,6 +387,21 @@ export function buildCatalog(payload) {
       notice,
       noticeTitle
     });
+  }
+
+  // Google exposes several routes under one display name (three entries are
+  // all "Gemini 3.5 Flash Lite"). Keep Google's wording and append the
+  // canonical ID only where the name alone is ambiguous, so the dashboard never
+  // shows two identical rows that look like duplicates of a single model.
+  const nameCounts = new Map();
+  for (const model of catalog) {
+    const key = model.displayName.toLowerCase();
+    nameCounts.set(key, (nameCounts.get(key) || 0) + 1);
+  }
+  for (const model of catalog) {
+    if (nameCounts.get(model.displayName.toLowerCase()) > 1) {
+      model.displayName = `${model.displayName} · ${model.id}`;
+    }
   }
 
   catalog.sort((a, b) => {
@@ -483,14 +603,24 @@ function quotaFamilyKey(model = '') {
 // that actually answer quickly. A vault with no samples keeps the historical
 // sticky/round-robin order untouched, so an unmeasured pool cannot regress.
 const LATENCY_RECENT_WINDOW_MS = 60_000;
+const LATENCY_TRUST_WINDOW_MS = 24 * 60 * 60 * 1000;
+// Once per pool turn, try the least-recently measured eligible account. This is
+// the exploration lane that lets stale measurements be refreshed instead of
+// making them a permanent routing verdict. Cooldown/blocked/excluded accounts
+// are removed before this lane is considered.
 
-function measuredLatency(account) {
+function measuredLatency(account, now = Date.now()) {
   const value = account?.latencyEwmaMs;
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return null;
+  const servedAt = account?.lastServedAt;
+  // No timestamp means the sample predates this field; keep trusting it rather
+  // than discarding every historical measurement already in the vault.
+  if (typeof servedAt !== 'number' || !Number.isFinite(servedAt)) return value;
+  return now - servedAt > LATENCY_TRUST_WINDOW_MS ? null : value;
 }
 
 function latencyScore(account, fallbackMs, now) {
-  const base = measuredLatency(account) ?? fallbackMs;
+  const base = measuredLatency(account, now) ?? fallbackMs;
   const servedAt = account?.lastServedAt;
   const fresh = typeof servedAt === 'number' && servedAt <= now && now - servedAt < LATENCY_RECENT_WINDOW_MS
     ? 1 - (now - servedAt) / LATENCY_RECENT_WINDOW_MS
@@ -512,9 +642,9 @@ export function recordAccountLatency(vault, account, ms, now = Date.now()) {
     return false;
   });
   if (!target) return null;
-  if (!Number.isFinite(ms) || ms <= 0) return measuredLatency(target);
+  if (!Number.isFinite(ms) || ms <= 0) return measuredLatency(target, now);
   const sample = Math.min(Math.max(Math.round(ms), 1), 600_000);
-  const previous = measuredLatency(target);
+  const previous = measuredLatency(target, now);
   target.latencyEwmaMs = previous === null ? sample : Math.round(previous * 0.7 + sample * 0.3);
   target.latencySamples = (Number.isFinite(target.latencySamples) ? target.latencySamples : 0) + 1;
   target.lastServedAt = now;
@@ -729,14 +859,14 @@ export function isAccountEligible(account, model = '', now = Date.now()) {
 // from ordinary upstream variance, so a tighter ratio would thrash the pin on noise.
 const AFFINITY_LATENCY_TOLERANCE = 3;
 
-function isPinnedLatencyAcceptable(pinned, eligible) {
-  const pinnedMs = measuredLatency(pinned);
+function isPinnedLatencyAcceptable(pinned, eligible, now = Date.now()) {
+  const pinnedMs = measuredLatency(pinned, now);
   if (pinnedMs === null) return true;
   const pinnedId = accountIdentity(pinned);
   let bestMs = null;
   for (const entry of eligible) {
     if (accountIdentity(entry.account) === pinnedId) continue;
-    const ms = measuredLatency(entry.account);
+    const ms = measuredLatency(entry.account, now);
     if (ms === null) continue;
     if (bestMs === null || ms < bestMs) bestMs = ms;
   }
@@ -779,16 +909,37 @@ export function selectActiveAccount(vault, model = '', { now = Date.now(), exclu
   // whatever actually served it, so a conversation can move at most once per degradation.
   if (typeof preferId === 'string' && preferId) {
     const preferred = eligible.find((entry) => accountIdentity(entry.account) === preferId);
-    if (preferred && isPinnedLatencyAcceptable(preferred.account, eligible)) {
+    if (preferred && isPinnedLatencyAcceptable(preferred.account, eligible, now)) {
       return { account: preferred.account, index: preferred.index };
     }
   }
 
   if (eligible.length === 1) return { account: eligible[0].account, index: eligible[0].index };
 
+  // A fairness lane, independent of the latency score: when an account's own
+  // measurement has aged out, give it one turn so it can be measured again. This
+  // is what stops a stale number from becoming a permanent routing verdict — the
+  // account is never picked, so it is never re-measured, so the number never moves.
+  // Accounts with no measurement at all are deliberately NOT here: they already
+  // get the median fallback below, which keeps historical behaviour for a pool
+  // that has never served a request.
+  const staleEntries = eligible.filter((entry) => {
+    const servedAt = entry.account?.lastServedAt;
+    if (typeof servedAt !== 'number' || !Number.isFinite(servedAt)) return false;
+    if (measuredLatency(entry.account, now) !== null) return false;
+    return now - servedAt > LATENCY_TRUST_WINDOW_MS;
+  });
+  if (staleEntries.length) {
+    const rotationDistance = (entry) => (entry.index - safeStart + accounts.length) % accounts.length;
+    staleEntries.sort((a, b) => (a.account.lastServedAt - b.account.lastServedAt) || (rotationDistance(a) - rotationDistance(b)));
+    return { account: staleEntries[0].account, index: staleEntries[0].index };
+  }
+
   // No measurement anywhere means the pool has never served a 200: keep the
   // exact historical pick so behaviour is unchanged until real data exists.
-  const known = eligible.map((entry) => measuredLatency(entry.account)).filter((value) => value !== null);
+  // Measurements older than the trust window are excluded here too, so a stale
+  // account rejoins the pool instead of being locked out by an outdated number.
+  const known = eligible.map((entry) => measuredLatency(entry.account, now)).filter((value) => value !== null);
   if (!known.length) return { account: eligible[0].account, index: eligible[0].index };
 
   // Unmeasured accounts inherit the median so they are explored instead of

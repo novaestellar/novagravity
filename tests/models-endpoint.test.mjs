@@ -69,6 +69,61 @@ test('models endpoint still answers 200 when the cache file is corrupt', async (
   assert.deepEqual(JSON.parse(body), { object: 'list', data: [] });
 });
 
+test('models endpoint excludes Google-disabled rows even if they remain selectable in the source catalog', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nv-models-disabled-flags-'));
+  const original = process.cwd();
+  fs.mkdirSync(path.join(dir, 'src', 'data'), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, 'src', 'data', 'models-cache.json'),
+    JSON.stringify({ models: [
+      { id: 'gemini-3.8-flash-medium', disabled: false, selectable: true },
+      { id: 'gemini-4-hydrogen-sonar', disabled: false, selectable: false },
+      { id: 'gemini-4-hydrogen-disabled', disabled: true, selectable: true },
+      { id: 'gemini-4-neon-disabled', disabled: true, selectable: true }
+    ] })
+  );
+  process.chdir(dir);
+  t.after(() => {
+    process.chdir(original);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const { status, body } = await callModels(handleOpenAIModels);
+  assert.equal(status, 200);
+  const ids = JSON.parse(body).data.map((m) => m.id);
+  assert.deepEqual(ids, ['gemini-3.8-flash-medium', 'gemini-4-hydrogen-sonar']);
+  assert.equal(ids.some((id) => /hydrogen-disabled|neon-disabled/.test(id)), false);
+});
+
+test('models endpoint filters malformed empty ids without filtering merely unselectable ids', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nv-models-empty-'));
+  const original = process.cwd();
+  fs.mkdirSync(path.join(dir, 'src', 'data'), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, 'src', 'data', 'models-cache.json'),
+    JSON.stringify({
+      models: [
+        { id: '', displayName: 'Malformed entry', disabled: false, selectable: true },
+        { id: 'gemini-3.8-flash-medium', disabled: false, selectable: true },
+        // selectable:false is NOT a reason to hide a model: the live smoke test
+        // answered 200 from several of these.
+        { id: 'gemini-4-hydrogen-sonar', disabled: false, selectable: false }
+      ]
+    })
+  );
+  process.chdir(dir);
+  t.after(() => {
+    process.chdir(original);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const { status, body } = await callModels(handleOpenAIModels);
+  assert.equal(status, 200);
+  const ids = JSON.parse(body).data.map((m) => m.id);
+  assert.equal(ids.includes(''), false, 'an empty model id cannot be selected by a client');
+  assert.deepEqual(ids, ['gemini-3.8-flash-medium', 'gemini-4-hydrogen-sonar']);
+});
+
 test('the runtime cache is gitignored and not tracked', async () => {
   const fsPromises = await import('node:fs/promises');
   const { execFileSync } = await import('node:child_process');
@@ -76,6 +131,8 @@ test('the runtime cache is gitignored and not tracked', async () => {
   assert.match(ignore, /^src\/data\/models-cache\.json$/m);
   const tracked = execFileSync('git', ['ls-files', 'src/data/models-cache.json'], { encoding: 'utf8' }).trim();
   assert.equal(tracked, '', 'models-cache.json must not be tracked');
-  // The file itself must still exist locally so the running dashboard keeps working.
-  assert.equal(fs.existsSync('src/data/models-cache.json'), true);
+  // Existence is deliberately NOT asserted: the file is a runtime artifact, so a
+  // fresh clone or worktree has none until the first catalog refresh. The endpoint
+  // tests above already pin that a missing cache answers 200 with an empty list,
+  // and asserting existence here made every clean checkout fail this suite.
 });

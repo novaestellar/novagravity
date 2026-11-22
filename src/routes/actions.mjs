@@ -9,6 +9,7 @@ import {
   loadCodeAssist,
   fetchAvailableModels,
   fetchRateLimitBuckets,
+  fetchWeeklyQuotaSummary,
   mergeRateLimitBuckets,
   buildCatalog,
   buildQuotaGroups,
@@ -265,14 +266,15 @@ async function probeAccounts({ force = false } = {}) {
 
 async function buildQuotaSnapshot() {
   const { account, accessToken } = await activeToken();
-  const [catalogResponse, cliQuota] = await Promise.all([
+  const [catalogResponse, cliQuota, weeklyQuota] = await Promise.all([
     fetchAvailableModels(accessToken, account.projectId),
     fetchRateLimitBuckets(accessToken, account.projectId).catch((error) => ({
       ok: false,
       status: 0,
       payload: null,
       text: String(error.message || error)
-    }))
+    })),
+    fetchWeeklyQuotaSummary(accessToken, account.projectId).catch(() => ({}))
   ]);
   if (!catalogResponse.ok || !catalogResponse.payload) {
     throw new Error(`fetchAvailableModels gagal (${catalogResponse.status}): ${catalogResponse.text.slice(0, 200)}`);
@@ -286,6 +288,7 @@ async function buildQuotaSnapshot() {
     quotaSource: 'fetchAvailableModels + retrieveUserQuota',
     quotaWarnings: cliQuota.ok ? [] : [`retrieveUserQuota: ${cliQuota.status || 'network error'}`],
     quotaGroups: buildQuotaGroups(models),
+    weeklyQuota,
     notices: collectNotices(models),
     models
   };

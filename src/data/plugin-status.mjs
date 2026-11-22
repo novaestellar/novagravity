@@ -21,6 +21,7 @@ const SAFE_KEYS = new Set([
   'activeIndexByFamily',
   'projectId',
   'quotaGroups',
+  'weeklyQuota',
   'notices',
   'maxTokens',
   'maxOutputTokens'
@@ -52,12 +53,14 @@ function classifyFamily(modelId, displayName = '') {
   return 'gemini-flash';
 }
 
+// Only used for the legacy snapshot path. Names must match what Google serves;
+// an invented "5.5" alias showed a model that does not exist upstream.
 const LEGACY_NAMES = {
-  'claude-opus-4-6-thinking': 'Claude Opus 5.5 (via 4.6 thinking route)',
-  'claude-sonnet-4-6': 'Claude Sonnet 5.5 (via 4.6 route)',
+  'claude-opus-4-6-thinking': 'Claude Opus 4.6 (Thinking)',
+  'claude-sonnet-4-6': 'Claude Sonnet 4.6 (Thinking)',
   'gemini-2.5-flash': 'Gemini 3.5 Flash Lite',
   'gemini-2.5-flash-lite': 'Gemini 3.5 Flash Lite',
-  'gemini-2.5-flash-thinking': 'Gemini 3.5 Flash Thinking'
+  'gemini-2.5-flash-thinking': 'Gemini 3.5 Flash Lite'
 };
 
 function legacyModels(parsed) {
@@ -125,6 +128,7 @@ async function readModels(cacheFile) {
       return {
         models: parsed.models,
         quotaGroups: Array.isArray(parsed.quotaGroups) ? parsed.quotaGroups : aggregateQuota(parsed.models),
+        weeklyQuota: parsed.weeklyQuota && typeof parsed.weeklyQuota === 'object' ? parsed.weeklyQuota : {},
         notices: Array.isArray(parsed.notices) ? parsed.notices : collectNotices(parsed.models),
         quotaSource: parsed.quotaSource || null,
         quotaWarnings: Array.isArray(parsed.quotaWarnings) ? parsed.quotaWarnings : [],
