@@ -534,6 +534,93 @@ tr:last-child td {
   line-height: 1.55;
 }
 
+/* Notices collapse by default: Google's policy text is long and repeated. */
+.notice-accordion > summary {
+  cursor: pointer;
+  font-family: var(--display);
+  font-size: 16.5px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  list-style: none;
+}
+
+.notice-accordion > summary::-webkit-details-marker {
+  display: none;
+}
+
+.notice-accordion > summary::before {
+  content: '▸';
+  color: var(--primary);
+  font-size: 13px;
+  transition: transform 0.15s;
+}
+
+.notice-accordion[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.notice-accordion-body {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+/* One card per row: model-check results never sit side by side. */
+.chat-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 18px 0;
+}
+
+.chat-card {
+  background: var(--surface-hi);
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  padding: 14px 16px;
+  width: 100%;
+}
+
+.chat-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.chat-card-body {
+  white-space: pre-wrap;
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+
+.chat-card-body.is-error {
+  color: var(--fail);
+}
+
+.chat-card-meta {
+  margin-top: 10px;
+  border-top: 1px dashed var(--border);
+  padding-top: 8px;
+}
+
+.chat-thought {
+  margin-top: 10px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.chat-thought > summary {
+  cursor: pointer;
+}
+
+.chart-wrap-sm {
+  height: 180px;
+}
+
 .legend {
   display: flex;
   flex-direction: column;
@@ -705,4 +792,27 @@ code {
   .nc-band-inner { padding: 14px 16px; flex-direction: column; align-items: flex-start; gap: 12px; }
   .nc-nav { padding: 10px 16px; }
   .nc-main { padding: 16px; }
+}
+
+/* Activity error disclosure. The upstream body is stored whole because
+   appeal_url and quotaResetTimeStamp live deep inside it, so the row shows a
+   short head and reveals the rest on demand instead of printing 4 KB of JSON. */
+.activity-detail { margin-top: 4px; }
+.activity-detail > summary { cursor: pointer; list-style: none; }
+.activity-detail > summary::-webkit-details-marker { display: none; }
+.activity-detail > summary::before { content: '\25B8 '; }
+.activity-detail[open] > summary::before { content: '\25BE '; }
+.activity-detail-body {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  background: var(--surface-hi);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 240px;
+  overflow: auto;
 }

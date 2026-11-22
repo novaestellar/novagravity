@@ -47,6 +47,52 @@ test('overview_charts_show_rate_limit_and_usage_not_flat_quota', async () => {
   assert.ok(js.includes('usage_empty'));
 });
 
+test('overview_separates_5h_rate_limit_weekly_quota_and_quota_detail_cards', async () => {
+  const js = await fs.readFile('public/assets/app.js', 'utf-8');
+  // Three distinct cards, each with its own container and own data source.
+  assert.ok(js.includes("id=\"rateChart\""), 'missing 5-hour rate chart');
+  assert.ok(js.includes("id=\"weeklyChart\""), 'missing weekly quota chart');
+  assert.ok(js.includes('weeklyQuota'), 'weekly chart must read the weekly snapshot');
+  assert.ok(js.includes('quota_detail_title'), 'missing quota detail card');
+  assert.equal(js.includes('class="grid-2"'), false, 'cards must stack, not sit side by side');
+  assert.ok(js.includes('function renderWeeklyChart'), 'missing weekly chart renderer');
+});
+
+test('weekly_chart_keeps_its_canvas_across_refreshes', async () => {
+  const js = await fs.readFile('public/assets/app.js', 'utf-8');
+  assert.ok(js.includes("id=\"weeklyEmpty\""), 'weekly empty state must be a sibling, not a replacement');
+  assert.equal(js.includes("canvas.replaceWith("), false, 'replacing the canvas loses the chart on later refreshes');
+  assert.ok(js.includes('state.charts.weekly'), 'weekly chart instance must be tracked');
+});
+
+test('notices_are_collapsed_into_an_accordion', async () => {
+  const js = await fs.readFile('public/assets/app.js', 'utf-8');
+  const css = await fs.readFile('public/assets/app.css', 'utf-8');
+  assert.ok(js.includes('notice-accordion'), 'notices must render as a details accordion');
+  assert.ok(js.includes('<details'), 'accordion needs a details element');
+  assert.ok(js.includes('<summary'), 'accordion needs a summary toggle');
+  assert.ok(css.includes('.notice-accordion'), 'accordion needs styling');
+});
+
+test('model_check_results_render_one_card_per_row', async () => {
+  const js = await fs.readFile('public/assets/app.js', 'utf-8');
+  const css = await fs.readFile('public/assets/app.css', 'utf-8');
+  assert.ok(js.includes('id="pgThread"'), 'missing single-column chat host');
+  assert.ok(js.includes('renderChatColumn'), 'missing card renderer');
+  assert.ok(js.includes('class="chat-card"'), 'each result must be its own card');
+  assert.ok(css.includes('.chat-col'), 'chat column must be a vertical flex layout');
+  assert.ok(css.includes('flex-direction: column'), 'chat column must not be a grid');
+  assert.equal(js.includes('pgOutput'), false, 'the old single <pre> output must be gone');
+});
+
+test('rate_bars_are_labelled_as_remaining_quota_not_usage', async () => {
+  const js = await fs.readFile('public/assets/app.js', 'utf-8');
+  assert.ok(js.includes('rate_all_full'), 'must explain a 100% bar');
+  assert.ok(js.includes('rate_partial'), 'must explain partial bars');
+  assert.equal(/no request has been served yet/i.test(js), false, 'must not claim bars are 100% because nothing ran');
+  assert.equal(/will decrement once requests are processed/i.test(js), false, 'must not promise a decrement that the API may not report');
+});
+
 test('verification_can_be_opened_from_dashboard', async () => {
   const js = await fs.readFile('public/assets/app.js', 'utf-8');
   assert.ok(js.includes('openVerification'));

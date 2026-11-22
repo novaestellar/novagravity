@@ -6,8 +6,9 @@ const state = {
   verification: null,
   activity: null,
   settings: null,
+  chat: [],
   loading: false,
-  charts: { rate: null, usage: null }
+  charts: { rate: null, usage: null, weekly: null }
 };
 
 const PAGE_IDS = ['overview', 'accounts', 'models', 'playground', 'activity', 'settings'];
@@ -35,8 +36,19 @@ const UI_TEXT = {
     add_modal_exchange_btn: 'Complete Connection',
     add_modal_close: 'Close',
     add_modal_success: 'Account connected successfully!',
-    rate_title: 'Rate Limit per Model Family', rate_sub: 'Real remaining quota from Google Cloud Code & Gemini CLI',
-    rate_empty: 'No quota data available. Click refresh.',
+    rate_title: '5-hour rate limit by model', rate_sub: 'Remaining quota reported by Google Cloud Code',
+    rate_empty: 'No 5-hour quota data available. Click refresh.',
+    weekly_title: 'Weekly quota', weekly_sub: 'Account-tier usage windows reported by Google',
+    weekly_empty: 'Weekly quota is unavailable for this account.',
+    chat_title: 'Live Chat', chat_sub: 'Send one request through the OpenAI-compatible gateway',
+    chat_send: 'Send message', chat_placeholder: 'Write a message…', chat_clear: 'Clear conversation',
+    chat_empty: 'No checks in this session yet.', chat_you: 'you', chat_running: 'waiting for the gateway…',
+    quota_detail_title: 'Quota details', quota_detail_sub: 'Per-model and shared quota windows', models_count: 'models',
+    notices_show: 'Show notices', notices_hide: 'Hide notices',
+    rate_all_full: 'Google reports 100% remaining in this snapshot. This is remaining quota, not usage.',
+    rate_partial: 'The bars show remaining quota. Reset times are shown below each bar.',
+    weekly_full: 'Weekly window is untouched in this snapshot (remaining, not usage).',
+    weekly_gemini: 'Gemini weekly', weekly_third_party: 'Claude & GPT weekly',
     usage_title: 'Model Check Usage Trend', usage_sub: 'Total requests and token activity initiated from this dashboard',
     usage_empty: 'No requests yet. Run a model check to populate this chart.',
     reset_in: 'resets in', reset_unknown: 'reset unknown',
@@ -45,8 +57,6 @@ const UI_TEXT = {
     family_claude: 'claude · shared quota', family_gemini_pro: 'gemini pro · shared quota', family_gemini_flash: 'gemini flash · shared quota', family_other: 'other',
     argon_notice: 'Gemini 4 Argon is listed in Google\'s catalog but marked unavailable for standard Pro plan tiers. Test queries to Argon return 404.',
     model_alias_note: 'Legacy Google model aliases are preserved; canonical gateway route IDs are shown below each title.',
-    rate_all_full: 'Gateway reports 100% because no request has been served yet. Quota will decrement once requests are processed.',
-    rate_partial: 'The lowest remaining quota is displayed as the safe boundary for that model family.',
     probe_accounts: 'Probe Accounts', probe_running: 'Probing...',
     quota_synced: 'Quota synced', quota_stale: 'Quota stale', quota_never: 'Quota never synced',
     accounts_summary: 'Account Pool Summary', email: 'email', status: 'status', project: 'project', action: 'action', no_accounts: 'No accounts registered in OpenCode vault.',
@@ -73,7 +83,8 @@ const UI_TEXT = {
     nine_router_btn_test: 'Test 9Router Route',
     nine_router_prefix: 'Provider Prefix',
     nine_router_endpoint: 'OpenAI Base URL',
-    load_error: 'Failed to load status', no_response: 'No response from model.', policy_title: 'Google Cloud Code Policy Notice'
+    load_error: 'Failed to load status', no_response: 'No response from model.', policy_title: 'Google Cloud Code Policy Notice',
+    minutes: 'min'
   },
   zh: {
     overview: '概览', accounts: '账号', models: '模型与配额', playground: '模型测试', activity: '活动记录', settings: '设置',
@@ -97,8 +108,19 @@ const UI_TEXT = {
     add_modal_exchange_btn: '完成连接并保存',
     add_modal_close: '关闭',
     add_modal_success: '账号已成功连接！',
-    rate_title: '模型系列速率限制', rate_sub: '来自 Google Cloud Code 和 Gemini CLI 的实时剩余配额',
-    rate_empty: '暂无配额数据，请点击刷新。',
+    rate_title: '按模型的 5 小时速率限制', rate_sub: 'Google Cloud Code 报告的剩余配额',
+    rate_empty: '暂无 5 小时配额数据，请点击刷新。',
+    weekly_title: '每周配额', weekly_sub: 'Google 报告的账户级用量窗口',
+    weekly_empty: '当前账号暂无每周配额数据。',
+    weekly_full: '此快照中每周窗口未被消耗（显示的是剩余量，不是用量）。',
+    weekly_gemini: 'Gemini 每周', weekly_third_party: 'Claude 与 GPT 每周',
+    chat_title: '实时对话', chat_sub: '通过 OpenAI 兼容网关发送一次请求',
+    chat_send: '发送消息', chat_placeholder: '输入消息…', chat_clear: '清空对话',
+    chat_empty: '本次会话还没有测试记录。', chat_you: '你', chat_running: '正在等待网关响应…',
+    quota_detail_title: '配额明细', quota_detail_sub: '各模型与共享配额窗口', models_count: '个模型',
+    notices_show: '展开公告', notices_hide: '收起公告',
+    rate_all_full: '此快照中 Google 报告剩余 100%。这是剩余配额，不是用量。',
+    rate_partial: '条形图显示剩余配额，重置时间列在下方。',
     usage_title: '模型测试用量趋势', usage_sub: '从此面板发起的请求数及令牌活动趋势',
     usage_empty: '暂无请求。运行一次模型测试即可填充图表。',
     reset_in: '重置倒计时', reset_unknown: '重置时间未知',
@@ -107,8 +129,6 @@ const UI_TEXT = {
     family_claude: 'claude · 共享配额', family_gemini_pro: 'gemini pro · 共享配额', family_gemini_flash: 'gemini flash · 共享配额', family_other: '其他',
     argon_notice: 'Gemini 4 Argon 虽在 Google 目录中，但对当前 Pro 套餐标记为不可用，测试请求将返回 404。',
     model_alias_note: '保留旧版显示名称；底层真实网关 ID 显示在下方。',
-    rate_all_full: '网关显示 100%，因为尚未处理任何请求。处理请求后数值会动态更新。',
-    rate_partial: '以最低剩余配额作为该模型系列的安全上限。',
     probe_accounts: '探测账户', probe_running: '探测中...',
     quota_synced: '配额已同步', quota_stale: '配额已过期', quota_never: '配额从未同步',
     accounts_summary: '账户池摘要', email: '邮箱', status: '状态', project: '项目', action: '操作', no_accounts: '账户库中暂无账号。',
@@ -135,7 +155,8 @@ const UI_TEXT = {
     nine_router_btn_test: '测试 9Router 路由',
     nine_router_prefix: '模型前缀',
     nine_router_endpoint: 'OpenAI 接口地址',
-    load_error: '无法加载状态', no_response: '模型未返回内容。', policy_title: 'Google Cloud Code 政策公告'
+    load_error: '无法加载状态', no_response: '模型未返回内容。', policy_title: 'Google Cloud Code 政策公告',
+    minutes: '分钟'
   }
 };
 
@@ -177,6 +198,7 @@ function toggleTheme() {
   localStorage.setItem('novagravity_theme', next);
   updateThemeIcon();
   if (state.charts.rate) renderRateChart();
+  if (state.charts.weekly) renderWeeklyChart();
   if (state.charts.usage) renderUsageChart();
 }
 
@@ -509,6 +531,42 @@ async function handle9RouterTest(btn) {
   alert(`9Router Test Result (HTTP ${res.status}):\n${res.body || (res.ok ? 'OK' : 'Failed')}`);
 }
 
+/* One card per row, newest at the bottom: never a side-by-side grid. */
+function renderChatColumn() {
+  const host = document.getElementById('pgThread');
+  if (!host) return;
+  if (!state.chat.length) {
+    host.innerHTML = `<p class="muted small">${t('chat_empty')}</p>`;
+    return;
+  }
+  host.innerHTML = state.chat.map((card) => {
+    const pending = card.ok === null;
+    const badge = pending
+      ? `<span class="badge badge-soft">${t('chat_running')}</span>`
+      : `<span class="badge ${card.ok ? 'badge-ok' : 'badge-fail'}">${card.ok ? t('ok') : t('fail')}</span>`;
+    const meta = card.ok
+      ? `${t('latency')}: ${card.ms ?? '—'} ms${card.usage ? ` · ${t('tokens')}: ${card.usage.promptTokenCount ?? '—'} → ${card.usage.candidatesTokenCount ?? '—'}` : ''}`
+      : '';
+    return `
+      <article class="chat-card" data-model="${escapeHtml(card.model)}">
+        <div class="chat-card-head">
+          <code class="tiny">${escapeHtml(card.model)}</code>
+          ${badge}
+        </div>
+        <div class="chat-card-body"><b>${t('chat_you')}</b> · ${escapeHtml(card.prompt)}</div>
+        <div class="chat-card-body ${pending || card.ok ? '' : 'is-error'}">${escapeHtml(pending ? '…' : card.ok ? card.text : card.error)}</div>
+        ${card.thought ? `<details class="chat-thought"><summary>${t('thought')}</summary><div class="chat-card-body">${escapeHtml(card.thought)}</div></details>` : ''}
+        ${meta ? `<div class="chat-card-meta muted small">${escapeHtml(meta)}</div>` : ''}
+      </article>`;
+  }).join('');
+  host.scrollTop = host.scrollHeight;
+}
+
+function clearChat() {
+  state.chat = [];
+  renderChatColumn();
+}
+
 async function runCheck() {
   const consent = document.getElementById('pgConsent');
   if (!consent?.checked) {
@@ -517,12 +575,12 @@ async function runCheck() {
   }
   const model = document.getElementById('pgModel').value;
   const prompt = document.getElementById('pgPrompt').value;
-  const out = document.getElementById('pgOutput');
-  const meta = document.getElementById('pgMeta');
   const button = document.getElementById('pgRun');
   button.disabled = true;
-  out.textContent = '…';
-  meta.textContent = '';
+
+  const card = { model, prompt, ok: null, text: '', thought: '', error: null, ms: null, usage: null };
+  state.chat.push(card);
+  renderChatColumn();
 
   const data = await getJson('/api/action/chat', {
     method: 'POST',
@@ -531,21 +589,13 @@ async function runCheck() {
   });
 
   button.disabled = false;
-  const parts = [];
-  if (data.ok) {
-    parts.push(data.text || t('no_response'));
-    if (data.thought) parts.push(`\n\n— ${t('thought')} —\n${data.thought}`);
-  } else {
-    parts.push(data.error || t('no_response'));
-  }
-  out.textContent = parts.join('\n');
-  out.classList.toggle('is-error', !data.ok);
-
-  if (data.usage) {
-    const input = data.usage.promptTokenCount ?? '—';
-    const output = data.usage.candidatesTokenCount ?? '—';
-    meta.textContent = `${t('latency')}: ${data.ms ?? '—'} ms · ${t('tokens')}: ${input} → ${output}`;
-  }
+  card.ok = Boolean(data.ok);
+  card.text = data.ok ? (data.text || t('no_response')) : '';
+  card.thought = data.ok ? (data.thought || '') : '';
+  card.error = data.ok ? null : (data.error || t('no_response'));
+  card.ms = data.ms ?? null;
+  card.usage = data.usage || null;
+  renderChatColumn();
   await loadAll({ silent: true });
 }
 
@@ -615,10 +665,17 @@ function renderRateChart() {
   const groups = state.status?.quotaGroups || [];
   const canvas = document.getElementById('rateChart');
   if (!canvas) return;
+  const empty = document.getElementById('rateEmpty');
   if (!groups.length) {
-    canvas.replaceWith(Object.assign(document.createElement('p'), { className: 'muted', textContent: t('rate_empty') }));
+    if (state.charts.rate) { state.charts.rate.destroy(); state.charts.rate = null; }
+    canvas.parentElement.hidden = true;
+    if (empty) empty.hidden = false;
+    const legend = document.getElementById('rateLegend');
+    if (legend) legend.innerHTML = '';
     return;
   }
+  canvas.parentElement.hidden = false;
+  if (empty) empty.hidden = true;
   if (state.charts.rate) state.charts.rate.destroy();
   const styles = getComputedStyle(document.documentElement);
   const ink = styles.getPropertyValue('--text-muted').trim() || '#77707f';
@@ -666,14 +723,94 @@ function renderRateChart() {
   }
 }
 
+function renderWeeklyChart() {
+  const weekly = state.status?.weeklyQuota || {};
+  const entries = [
+    ['gemini_weekly', weekly.gemini_weekly],
+    ['third_party_weekly', weekly.third_party_weekly]
+  ].filter(([, value]) => value && typeof value.remainingFraction === 'number');
+
+  const canvas = document.getElementById('weeklyChart');
+  const legend = document.getElementById('weeklyLegend');
+  const hint = document.getElementById('weeklyHint');
+  const empty = document.getElementById('weeklyEmpty');
+  if (!canvas) return;
+
+  // Keep the canvas in the DOM across refreshes; only toggle visibility.
+  // Replacing it with a <p> made every later refresh silently lose the chart.
+  if (!entries.length) {
+    if (state.charts.weekly) { state.charts.weekly.destroy(); state.charts.weekly = null; }
+    canvas.parentElement.hidden = true;
+    if (empty) empty.hidden = false;
+    if (legend) legend.innerHTML = '';
+    if (hint) hint.textContent = '';
+    return;
+  }
+
+  canvas.parentElement.hidden = false;
+  if (empty) empty.hidden = true;
+  if (state.charts.weekly) state.charts.weekly.destroy();
+  const styles = getComputedStyle(document.documentElement);
+  const ink = styles.getPropertyValue('--text-muted').trim() || '#77707f';
+  const primary = styles.getPropertyValue('--primary').trim() || '#6c4dbb';
+  const labelFor = (key) => (key === 'gemini_weekly' ? t('weekly_gemini') : t('weekly_third_party'));
+
+  state.charts.weekly = new Chart(canvas, {
+    type: 'bar',
+    data: {
+      labels: entries.map(([key]) => labelFor(key)),
+      datasets: [{
+        label: t('quota'),
+        data: entries.map(([, value]) => Math.round(value.remainingFraction * 100)),
+        backgroundColor: primary,
+        hoverBackgroundColor: '#8b6ad8',
+        borderRadius: 8,
+        barThickness: 26
+      }]
+    },
+    options: {
+      indexAxis: 'y',
+      responsive: true,
+      maintainAspectRatio: false,
+      scales: {
+        x: { beginAtZero: true, max: 100, grid: { color: 'rgba(128,128,128,0.12)' }, ticks: { color: ink, callback: (v) => `${v}%` } },
+        y: { grid: { display: false }, ticks: { color: ink } }
+      },
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { afterLabel: (ctx) => resetText(entries[ctx.dataIndex][1].resetTime) } }
+      }
+    }
+  });
+
+  if (legend) {
+    legend.innerHTML = entries.map(([key, value]) => `
+      <div class="legend-row">
+        <span><b>${escapeHtml(labelFor(key))}</b></span>
+        <span class="muted small" data-reset-time="${value.resetTime || ''}">${resetText(value.resetTime)}</span>
+      </div>`).join('');
+  }
+  if (hint) {
+    const allFull = entries.every(([, value]) => value.remainingFraction >= 0.999);
+    hint.textContent = allFull ? t('weekly_full') : '';
+  }
+}
+
 function renderUsageChart() {
   const summary = state.activity?.summary;
   const canvas = document.getElementById('usageChart');
   if (!canvas) return;
+  const empty = document.getElementById('usageEmpty');
   if (!summary || !summary.total) {
-    canvas.replaceWith(Object.assign(document.createElement('p'), { className: 'muted', textContent: t('usage_empty') }));
+    if (state.charts.usage) { state.charts.usage.destroy(); state.charts.usage = null; }
+    canvas.parentElement.hidden = true;
+    if (empty) empty.hidden = false;
+    const stats = document.querySelector('.usage-stats');
+    if (stats) stats.innerHTML = '';
     return;
   }
+  canvas.parentElement.hidden = false;
+  if (empty) empty.hidden = true;
   if (state.charts.usage) state.charts.usage.destroy();
   const styles = getComputedStyle(document.documentElement);
   const ink = styles.getPropertyValue('--text-muted').trim() || '#77707f';
@@ -747,10 +884,12 @@ function requestBanner() {
 function noticeBanner() {
   const notices = state.status?.notices || [];
   if (!notices.length) return '';
-  return `<div class="panel notice-panel">
-    <h2>${t('policy_title')}</h2>
-    ${notices.map((n) => `<p class="small" style="margin-bottom:8px"><b>${escapeHtml(n.title || 'Notice')}</b> — ${escapeHtml(n.text)}</p>`).join('')}
-  </div>`;
+  return `<details class="panel notice-panel notice-accordion">
+    <summary>${t('policy_title')} <span class="badge badge-soft">${notices.length}</span></summary>
+    <div class="notice-accordion-body">
+      ${notices.map((n) => `<p class="small" style="margin-bottom:8px"><b>${escapeHtml(n.title || 'Notice')}</b> — ${escapeHtml(n.text)}</p>`).join('')}
+    </div>
+  </details>`;
 }
 
 function quotaCell(model) {
@@ -802,34 +941,57 @@ function renderOverview() {
   const groups = state.status?.quotaGroups || [];
   const allFull = groups.length > 0 && groups.every((g) => (g.remainingFraction ?? 0) >= 0.999);
   const rateHint = groups.length ? `<p class="muted small" style="margin-top:10px">${allFull ? t('rate_all_full') : t('rate_partial')}</p>` : '';
+  const detailRows = groups.map((g) => `
+    <tr>
+      <td>${escapeHtml(rateGroupLabel(g))}</td>
+      <td>${g.modelCount > 1 ? `<span class="badge badge-soft">${g.modelCount} ${t('models_count')}</span>` : ''}</td>
+      <td>${Math.round((g.remainingFraction ?? 0) * 100)}%</td>
+      <td class="small" data-reset-time="${g.resetTime || ''}">${resetText(g.resetTime)}</td>
+    </tr>`).join('');
   return `
     ${requestBanner()}
     ${noticeBanner()}
-    <div class="grid-2">
-      <div class="panel">
-        <h2 class="with-sub">
-          <span>${t('rate_title')}</span>
-          <div class="panel-actions">
-            <button class="btn btn-muted small-btn" onclick="refreshCatalog(this)">${t('refresh_models')}</button>
-            <button class="btn btn-muted small-btn" onclick="refreshRateLimits(this)">${t('gateway_refresh')}</button>
-          </div>
-        </h2>
-        <p class="muted small" style="margin-bottom:12px">${t('rate_sub')}</p>
-        <div class="chart-wrap"><canvas id="rateChart"></canvas></div>
-        <div id="rateLegend" class="legend"></div>
-        <p class="muted small" style="margin-top:10px">${t('quota_notice')}</p>
-        ${rateHint}
-      </div>
-      <div class="panel">
-        <h2>${t('usage_title')}</h2>
-        <p class="muted small" style="margin-bottom:12px">${t('usage_sub')}</p>
-        <div class="chart-wrap"><canvas id="usageChart"></canvas></div>
-        <div class="usage-stats">
-          <div><span class="muted small">${t('request_count')}</span><b>${state.activity?.summary?.total ?? 0}</b></div>
-          <div><span class="muted small">${t('token_count')}</span><b>${Number(state.activity?.summary?.totalTokens ?? 0).toLocaleString()}</b></div>
-          <div><span class="muted small">${t('ok')}</span><b>${state.activity?.summary?.ok ?? 0}</b></div>
-          <div><span class="muted small">${t('fail')}</span><b>${state.activity?.summary?.fail ?? 0}</b></div>
+    <div class="panel">
+      <h2 class="with-sub">
+        <span>${t('rate_title')}</span>
+        <div class="panel-actions">
+          <button class="btn btn-muted small-btn" onclick="refreshCatalog(this)">${t('refresh_models')}</button>
+          <button class="btn btn-muted small-btn" onclick="refreshRateLimits(this)">${t('gateway_refresh')}</button>
         </div>
+      </h2>
+      <p class="muted small" style="margin-bottom:12px">${t('rate_sub')}</p>
+      <div class="chart-wrap"><canvas id="rateChart"></canvas></div>
+      <p id="rateEmpty" class="muted" hidden>${t('rate_empty')}</p>
+      <div id="rateLegend" class="legend"></div>
+      <p class="muted small" style="margin-top:10px">${t('quota_notice')}</p>
+      ${rateHint}
+    </div>
+    <div class="panel">
+      <h2>${t('weekly_title')}</h2>
+      <p class="muted small" style="margin-bottom:12px">${t('weekly_sub')}</p>
+      <div class="chart-wrap chart-wrap-sm"><canvas id="weeklyChart"></canvas></div>
+      <p id="weeklyEmpty" class="muted" hidden>${t('weekly_empty')}</p>
+      <div id="weeklyLegend" class="legend"></div>
+      <p id="weeklyHint" class="muted small" style="margin-top:10px"></p>
+    </div>
+    <div class="panel">
+      <h2>${t('quota_detail_title')}</h2>
+      <p class="muted small" style="margin-bottom:12px">${t('quota_detail_sub')}</p>
+      <div class="table-scroll"><table>
+        <thead><tr><th>${t('model_id')}</th><th></th><th>${t('quota')}</th><th>${t('reset')}</th></tr></thead>
+        <tbody>${detailRows || `<tr><td colspan="4" class="muted">${t('rate_empty')}</td></tr>`}</tbody>
+      </table></div>
+    </div>
+    <div class="panel">
+      <h2>${t('usage_title')}</h2>
+      <p class="muted small" style="margin-bottom:12px">${t('usage_sub')}</p>
+      <div class="chart-wrap"><canvas id="usageChart"></canvas></div>
+      <p id="usageEmpty" class="muted" hidden>${t('usage_empty')}</p>
+      <div class="usage-stats">
+        <div><span class="muted small">${t('request_count')}</span><b>${state.activity?.summary?.total ?? 0}</b></div>
+        <div><span class="muted small">${t('token_count')}</span><b>${Number(state.activity?.summary?.totalTokens ?? 0).toLocaleString()}</b></div>
+        <div><span class="muted small">${t('ok')}</span><b>${state.activity?.summary?.ok ?? 0}</b></div>
+        <div><span class="muted small">${t('fail')}</span><b>${state.activity?.summary?.fail ?? 0}</b></div>
       </div>
     </div>
     <div class="panel">
@@ -923,21 +1085,45 @@ function renderPlayground() {
         <label for="pgPrompt">${t('prompt')}</label>
         <textarea id="pgPrompt" rows="3">Reply with one word: OK</textarea>
         <label class="check"><input type="checkbox" id="pgConsent"> ${t('consent')}</label>
-        <div><button class="btn" id="pgRun" onclick="runCheck()">${t('send_test')}</button></div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn" id="pgRun" onclick="runCheck()">${t('send_test')}</button>
+          <button class="btn btn-muted" onclick="clearChat()">${t('chat_clear')}</button>
+        </div>
       </div>
-      <pre id="pgOutput" class="output">${t('result_placeholder')}</pre>
-      <p id="pgMeta" class="muted small"></p>
+      <div id="pgThread" class="chat-col"><p class="muted small">${t('chat_empty')}</p></div>
     </div>`;
 }
 
 function renderActivity() {
   const entries = state.activity?.entries || [];
-  const rows = entries.map((e) => `<tr>
+  // The error body is kept whole on purpose (appeal_url and quotaResetTimeStamp
+  // live deep inside it), so the cell shows a short head and hides the rest
+  // behind a disclosure. Without this a single 429 turns one table row into
+  // four thousand characters of raw JSON.
+  const head = (text, limit = 160) => {
+    const flat = String(text || '').replace(/\s+/g, ' ').trim();
+    return flat.length > limit ? flat.slice(0, limit) : flat;
+  };
+  const rows = entries.map((e) => {
+    const errText = e.error ? String(e.error) : '';
+    const retry = (e.upstreamTrace?.retries || []).find((r) => r.upstreamStatus === 429);
+    const kind = retry?.quota429Kind || '';
+    const cooldown = Number.isFinite(retry?.cooldownMs)
+      ? ` ${Math.round(retry.cooldownMs / 60000)} ${t('minutes')}`
+      : '';
+    const detail = errText
+      ? `<br><details class="activity-detail"><summary class="muted tiny">${escapeHtml(head(errText))}${errText.length > 160 ? '…' : ''}</summary><pre class="activity-detail-body">${escapeHtml(errText)}</pre></details>`
+      : '';
+    const kindBadge = kind
+      ? `<br><span class="badge badge-warn tiny">${escapeHtml(kind)}${escapeHtml(cooldown)}</span>`
+      : '';
+    return `<tr>
     <td class="small">${escapeHtml(new Date(e.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }))}</td>
     <td>${escapeHtml(e.kind)}${e.model ? ` · <code class="tiny">${escapeHtml(e.model)}</code>` : ''}</td>
-    <td><span class="badge ${e.ok ? 'badge-ok' : 'badge-fail'}">${e.ok ? t('ok') : t('fail')}</span>${e.status ? ` <span class="muted small">${e.status}</span>` : ''}</td>
-    <td class="small">${e.ms !== null && e.ms !== undefined ? `${e.ms} ms` : '—'}${e.error ? `<br><span class="muted tiny">${escapeHtml(e.error)}</span>` : ''}</td>
-  </tr>`).join('');
+    <td><span class="badge ${e.ok ? 'badge-ok' : 'badge-fail'}">${e.ok ? t('ok') : t('fail')}</span>${e.status ? ` <span class="muted small">${e.status}</span>` : ''}${kindBadge}</td>
+    <td class="small">${e.ms !== null && e.ms !== undefined ? `${e.ms} ms` : '—'}${detail}</td>
+  </tr>`;
+  }).join('');
 
   return `<div class="panel">
     <h2 class="with-sub">
@@ -1073,12 +1259,19 @@ function renderContent() {
   if (state.page === 'overview') {
     container.innerHTML = renderOverview();
     renderRateChart();
+    renderWeeklyChart();
     renderUsageChart();
     return;
   }
   if (state.page === 'accounts') { container.innerHTML = renderAccounts(); return; }
   if (state.page === 'models') { container.innerHTML = renderModels(); return; }
-  if (state.page === 'playground') { container.innerHTML = renderPlayground(); return; }
+  if (state.page === 'playground') {
+    container.innerHTML = renderPlayground();
+    // A silent refresh re-renders this page; restore the cards from state
+    // instead of wiping the conversation the user just ran.
+    renderChatColumn();
+    return;
+  }
   if (state.page === 'activity') { container.innerHTML = renderActivity(); return; }
   if (state.page === 'settings') { container.innerHTML = renderSettings(); }
 }
