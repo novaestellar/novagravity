@@ -399,6 +399,90 @@ body {
   margin-bottom: 16px;
 }
 
+.chart-wrap-tall {
+  height: 340px;
+}
+
+/* ---------- Request mix doughnut ---------- */
+
+.mix-layout {
+  display: grid;
+  grid-template-columns: minmax(220px, 320px) minmax(0, 1fr);
+  gap: 28px;
+  align-items: center;
+}
+
+.mix-chart-wrap {
+  position: relative;
+  width: 100%;
+  max-width: 320px;
+  aspect-ratio: 1 / 1;
+  margin: 0 auto;
+}
+
+.mix-centre {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  pointer-events: none;
+}
+
+.mix-centre b {
+  color: var(--text);
+  font-family: var(--display);
+  font-size: 26px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.mix-centre span {
+  color: var(--text-muted);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.mix-legend {
+  margin-top: 0;
+  border-top: 0;
+}
+
+/* The legend rows are wide enough to hold a name and a share on one line.
+   The global narrow-screen rule stacks them, which split "gemini flash 88%"
+   across two lines for no reason. */
+.mix-legend .quota-legend-row {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.mix-legend .quota-legend-reset {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.daily-chart-wrap {
+  position: relative;
+  width: 100%;
+  height: 260px;
+}
+
+@media (max-width: 900px) {
+  .mix-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+
+  .mix-chart-wrap {
+    max-width: 260px;
+  }
+}
+
 /* ---------- Unified quota overview ---------- */
 
 .quota-overview-grid {

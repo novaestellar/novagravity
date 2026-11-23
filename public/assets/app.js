@@ -8,7 +8,7 @@ const state = {
   settings: null,
   chat: [],
   loading: false,
-  charts: { rate: null, usage: null, weekly: null }
+  charts: { rate: null, usage: null, weekly: null, mix: null, daily: null }
 };
 
 const PAGE_IDS = ['overview', 'accounts', 'models', 'playground', 'activity', 'settings'];
@@ -55,8 +55,13 @@ const UI_TEXT = {
     rate_partial: 'The bars show remaining quota. Reset times are shown below each bar.',
     weekly_full: 'Weekly window is untouched in this snapshot (remaining, not usage).',
     weekly_gemini: 'Gemini weekly', weekly_third_party: 'Claude & GPT weekly',
-    usage_title: 'Model Check Usage Trend', usage_sub: 'Total requests and token activity initiated from this dashboard',
+    usage_title: 'Requests by Model', usage_sub: 'Real dashboard requests per model, most used first',
     usage_empty: 'No requests yet. Run a model check to populate this chart.',
+    mix_title: 'Request Mix by Model Family', mix_sub: 'Share of real dashboard requests per family',
+    mix_empty: 'No requests recorded yet.',
+    daily_title: 'Requests per Day', daily_sub: 'Successful and failed dashboard requests per day',
+    daily_empty: 'No daily history recorded yet.',
+    daily_ok: 'succeeded', daily_fail: 'failed', family_share: 'share',
     reset_in: 'resets in', reset_unknown: 'reset unknown',
     request_count: 'requests', token_count: 'tokens used', quota_notice: 'Note: Claude models share a unified Pro quota pool; Gemini CLI quota is tracked per model.',
     gateway_refresh: 'Sync Live Quotas', gateway_refreshed: 'Gateway data refreshed successfully',
@@ -132,8 +137,13 @@ const UI_TEXT = {
     notices_show: '展开公告', notices_hide: '收起公告',
     rate_all_full: '此快照中 Google 报告剩余 100%。这是剩余配额，不是用量。',
     rate_partial: '条形图显示剩余配额，重置时间列在下方。',
-    usage_title: '模型测试用量趋势', usage_sub: '从此面板发起的请求数及令牌活动趋势',
+    usage_title: '按模型的请求数', usage_sub: '面板真实请求数按模型排序，使用最多的在最上',
     usage_empty: '暂无请求。运行一次模型测试即可填充图表。',
+    mix_title: '按模型家族划分的请求构成', mix_sub: '面板真实请求在各家族中的占比',
+    mix_empty: '暂无请求记录。',
+    daily_title: '每日请求量', daily_sub: '每天成功与失败的面板请求数',
+    daily_empty: '暂无每日历史记录。',
+    daily_ok: '成功', daily_fail: '失败', family_share: '占比',
     reset_in: '重置倒计时', reset_unknown: '重置时间未知',
     request_count: '请求数', token_count: '已用令牌', quota_notice: '注意：Claude 模型共享一个统一 Pro 配额桶；Gemini CLI 配额按具体模型显示。',
     gateway_refresh: '同步实时配额', gateway_refreshed: '网关数据已成功刷新',
@@ -210,6 +220,8 @@ function toggleTheme() {
   updateThemeIcon();
   if (state.charts.rate || state.charts.weekly) renderQuotaCharts();
   if (state.charts.usage) renderUsageChart();
+  if (state.charts.mix) renderMixChart();
+  if (state.charts.daily) renderDailyChart();
 }
 
 function cycleLang() {
@@ -278,7 +290,10 @@ function updateKpis() {
   if (kpiAcc) kpiAcc.textContent = String(accounts.length);
   if (kpiMod) kpiMod.textContent = String(enabled.length);
   if (kpiQ) kpiQ.textContent = worst === null ? '—' : `${Math.round(worst * 100)}%`;
-  if (kpiReq) kpiReq.textContent = String(summary?.total ?? 0);
+  // The card says "today", so it must count today only. The previous value
+  // showed the lifetime total, which read as a much larger number than the
+  // activity log actually holds for a single day.
+  if (kpiReq) kpiReq.textContent = String(todayRequestCount(summary));
 
   const badge = document.getElementById('gatewayStatusBadge');
   if (badge) {
@@ -667,20 +682,29 @@ async function handleClearLogs() {
 
 /* ----------------------------- NovaMini Visual Charts ----------------------------- */
 
-// Draws the remaining percentage at the end of every horizontal quota bar.
-// The chart plugin API is the only way to label bar ends here; the bundled
-// build has no datalabels plugin.
+// Draws a value at the end of every horizontal bar. The chart plugin API is
+// the only way to label bar ends here; the bundled build has no datalabels
+// plugin.
+//
+// The label is opt-in per dataset: `dataset.valueLabel` must be set. Without
+// it the plugin stays silent, so a plain bar chart of request counts is never
+// annotated with a percentage it never had.
 const quotaValueLabels = {
   id: 'quotaValueLabels',
   afterDatasetsDraw(chart) {
     if (chart.config.type !== 'bar') return;
+    // Only horizontal bars have an end on the right; a vertical bar would
+    // put the label on top of the bar's centre.
+    if (chart.options?.indexAxis !== 'y') return;
     const { ctx } = chart;
     const dataset = chart.data.datasets[0];
-    if (!dataset) return;
+    if (!dataset || !dataset.valueLabel) return;
     const meta = chart.getDatasetMeta(0);
     if (!meta || meta.hidden) return;
     const styles = getComputedStyle(document.documentElement);
     const ink = styles.getPropertyValue('--text').trim() || '#251e30';
+    const prefix = dataset.valueLabel.prefix || '';
+    const suffix = dataset.valueLabel.suffix || '';
     ctx.save();
     ctx.font = '700 11px Nunito, sans-serif';
     ctx.textBaseline = 'middle';
@@ -692,7 +716,7 @@ const quotaValueLabels = {
       // The chart reserves right padding, so a full bar still has room for
       // its label outside the fill. Keeping the label out of the bar avoids
       // the low-contrast case where dark text sits on a saturated fill.
-      ctx.fillText(`${value}%`, bar.x + 7, bar.y);
+      ctx.fillText(`${prefix}${value}${suffix}`, bar.x + 7, bar.y);
     });
     ctx.restore();
   }
@@ -730,6 +754,21 @@ function rateAxisLabel(g) {
   const trimmed = base.replace(/\s*[·(]\s*gemini[\w.\-]*\s*\)?\s*$/i, '').trim();
   if (trimmed.length <= 28) return trimmed;
   return g.modelId || trimmed.slice(0, 27).trimEnd() + '…';
+}
+
+// Requests recorded for the current local day. The activity summary keeps a
+// per-day bucket, so this needs no extra request.
+function todayRequestCount(summary) {
+  const rows = summary?.byDay || [];
+  if (!rows.length) return 0;
+  const today = new Date();
+  const key = [
+    today.getFullYear(),
+    String(today.getMonth() + 1).padStart(2, '0'),
+    String(today.getDate()).padStart(2, '0')
+  ].join('-');
+  const row = rows.find((item) => item.day === key);
+  return row ? (row.ok || 0) + (row.fail || 0) : 0;
 }
 
 function renderQuotaCharts() {
@@ -804,6 +843,7 @@ function renderQuotaCharts() {
         datasets: [{
           label: axisTitle,
           data: data.map((item) => Math.round(Math.max(0, Math.min(1, item.remainingFraction ?? 0)) * 100)),
+          valueLabel: { suffix: '%' },
           fullLabels: data.map(label),
           resetTimes: data.map((item) => item.resetTime),
           backgroundColor: colors,
@@ -834,9 +874,12 @@ function renderQuotaCharts() {
       } else {
         // The name and the reset time sit on separate lines. Squeezing both
         // into one row broke long model names into single-character columns.
+        // The name and the percentage are already on the chart (axis label
+        // and bar end). The legend only adds the reset time, so it stays a
+        // single line per row instead of restating the bar.
         legend.innerHTML = data.map((item, index) => `
         <div class="quota-legend-row">
-          <span class="quota-legend-name"><i class="quota-legend-dot" style="--quota-dot:${colors[index]}"></i><b>${escapeHtml(label(item))}</b><em>${Math.round(Math.max(0, Math.min(1, item.remainingFraction ?? 0)) * 100)}%</em></span>
+          <span class="quota-legend-name"><i class="quota-legend-dot" style="--quota-dot:${colors[index]}"></i><b>${escapeHtml(label(item))}</b></span>
           <span class="quota-legend-reset" data-reset-time="${item.resetTime || ''}">${escapeHtml(resetText(item.resetTime))}</span>
         </div>`).join('');
       }
@@ -869,6 +912,187 @@ function renderQuotaCharts() {
   if (hint) hint.textContent = entries.length && entries.every(([, value]) => value.remainingFraction >= 0.999) ? t('weekly_full') : '';
 }
 
+// Doughnut of the request mix per model family. A pie would read as one
+// whole; a doughnut keeps the centre free for the total.
+function renderMixChart() {
+  const summary = state.activity?.summary;
+  const canvas = document.getElementById('mixChart');
+  if (!canvas) return;
+  const empty = document.getElementById('mixEmpty');
+  const legend = document.getElementById('mixLegend');
+  const counts = new Map();
+  for (const row of summary?.byModel || []) {
+    const family = modelFamilyOf(row.model);
+    counts.set(family, (counts.get(family) || 0) + row.count);
+  }
+  const slices = [...counts.entries()]
+    .map(([family, count]) => ({ family, count }))
+    .sort((a, b) => b.count - a.count);
+  const total = slices.reduce((sum, slice) => sum + slice.count, 0);
+  if (!total) {
+    if (state.charts.mix) { state.charts.mix.destroy(); state.charts.mix = null; }
+    canvas.parentElement.hidden = true;
+    if (empty) empty.hidden = false;
+    if (legend) legend.innerHTML = '';
+    return;
+  }
+  canvas.parentElement.hidden = false;
+  if (empty) empty.hidden = true;
+  if (state.charts.mix) state.charts.mix.destroy();
+  const styles = getComputedStyle(document.documentElement);
+  const ink = styles.getPropertyValue('--text-muted').trim() || '#77707f';
+  const surface = styles.getPropertyValue('--card').trim() || '#1f1a29';
+  const palette = mixPalette();
+  state.charts.mix = new Chart(canvas, {
+    type: 'doughnut',
+    data: {
+      labels: slices.map((slice) => slice.family),
+      datasets: [{
+        data: slices.map((slice) => slice.count),
+        backgroundColor: slices.map((_, index) => palette[index % palette.length]),
+        borderColor: surface,
+        borderWidth: 2,
+        hoverOffset: 6
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      cutout: '62%',
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          displayColors: false,
+          callbacks: {
+            label: (ctx) => `${ctx.label}: ${ctx.parsed} (${Math.round((ctx.parsed / total) * 100)}%)`
+          }
+        }
+      }
+    }
+  });
+  if (legend) {
+    legend.innerHTML = slices.map((slice, index) => {
+      const percent = Math.round((slice.count / total) * 100);
+      return `
+        <div class="quota-legend-row">
+          <span class="quota-legend-name"><i class="quota-legend-dot" style="--quota-dot:${palette[index % palette.length]}"></i><b>${escapeHtml(slice.family)}</b><em>${percent}%</em></span>
+          <span class="quota-legend-reset">${slice.count}</span>
+        </div>`;
+    }).join('');
+  }
+  const centre = document.getElementById('mixTotal');
+  if (centre) centre.textContent = total.toLocaleString();
+}
+
+// Stacked columns per day: succeeded on top of failed. A single line of
+// totals hid the failure spikes that make a day worth looking at.
+function renderDailyChart() {
+  const summary = state.activity?.summary;
+  const canvas = document.getElementById('dailyChart');
+  if (!canvas) return;
+  const empty = document.getElementById('dailyEmpty');
+  const rows = summary?.byDay || [];
+  if (!rows.length) {
+    if (state.charts.daily) { state.charts.daily.destroy(); state.charts.daily = null; }
+    canvas.parentElement.hidden = true;
+    if (empty) empty.hidden = false;
+    return;
+  }
+  canvas.parentElement.hidden = false;
+  if (empty) empty.hidden = true;
+  if (state.charts.daily) state.charts.daily.destroy();
+  // Days without requests are still days. Leaving them out made the gap
+  // between two active days look like a single tall bar, so the calendar
+  // range is filled with zero-height days.
+  const days = fillDayRange(rows);
+  const styles = getComputedStyle(document.documentElement);
+  const ink = styles.getPropertyValue('--text-muted').trim() || '#77707f';
+  const ok = styles.getPropertyValue('--ok').trim() || '#3e8e6c';
+  const fail = styles.getPropertyValue('--fail').trim() || '#ff9a87';
+  state.charts.daily = new Chart(canvas, {
+    type: 'bar',
+    data: {
+      labels: days.map((row) => row.day),
+      datasets: [
+        { label: t('daily_ok'), data: days.map((row) => row.ok), backgroundColor: ok, borderRadius: 4, borderSkipped: false, maxBarThickness: 34, stack: 'requests' },
+        { label: t('daily_fail'), data: days.map((row) => row.fail), backgroundColor: fail, borderRadius: 4, borderSkipped: false, maxBarThickness: 34, stack: 'requests' }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      scales: {
+        x: {
+          stacked: true,
+          grid: { display: false },
+          border: { display: false },
+          // A filled day range can hold a fortnight of labels, which collide
+          // on a phone. Dropping the year keeps the tick readable.
+          ticks: {
+            color: ink,
+            font: { size: 10 },
+            autoSkip: true,
+            maxRotation: 0,
+            callback: (value) => {
+              const day = days[value]?.day || '';
+              return day.length === 10 ? day.slice(5) : day;
+            }
+          }
+        },
+        y: { stacked: true, beginAtZero: true, grid: { color: 'rgba(128,128,128,0.12)' }, border: { display: false }, ticks: { color: ink, precision: 0, font: { size: 10 } } }
+      },
+      plugins: {
+        legend: { display: true, position: 'bottom', labels: { color: ink, boxWidth: 10, boxHeight: 10, usePointStyle: true, pointStyle: 'rectRounded', padding: 14, font: { size: 11 } } },
+        tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}: ${ctx.parsed.y}` } }
+      }
+    }
+  });
+}
+
+// Fills the gap between the first and last recorded day so the daily chart
+// keeps an even day-per-slot spacing.
+function fillDayRange(rows) {
+  if (!rows.length) return [];
+  const byDay = new Map(rows.map((row) => [row.day, row]));
+  const start = new Date(`${rows[0].day}T00:00:00`);
+  const end = new Date(`${rows[rows.length - 1].day}T00:00:00`);
+  const out = [];
+  for (const cursor = new Date(start); cursor <= end; cursor.setDate(cursor.getDate() + 1)) {
+    const key = [
+      cursor.getFullYear(),
+      String(cursor.getMonth() + 1).padStart(2, '0'),
+      String(cursor.getDate()).padStart(2, '0')
+    ].join('-');
+    out.push(byDay.get(key) || { day: key, ok: 0, fail: 0 });
+  }
+  return out;
+}
+
+// Maps a routed model id onto the family bucket the quota panel already
+// uses, so the request mix and the quota breakdown talk about the same
+// families.
+function modelFamilyOf(modelId) {
+  const id = String(modelId || '').toLowerCase();
+  if (id.startsWith('claude')) return 'claude';
+  if (id.includes('gemini-2.5-pro')) return 'gemini pro';
+  if (id.startsWith('gemini')) return 'gemini flash';
+  if (id.startsWith('gpt')) return 'gpt';
+  return 'other';
+}
+
+// Distinct, evenly spaced hues for the request-mix doughnut. They are
+// derived from the product palette rather than a default chart rainbow.
+function mixPalette() {
+  const styles = getComputedStyle(document.documentElement);
+  const primary = styles.getPropertyValue('--primary').trim() || '#6c4dbb';
+  const accent = styles.getPropertyValue('--accent-foreground').trim() || '#c9aef7';
+  const ok = styles.getPropertyValue('--ok').trim() || '#3e8e6c';
+  const warn = styles.getPropertyValue('--warn').trim() || '#c99a3a';
+  const fail = styles.getPropertyValue('--fail').trim() || '#ff9a87';
+  const info = styles.getPropertyValue('--text-muted').trim() || '#9e94b5';
+  return [primary, accent, ok, warn, fail, info];
+}
+
 function renderUsageChart() {
   const summary = state.activity?.summary;
   const canvas = document.getElementById('usageChart');
@@ -888,41 +1112,45 @@ function renderUsageChart() {
   const styles = getComputedStyle(document.documentElement);
   const ink = styles.getPropertyValue('--text-muted').trim() || '#77707f';
 
-  // Area Chart with smooth gradient fill
-  const ctx = canvas.getContext('2d');
-  const gradient = ctx.createLinearGradient(0, 0, 0, 240);
-  gradient.addColorStop(0, 'rgba(139, 106, 216, 0.42)');
-  gradient.addColorStop(1, 'rgba(139, 106, 216, 0.02)');
-
-  const labels = summary.byModel.map((r) => r.model);
-  const data = summary.byModel.map((r) => r.count);
+  // The old line chart was one flat curve over model ids, so it carried no
+  // shape worth reading. A ranked horizontal bar of requests per model
+  // answers the real question: which models are actually used.
+  const labels = summary.byModel.map((row) => row.model);
+  const data = summary.byModel.map((row) => row.count);
+  const primary = styles.getPropertyValue('--primary').trim() || '#6c4dbb';
+  const accent = styles.getPropertyValue('--accent-foreground').trim() || '#c9aef7';
 
   state.charts.usage = new Chart(canvas, {
-    type: 'line',
+    type: 'bar',
     data: {
       labels,
       datasets: [{
         label: t('request_count'),
         data,
-        borderColor: '#8b6ad8',
-        backgroundColor: gradient,
-        borderWidth: 2.5,
-        tension: 0.38,
-        fill: true,
-        pointBackgroundColor: '#8b6ad8',
-        pointBorderColor: '#ffffff',
-        pointRadius: 4,
-        pointHoverRadius: 6
+        valueLabel: { suffix: '' },
+        backgroundColor: data.map((_, index) => (index === 0 ? primary : accent)),
+        hoverBackgroundColor: primary,
+        borderRadius: 4,
+        borderSkipped: false,
+        barThickness: 12,
+        maxBarThickness: 16,
+        categoryPercentage: 0.78,
+        barPercentage: 0.84
       }]
     },
     options: {
+      indexAxis: 'y',
       responsive: true,
       maintainAspectRatio: false,
+      layout: { padding: { right: 44 } },
       scales: {
-        x: { grid: { display: false }, ticks: { color: ink, maxRotation: 35, minRotation: 0, autoSkip: false } },
-        y: { beginAtZero: true, grid: { color: 'rgba(128,128,128,0.12)' }, ticks: { color: ink, precision: 0 } }
+        x: { beginAtZero: true, grid: { color: 'rgba(128,128,128,0.12)' }, border: { display: false }, ticks: { color: ink, precision: 0, font: { size: 10 } } },
+        y: { grid: { display: false }, border: { display: false }, ticks: { color: ink, autoSkip: false, padding: 6, font: { size: 10 } } }
       },
-      plugins: { legend: { display: false } }
+      plugins: {
+        legend: { display: false },
+        tooltip: { displayColors: false, callbacks: { label: (ctx) => `${ctx.parsed.x} ${t('request_count')}` } }
+      }
     }
   });
 
@@ -1065,9 +1293,27 @@ function renderOverview() {
       </div>
     </div>
     <div class="panel">
+      <h2>${t('mix_title')}</h2>
+      <p class="muted small" style="margin-bottom:16px">${t('mix_sub')}</p>
+      <div class="mix-layout">
+        <div class="mix-chart-wrap">
+          <canvas id="mixChart"></canvas>
+          <div class="mix-centre"><b id="mixTotal">0</b><span>${t('request_count')}</span></div>
+        </div>
+        <div id="mixLegend" class="quota-legend mix-legend"></div>
+      </div>
+      <p id="mixEmpty" class="muted small" hidden>${t('mix_empty')}</p>
+    </div>
+    <div class="panel">
+      <h2>${t('daily_title')}</h2>
+      <p class="muted small" style="margin-bottom:16px">${t('daily_sub')}</p>
+      <div class="daily-chart-wrap"><canvas id="dailyChart"></canvas></div>
+      <p id="dailyEmpty" class="muted small" hidden>${t('daily_empty')}</p>
+    </div>
+    <div class="panel">
       <h2>${t('usage_title')}</h2>
       <p class="muted small" style="margin-bottom:12px">${t('usage_sub')}</p>
-      <div class="chart-wrap"><canvas id="usageChart"></canvas></div>
+      <div class="chart-wrap chart-wrap-tall"><canvas id="usageChart"></canvas></div>
       <p id="usageEmpty" class="muted" hidden>${t('usage_empty')}</p>
       <div class="usage-stats">
         <div><span class="muted small">${t('request_count')}</span><b>${state.activity?.summary?.total ?? 0}</b></div>
@@ -1338,12 +1584,15 @@ function renderContent() {
 
   if (state.page === 'overview') {
     container.innerHTML = renderOverview();
-    // The quota canvases are re-created by the innerHTML swap, so the old
-    // Chart instances point at detached nodes. Drop them and draw again.
-    if (state.charts.rate) { state.charts.rate.destroy(); state.charts.rate = null; }
-    if (state.charts.weekly) { state.charts.weekly.destroy(); state.charts.weekly = null; }
+    // The canvases are re-created by the innerHTML swap, so the old Chart
+    // instances point at detached nodes. Drop them and draw again.
+    for (const key of ['rate', 'weekly', 'usage', 'mix', 'daily']) {
+      if (state.charts[key]) { state.charts[key].destroy(); state.charts[key] = null; }
+    }
     renderQuotaCharts();
     renderUsageChart();
+    renderMixChart();
+    renderDailyChart();
     return;
   }
   if (state.page === 'accounts') { container.innerHTML = renderAccounts(); return; }
