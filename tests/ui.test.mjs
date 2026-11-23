@@ -44,25 +44,20 @@ test('overview_charts_show_rate_limit_and_usage_not_flat_quota', async () => {
   assert.ok(js.includes('rateChart'));
   assert.ok(js.includes('usageChart'));
   assert.ok(js.includes('quotaGroups'));
+  assert.ok(js.includes('weeklyQuota'));
   assert.ok(js.includes('usage_empty'));
 });
 
-test('overview_separates_5h_rate_limit_weekly_quota_and_quota_detail_cards', async () => {
+test('overview_combines_quota_windows_and_model_details_in_one_meter_panel', async () => {
   const js = await fs.readFile('public/assets/app.js', 'utf-8');
-  // Three distinct cards, each with its own container and own data source.
-  assert.ok(js.includes("id=\"rateChart\""), 'missing 5-hour rate chart');
-  assert.ok(js.includes("id=\"weeklyChart\""), 'missing weekly quota chart');
-  assert.ok(js.includes('weeklyQuota'), 'weekly chart must read the weekly snapshot');
-  assert.ok(js.includes('quota_detail_title'), 'missing quota detail card');
-  assert.equal(js.includes('class="grid-2"'), false, 'cards must stack, not sit side by side');
-  assert.ok(js.includes('function renderWeeklyChart'), 'missing weekly chart renderer');
-});
-
-test('weekly_chart_keeps_its_canvas_across_refreshes', async () => {
-  const js = await fs.readFile('public/assets/app.js', 'utf-8');
-  assert.ok(js.includes("id=\"weeklyEmpty\""), 'weekly empty state must be a sibling, not a replacement');
-  assert.equal(js.includes("canvas.replaceWith("), false, 'replacing the canvas loses the chart on later refreshes');
-  assert.ok(js.includes('state.charts.weekly'), 'weekly chart instance must be tracked');
+  assert.ok(js.includes('data-quota-panel="1"'), 'missing unified quota panel');
+  assert.ok(js.includes('data-quota-model-list="1"'), 'missing per-model quota list');
+  assert.ok(js.includes('id="rateChart"'), 'the 5-hour quota needs a chart');
+  assert.ok(js.includes('id="weeklyChart"'), 'the weekly quota needs a chart');
+  assert.ok(js.includes('renderQuotaCharts'), 'quota charts must be drawn from one renderer');
+  assert.equal(js.includes("<h2>${t('weekly_title')}</h2>"), false, 'weekly quota must stay inside the unified panel');
+  assert.equal(js.includes("<h2>${t('quota_detail_title')}</h2>"), false, 'separate quota details card is removed');
+  assert.equal(js.includes("<h2>${t('accounts_summary')}</h2>"), false, 'pool summary stays on Accounts');
 });
 
 test('notices_are_collapsed_into_an_accordion', async () => {

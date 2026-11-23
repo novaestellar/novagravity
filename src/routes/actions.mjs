@@ -24,6 +24,7 @@ import {
   markAccountProbeResult
 } from '../data/antigravity.mjs';
 import { appendActivity, readActivity, summarizeActivity, clearActivity } from '../data/activity.mjs';
+import { configureQuotaRefresh, refreshQuotaForActiveAccount } from './quota-refresh.mjs';
 import {
   getNineRouterStatus,
   injectNineRouter,
@@ -36,7 +37,6 @@ const VAULT_FILE = path.join(CONFIG_DIR, 'antigravity-accounts.json');
 const PLUGIN_CONFIG_FILE = path.join(CONFIG_DIR, 'antigravity.json');
 const MODELS_CACHE = path.resolve('src/data/models-cache.json');
 const SETTINGS_FILE = path.resolve('src/data/settings.json');
-
 async function readPluginConfig() {
   try {
     return await readJsonFile(PLUGIN_CONFIG_FILE);
@@ -339,6 +339,7 @@ export async function refreshQuotaNow() {
 
 export function startQuotaAutoRefresh({ intervalMs = QUOTA_REFRESH_INTERVAL_MS } = {}) {
   if (quotaRefreshTimer) return quotaRefreshTimer;
+  configureQuotaRefresh(refreshQuotaNow);
   const tick = () => { void refreshQuotaNow(); };
   // Correct a stale cache shortly after boot instead of waiting a full interval.
   const warmup = setTimeout(tick, 30_000);
@@ -347,7 +348,6 @@ export function startQuotaAutoRefresh({ intervalMs = QUOTA_REFRESH_INTERVAL_MS }
   quotaRefreshTimer.unref?.();
   return quotaRefreshTimer;
 }
-
 
 /* ------------------------------- OAuth ------------------------------- */
 
@@ -664,7 +664,18 @@ export async function handleAction(req, res) {
         if (found >= 0) vault.activeIndex = found;
       }
       await writeVault(vault);
-      json(res, 200, { ok: true, activeIndex: vault.activeIndex, email: vault.accounts[vault.activeIndex]?.email });
+      // Quota bars read only the active account. Refresh immediately so the
+      // overview cannot keep showing the previous account's snapshot. Failures
+      // here must not fail the account switch itself.
+      let quota = null;
+      try {
+        const result = await refreshQuotaForActiveAccount();
+        if (result?.ok) quota = { account: result.snapshot.account, generatedAt: result.snapshot.generatedAt };
+        else if (result?.error) quota = { error: result.error };
+      } catch (err) {
+        quota = { error: String(err?.message || err).slice(0, 300) };
+      }
+      json(res, 200, { ok: true, activeIndex: vault.activeIndex, email: vault.accounts[vault.activeIndex]?.email, quota });
       return;
     }
 

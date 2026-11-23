@@ -133,6 +133,10 @@ async function readModels(cacheFile) {
         quotaSource: parsed.quotaSource || null,
         quotaWarnings: Array.isArray(parsed.quotaWarnings) ? parsed.quotaWarnings : [],
         generatedAt: parsed.generatedAt || null,
+        // Whose quota the snapshot describes. buildQuotaSnapshot reads the
+        // active account only, so the UI must say which account a chart is for.
+        account: parsed.account || null,
+        projectId: parsed.projectId || null,
         source: 'live'
       };
     }
@@ -145,10 +149,12 @@ async function readModels(cacheFile) {
       quotaSource: null,
       quotaWarnings: [],
       generatedAt: null,
+      account: null,
+      projectId: null,
       source: 'snapshot'
     };
   } catch {
-    return { models: [], quotaGroups: [], notices: [], quotaSource: null, quotaWarnings: [], generatedAt: null, source: 'none' };
+    return { models: [], quotaGroups: [], notices: [], quotaSource: null, quotaWarnings: [], generatedAt: null, account: null, projectId: null, source: 'none' };
   }
 }
 

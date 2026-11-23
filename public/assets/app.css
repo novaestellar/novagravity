@@ -399,6 +399,159 @@ body {
   margin-bottom: 16px;
 }
 
+/* ---------- Unified quota overview ---------- */
+
+.quota-overview-grid {
+  display: grid;
+  grid-template-columns: minmax(240px, 0.62fr) minmax(0, 1.75fr);
+  gap: 28px;
+  align-items: start;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+
+.quota-section {
+  min-width: 0;
+}
+
+.quota-section h3 {
+  color: var(--text);
+  font-family: var(--display);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.quota-section-sub {
+  margin-top: 4px;
+  margin-bottom: 14px;
+}
+
+.quota-chart-wrap {
+  position: relative;
+  width: 100%;
+  height: 340px;
+}
+
+.quota-chart-wrap-sm {
+  height: 148px;
+}
+
+.quota-legend {
+  display: flex;
+  flex-direction: column;
+  margin-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.quota-legend-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 7px 2px;
+  border-bottom: 1px solid var(--border);
+}
+
+.quota-legend-row:last-child {
+  border-bottom: 0;
+}
+
+.quota-legend-summary {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.quota-legend-name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+.quota-legend-name b {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 600;
+  /* Break on word boundaries only. `anywhere` collapsed names like
+     "Gemini Models" into one-character columns. */
+  overflow-wrap: break-word;
+}
+
+.quota-legend-name em {
+  flex: none;
+  font-style: normal;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.quota-legend-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--quota-dot, var(--primary));
+}
+
+.quota-legend-reset {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* The weekly panel is narrow, so its entries stack the reset time under the
+   name instead of squeezing both onto one line. */
+.quota-section-weekly .quota-legend-row {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.quota-section-weekly .quota-legend-name {
+  width: 100%;
+}
+
+.quota-section-weekly .quota-legend-reset {
+  text-align: left;
+  white-space: normal;
+}
+
+.quota-note,
+.quota-hint {
+  margin-top: 12px;
+}
+
+@media (max-width: 900px) {
+  .quota-overview-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+  }
+
+  .quota-chart-wrap {
+    height: 300px;
+  }
+}
+
+@media (max-width: 600px) {
+  .quota-chart-wrap {
+    height: 260px;
+  }
+
+  .quota-legend-row {
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .quota-legend-reset {
+    text-align: left;
+  }
+}
 /* ---------- Tables ---------- */
 
 .table-scroll {
