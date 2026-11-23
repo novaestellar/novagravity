@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { readJsonFile } from './json-io.mjs';
 
 function activityFile() {
   const override = process.env.NOVAGRAVITY_ACTIVITY_FILE;
@@ -20,8 +21,7 @@ let writeQueue = Promise.resolve();
 
 export async function readActivity(limit = 100) {
   try {
-    const raw = await fs.readFile(FILE, 'utf-8');
-    const parsed = JSON.parse(raw);
+    const parsed = await readJsonFile(FILE);
     const entries = Array.isArray(parsed) ? parsed : parsed?.entries || [];
     return entries.slice(-limit).reverse();
   } catch {
@@ -87,8 +87,7 @@ export function appendActivity(entry) {
   writeQueue = writeQueue.then(async () => {
     let entries = [];
     try {
-      const raw = await fs.readFile(FILE, 'utf-8');
-      const parsed = JSON.parse(raw);
+      const parsed = await readJsonFile(FILE);
       entries = Array.isArray(parsed) ? parsed : parsed?.entries || [];
     } catch {
       entries = [];

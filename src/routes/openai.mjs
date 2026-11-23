@@ -17,6 +17,7 @@ import {
   accountIdentity
 } from '../data/antigravity.mjs';
 import { appendActivity } from '../data/activity.mjs';
+import { readJsonFile } from '../data/json-io.mjs';
 import { convertOpenAIChatRequest, convertGeminiResponse, parseGeminiStreamEvent, mapGeminiFinishReason } from './openai-conversion.mjs';
 
 // OpenAI-compatible clients abort an outbound fetch when response headers never
@@ -235,8 +236,7 @@ const CONFIG_DIR = path.join(process.env.USERPROFILE || process.env.HOME, '.conf
 const VAULT_FILE = path.join(CONFIG_DIR, 'antigravity-accounts.json');
 
 async function readVault() {
-  const raw = await fs.readFile(VAULT_FILE, 'utf-8');
-  return JSON.parse(raw);
+  return readJsonFile(VAULT_FILE);
 }
 
 async function writeVault(vault) {
@@ -260,8 +260,7 @@ export async function handleOpenAIModels(req, res) {
     const modelsFile = path.resolve('src/data/models-cache.json');
     let cache;
     try {
-      const raw = await fs.readFile(modelsFile, 'utf-8');
-      cache = JSON.parse(raw);
+      cache = await readJsonFile(modelsFile);
     } catch {
       // models-cache.json is a runtime artifact and is deliberately untracked.
       // A fresh clone has no cache until someone refreshes the catalog, so an

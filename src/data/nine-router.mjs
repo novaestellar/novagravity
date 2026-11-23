@@ -4,10 +4,12 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import os from 'node:os';
 
-const NINEROUTER_BASE = 'http://127.0.0.1:20128';
+// Overridable so inject/remove/test can be exercised against a stub instead of
+// mutating the operator's real 9Router installation.
+const NINEROUTER_BASE = process.env.NOVAGRAVITY_9ROUTER_BASE || 'http://127.0.0.1:20128';
 const NODE_NAME = 'novagravity';
 const NODE_PREFIX = 'grav';
-const LOCAL_V1_BASE = 'http://127.0.0.1:7155/v1';
+const LOCAL_V1_BASE = process.env.NOVAGRAVITY_LOCAL_V1_BASE || 'http://127.0.0.1:7155/v1';
 
 function getAppDataDir() {
   return process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');

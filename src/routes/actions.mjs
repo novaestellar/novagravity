@@ -3,6 +3,7 @@ import http from 'node:http';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import { parseJsonText, readJsonFile } from '../data/json-io.mjs';
 import {
   pluginBridge,
   getAccessToken,
@@ -15,6 +16,7 @@ import {
   buildQuotaGroups,
   collectNotices,
   requestChat,
+  normalizeGeneration,
   activeAccount,
   removeAccountFromVault,
   gatewayPost,
@@ -37,8 +39,7 @@ const SETTINGS_FILE = path.resolve('src/data/settings.json');
 
 async function readPluginConfig() {
   try {
-    const raw = await fs.readFile(PLUGIN_CONFIG_FILE, 'utf-8');
-    return JSON.parse(raw);
+    return await readJsonFile(PLUGIN_CONFIG_FILE);
   } catch {
     return {
       account_selection_strategy: 'hybrid',
@@ -56,8 +57,7 @@ async function writePluginConfig(cfg) {
 
 async function readSettings() {
   try {
-    const raw = await fs.readFile(SETTINGS_FILE, 'utf-8');
-    return JSON.parse(raw);
+    return await readJsonFile(SETTINGS_FILE);
   } catch {
     return {
       defaultModel: 'gemini-3.8-flash-high',
@@ -71,6 +71,20 @@ async function readSettings() {
 
 async function writeSettings(settings) {
   await fs.writeFile(SETTINGS_FILE, JSON.stringify(settings, null, 2), 'utf-8');
+}
+
+/**
+ * Apply the saved Settings to a Playground request: an explicit value in the
+ * request wins, otherwise the saved value is used, otherwise the shipped
+ * default. Returns the exact generation config sent upstream.
+ */
+export function resolveChatOptions(settings = {}, body = {}) {
+  const model = String(body.model || settings.defaultModel || 'gemini-3.8-flash-high');
+  const generation = normalizeGeneration({
+    temperature: typeof body.temperature === 'number' ? body.temperature : settings.temperature,
+    maxOutputTokens: Number.isFinite(body.maxOutputTokens) ? body.maxOutputTokens : settings.maxOutputTokens
+  });
+  return { model, ...generation };
 }
 
 /* ----------------------------- helpers ----------------------------- */
@@ -96,8 +110,7 @@ function readBody(req, limit = 200_000) {
 }
 
 async function readVault() {
-  const raw = await fs.readFile(VAULT_FILE, 'utf-8');
-  return JSON.parse(raw);
+  return readJsonFile(VAULT_FILE);
 }
 
 async function writeVault(vault) {
@@ -676,7 +689,7 @@ export async function handleAction(req, res) {
       const raw = await readBody(req);
       const body = JSON.parse(raw || '{}');
       const vaultRaw = await fs.readFile(VAULT_FILE, 'utf-8');
-      const vault = JSON.parse(vaultRaw);
+      const vault = parseJsonText(vaultRaw);
       const removed = removeAccountFromVault(vault, { email: body.email || null, id: body.id || null });
       if (!removed) {
         json(res, 404, { error: 'Account not found in vault.' });
@@ -820,7 +833,8 @@ export async function handleAction(req, res) {
         body = {};
       }
 
-      const model = String(body.model || 'gemini-3.8-flash-high');
+      const settings = await readSettings();
+      const { model, temperature, maxOutputTokens } = resolveChatOptions(settings, body);
       const prompt = String(body.prompt || 'Balas satu kata: OK');
       const startedAt = Date.now();
 
@@ -830,7 +844,9 @@ export async function handleAction(req, res) {
           accessToken,
           projectId: account.projectId,
           model,
-          prompt
+          prompt,
+          temperature,
+          maxOutputTokens
         });
         await appendActivity({
           kind: 'chat',
@@ -847,6 +863,7 @@ export async function handleAction(req, res) {
         json(res, 200, {
           ...result,
           model,
+          generation: { temperature, maxOutputTokens },
           account: account.email || null,
           totalMs: Date.now() - startedAt
         });

@@ -544,9 +544,15 @@ function renderChatColumn() {
     const badge = pending
       ? `<span class="badge badge-soft">${t('chat_running')}</span>`
       : `<span class="badge ${card.ok ? 'badge-ok' : 'badge-fail'}">${card.ok ? t('ok') : t('fail')}</span>`;
-    const meta = card.ok
-      ? `${t('latency')}: ${card.ms ?? '—'} ms${card.usage ? ` · ${t('tokens')}: ${card.usage.promptTokenCount ?? '—'} → ${card.usage.candidatesTokenCount ?? '—'}` : ''}`
-      : '';
+    const metaParts = [];
+    if (card.ok) metaParts.push(`${t('latency')}: ${card.ms ?? '—'} ms`);
+    if (card.ok && card.usage) {
+      metaParts.push(`${t('tokens')}: ${card.usage.promptTokenCount ?? '—'} → ${card.usage.candidatesTokenCount ?? '—'}`);
+    }
+    if (card.generation) {
+      metaParts.push(`temp ${card.generation.temperature} · max ${card.generation.maxOutputTokens}`);
+    }
+    const meta = metaParts.join(' · ');
     return `
       <article class="chat-card" data-model="${escapeHtml(card.model)}">
         <div class="chat-card-head">
@@ -585,7 +591,12 @@ async function runCheck() {
   const data = await getJson('/api/action/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model, prompt })
+    body: JSON.stringify({
+      model,
+      prompt,
+      temperature: state.settings?.temperature,
+      maxOutputTokens: state.settings?.maxOutputTokens
+    })
   });
 
   button.disabled = false;
@@ -595,6 +606,7 @@ async function runCheck() {
   card.error = data.ok ? null : (data.error || t('no_response'));
   card.ms = data.ms ?? null;
   card.usage = data.usage || null;
+  card.generation = data.generation || null;
   renderChatColumn();
   await loadAll({ silent: true });
 }
@@ -1071,6 +1083,10 @@ function renderModels() {
 function renderPlayground() {
   const allModels = state.status?.models || [];
   const models = allModels.filter((m) => !m.disabled);
+  const defaultModel = state.settings?.defaultModel;
+  const modelOptions = models
+    .map((m) => `<option value="${escapeHtml(m.id)}"${m.id === defaultModel ? ' selected' : ''}>${escapeHtml(m.displayName)} (${escapeHtml(m.id)})</option>`)
+    .join('');
   return `
     ${requestBanner()}
     <div class="panel">
@@ -1081,7 +1097,7 @@ function renderPlayground() {
       <div class="notice-panel-inline">${t('quota_warning')}</div>
       <div class="form-col">
         <label for="pgModel">${t('target_model')}</label>
-        <select id="pgModel">${models.map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.displayName)} (${escapeHtml(m.id)})</option>`).join('')}</select>
+        <select id="pgModel">${modelOptions}</select>
         <label for="pgPrompt">${t('prompt')}</label>
         <textarea id="pgPrompt" rows="3">Reply with one word: OK</textarea>
         <label class="check"><input type="checkbox" id="pgConsent"> ${t('consent')}</label>

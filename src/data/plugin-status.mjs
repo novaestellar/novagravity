@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import { readJsonFile } from './json-io.mjs';
 
 const SECRET_PATTERNS = [
   /token/i,
@@ -121,8 +122,7 @@ function aggregateQuota(models) {
 
 async function readModels(cacheFile) {
   try {
-    const raw = await fs.readFile(cacheFile, 'utf-8');
-    const parsed = JSON.parse(raw);
+    const parsed = await readJsonFile(cacheFile);
 
     if (Array.isArray(parsed?.models)) {
       return {
@@ -172,8 +172,7 @@ export async function readPluginStatus({ configDir, modelsCache } = {}) {
   const modelInfo = await readModels(cacheFile);
 
   try {
-    const raw = await fs.readFile(accountsFile, 'utf-8');
-    const parsed = JSON.parse(raw);
+    const parsed = await readJsonFile(accountsFile);
 
     const accounts = Array.isArray(parsed.accounts)
       ? parsed.accounts.map((acc) => {

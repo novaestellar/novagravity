@@ -532,9 +532,23 @@ export function extractJsonText(raw) {
   };
 }
 
+export const CHAT_GENERATION_DEFAULTS = Object.freeze({ temperature: 0.4, maxOutputTokens: 2048 });
+
+/** Keep generation values inside the range the gateway accepts. */
+export function normalizeGeneration({ temperature, maxOutputTokens } = {}) {
+  const temp = Number.isFinite(temperature)
+    ? Math.min(Math.max(temperature, 0), 2)
+    : CHAT_GENERATION_DEFAULTS.temperature;
+  const max = Number.isFinite(maxOutputTokens)
+    ? Math.min(Math.max(Math.floor(maxOutputTokens), 1), 65536)
+    : CHAT_GENERATION_DEFAULTS.maxOutputTokens;
+  return { temperature: temp, maxOutputTokens: max };
+}
+
 /** One live generation attempt against the official Cloud Code gateway. */
-export async function requestChat({ accessToken, projectId, model, prompt, signal }) {
+export async function requestChat({ accessToken, projectId, model, prompt, signal, temperature, maxOutputTokens }) {
   const startedAt = Date.now();
+  const generationConfig = normalizeGeneration({ temperature, maxOutputTokens });
   const response = await gatewayPost({
     accessToken,
     pathName: '/v1internal:streamGenerateContent?alt=sse',
@@ -547,7 +561,7 @@ export async function requestChat({ accessToken, projectId, model, prompt, signa
       request: {
         sessionId: `ng-chat-${crypto.randomUUID().slice(0, 12)}`,
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.4, maxOutputTokens: 2048 }
+        generationConfig
       }
     },
     signal
