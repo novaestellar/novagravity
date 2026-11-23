@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 
 const appJs = await fs.readFile('public/assets/app.js', 'utf8');
 const appCss = await fs.readFile('public/assets/app.css', 'utf8');
+const indexHtml = await fs.readFile('public/index.html', 'utf8');
 
 const overviewStart = appJs.indexOf('function renderOverview()');
 const overviewEnd = appJs.indexOf('\nfunction renderAccounts()', overviewStart);
@@ -94,4 +95,11 @@ test('mix_legend_stays_on_one_line_on_narrow_screens', () => {
 test('daily_chart_has_its_own_wrap_with_a_fixed_height', () => {
   assert.match(appCss, /\.daily-chart-wrap\s*\{[^}]*position:\s*relative/s);
   assert.match(appCss, /\.mix-chart-wrap\s*\{[^}]*aspect-ratio:\s*1 \/ 1/s);
+});
+
+test('the_stylesheet_is_cache_busted_like_the_script', () => {
+  // A stale stylesheet keeps the old chart layout while the script is fresh.
+  // That mismatch is what made earlier rounds look unchanged in the browser.
+  assert.match(indexHtml, /assets\/app\.css\?v=[^"']+/, 'the stylesheet needs a version query');
+  assert.match(indexHtml, /assets\/app\.js\?v=[^"']+/, 'the script needs a version query');
 });
