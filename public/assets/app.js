@@ -1093,6 +1093,14 @@ function mixPalette() {
   return [primary, accent, ok, warn, fail, info];
 }
 
+// The ranking card is a third of the page wide, so the axis label column
+// is short. The model id is kept whole (a trimmed id hides which model a
+// bar belongs to) and the tick font shrinks instead; the full id also stays
+// in the tooltip.
+function usageAxisLabel(modelId) {
+  return String(modelId || '');
+}
+
 function renderUsageChart() {
   const summary = state.activity?.summary;
   const canvas = document.getElementById('usageChart');
@@ -1115,7 +1123,11 @@ function renderUsageChart() {
   // The old line chart was one flat curve over model ids, so it carried no
   // shape worth reading. A ranked horizontal bar of requests per model
   // answers the real question: which models are actually used.
-  const labels = summary.byModel.map((row) => row.model);
+  // The chart now lives in a third-width card, so a full model id no longer
+  // fits the label column. The id is trimmed for the axis and kept whole in
+  // the tooltip.
+  const labels = summary.byModel.map((row) => usageAxisLabel(row.model));
+  const fullLabels = summary.byModel.map((row) => row.model);
   const data = summary.byModel.map((row) => row.count);
   const primary = styles.getPropertyValue('--primary').trim() || '#6c4dbb';
   const accent = styles.getPropertyValue('--accent-foreground').trim() || '#c9aef7';
@@ -1145,11 +1157,17 @@ function renderUsageChart() {
       layout: { padding: { right: 44 } },
       scales: {
         x: { beginAtZero: true, grid: { color: 'rgba(128,128,128,0.12)' }, border: { display: false }, ticks: { color: ink, precision: 0, font: { size: 10 } } },
-        y: { grid: { display: false }, border: { display: false }, ticks: { color: ink, autoSkip: false, padding: 6, font: { size: 10 } } }
+        y: { grid: { display: false }, border: { display: false }, ticks: { color: ink, autoSkip: false, padding: 4, font: { size: 9 } } }
       },
       plugins: {
         legend: { display: false },
-        tooltip: { displayColors: false, callbacks: { label: (ctx) => `${ctx.parsed.x} ${t('request_count')}` } }
+        tooltip: {
+          displayColors: false,
+          callbacks: {
+            title: (items) => fullLabels[items[0]?.dataIndex] || '',
+            label: (ctx) => `${ctx.parsed.x} ${t('request_count')}`
+          }
+        }
       }
     }
   });
@@ -1292,35 +1310,37 @@ function renderOverview() {
         </section>
       </div>
     </div>
-    <div class="panel">
-      <h2>${t('mix_title')}</h2>
-      <p class="muted small" style="margin-bottom:16px">${t('mix_sub')}</p>
-      <div class="mix-layout">
-        <div class="mix-chart-wrap">
-          <canvas id="mixChart"></canvas>
-          <div class="mix-centre"><b id="mixTotal">0</b><span>${t('request_count')}</span></div>
+    <div class="overview-charts-grid">
+      <section class="panel overview-chart-card">
+        <h2>${t('mix_title')}</h2>
+        <p class="muted small" style="margin-bottom:16px">${t('mix_sub')}</p>
+        <div class="mix-layout">
+          <div class="mix-chart-wrap">
+            <canvas id="mixChart"></canvas>
+            <div class="mix-centre"><b id="mixTotal">0</b><span>${t('request_count')}</span></div>
+          </div>
+          <div id="mixLegend" class="quota-legend mix-legend"></div>
         </div>
-        <div id="mixLegend" class="quota-legend mix-legend"></div>
-      </div>
-      <p id="mixEmpty" class="muted small" hidden>${t('mix_empty')}</p>
-    </div>
-    <div class="panel">
-      <h2>${t('daily_title')}</h2>
-      <p class="muted small" style="margin-bottom:16px">${t('daily_sub')}</p>
-      <div class="daily-chart-wrap"><canvas id="dailyChart"></canvas></div>
-      <p id="dailyEmpty" class="muted small" hidden>${t('daily_empty')}</p>
-    </div>
-    <div class="panel">
-      <h2>${t('usage_title')}</h2>
-      <p class="muted small" style="margin-bottom:12px">${t('usage_sub')}</p>
-      <div class="chart-wrap chart-wrap-tall"><canvas id="usageChart"></canvas></div>
-      <p id="usageEmpty" class="muted" hidden>${t('usage_empty')}</p>
-      <div class="usage-stats">
-        <div><span class="muted small">${t('request_count')}</span><b>${state.activity?.summary?.total ?? 0}</b></div>
-        <div><span class="muted small">${t('token_count')}</span><b>${Number(state.activity?.summary?.totalTokens ?? 0).toLocaleString()}</b></div>
-        <div><span class="muted small">${t('ok')}</span><b>${state.activity?.summary?.ok ?? 0}</b></div>
-        <div><span class="muted small">${t('fail')}</span><b>${state.activity?.summary?.fail ?? 0}</b></div>
-      </div>
+        <p id="mixEmpty" class="muted small" hidden>${t('mix_empty')}</p>
+      </section>
+      <section class="panel overview-chart-card">
+        <h2>${t('daily_title')}</h2>
+        <p class="muted small" style="margin-bottom:16px">${t('daily_sub')}</p>
+        <div class="daily-chart-wrap"><canvas id="dailyChart"></canvas></div>
+        <p id="dailyEmpty" class="muted small" hidden>${t('daily_empty')}</p>
+      </section>
+      <section class="panel overview-chart-card">
+        <h2>${t('usage_title')}</h2>
+        <p class="muted small" style="margin-bottom:12px">${t('usage_sub')}</p>
+        <div class="chart-wrap chart-wrap-tall"><canvas id="usageChart"></canvas></div>
+        <p id="usageEmpty" class="muted" hidden>${t('usage_empty')}</p>
+        <div class="usage-stats">
+          <div><span class="muted small">${t('request_count')}</span><b>${state.activity?.summary?.total ?? 0}</b></div>
+          <div><span class="muted small">${t('token_count')}</span><b>${Number(state.activity?.summary?.totalTokens ?? 0).toLocaleString()}</b></div>
+          <div><span class="muted small">${t('ok')}</span><b>${state.activity?.summary?.ok ?? 0}</b></div>
+          <div><span class="muted small">${t('fail')}</span><b>${state.activity?.summary?.fail ?? 0}</b></div>
+        </div>
+      </section>
     </div>
 `;
 }

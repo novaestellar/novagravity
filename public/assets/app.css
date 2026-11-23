@@ -472,6 +472,64 @@ body {
   height: 260px;
 }
 
+/* ---------- The three activity charts sit in one row ---------- */
+
+/* The request mix, the daily columns and the per-model ranking used to be
+   three full-width panels stacked on top of each other, so the reader had to
+   scroll past a lot of empty width to compare them. As a row they answer
+   the same question side by side: what was requested, when, and by which
+   model. */
+.overview-charts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 22px;
+  align-items: stretch;
+}
+
+/* The grid owns the spacing between the cards. */
+.overview-charts-grid > .panel {
+  margin-bottom: 0;
+}
+
+.overview-chart-card {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+/* Inside a third-width card the doughnut and its legend no longer fit side
+   by side, so the legend moves under the chart. */
+.overview-charts-grid .mix-layout {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  justify-items: center;
+}
+
+.overview-charts-grid .mix-chart-wrap {
+  max-width: 260px;
+}
+
+/* The cards are as tall as the tallest one. The shorter charts grow into
+   that space instead of leaving a hole under the plot. */
+.overview-charts-grid .daily-chart-wrap {
+  flex: 1 1 auto;
+  min-height: 260px;
+}
+
+.overview-charts-grid .chart-wrap-tall {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 300px;
+}
+
+.overview-charts-grid .usage-stats {
+  gap: 16px;
+}
+
+.overview-charts-grid .usage-stats b {
+  font-size: 16px;
+}
+
 @media (max-width: 900px) {
   .mix-layout {
     grid-template-columns: minmax(0, 1fr);

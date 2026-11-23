@@ -103,3 +103,23 @@ test('the_stylesheet_is_cache_busted_like_the_script', () => {
   assert.match(indexHtml, /assets\/app\.css\?v=[^"']+/, 'the stylesheet needs a version query');
   assert.match(indexHtml, /assets\/app\.js\?v=[^"']+/, 'the script needs a version query');
 });
+
+test('the_three_charts_share_one_row', () => {
+  assert.match(overview, /class="overview-charts-grid"/, 'the charts need one grid wrapper');
+  assert.match(appCss, /\.overview-charts-grid\s*\{[^}]*display:\s*grid/s);
+  assert.match(appCss, /\.overview-charts-grid\s*\{[^}]*grid-template-columns:\s*repeat\(auto-fit/s);
+  assert.match(appCss, /\.overview-charts-grid > \.panel\s*\{[^}]*margin-bottom:\s*0/s);
+});
+
+test('the_ranking_chart_keeps_the_full_model_id_on_the_axis', () => {
+  // Trimming the id hid which model a bar belonged to.
+  const usage = bodyOf('renderUsageChart', 'function renderOverview()');
+  assert.match(usage, /usageAxisLabel\(row\.model\)/);
+  assert.match(usage, /fullLabels/);
+  assert.match(appJs, /function usageAxisLabel\(modelId\)\s*\{\s*return String\(modelId \|\| ''\);/s);
+});
+
+test('the_cards_stretch_to_the_tallest_one', () => {
+  assert.match(appCss, /\.overview-charts-grid\s*\{[^}]*align-items:\s*stretch/s);
+  assert.match(appCss, /\.overview-chart-card\s*\{[^}]*height:\s*100%/s);
+});
