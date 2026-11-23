@@ -1,10 +1,21 @@
 import http from 'node:http';
-import { createApp } from './src/http/app.mjs';
-import { readPluginStatus } from './src/data/plugin-status.mjs';
-import { startQuotaAutoRefresh } from './src/routes/actions.mjs';
+import { loadEnvFile } from './src/data/env-file.mjs';
 
 const PORT = 7155;
 const HOST = '127.0.0.1';
+
+// The README documents `cp .env.example .env`; load the optional file before
+// importing modules that read process.env. Shell environment values win.
+const env = loadEnvFile();
+if (env.loaded) {
+  console.log(`[novagravity] .env loaded (${env.applied.length} applied, ${env.skipped.length} overridden by the environment)`);
+}
+
+const [{ createApp }, { readPluginStatus }, { startQuotaAutoRefresh }] = await Promise.all([
+  import('./src/http/app.mjs'),
+  import('./src/data/plugin-status.mjs'),
+  import('./src/routes/actions.mjs')
+]);
 
 const app = createApp({
   statusAdapter: readPluginStatus

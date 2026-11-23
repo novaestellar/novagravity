@@ -8,7 +8,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/version-1.0.0-8B6AD8" alt="version">
-  <img src="https://img.shields.io/badge/node-24%2B-3E8E6C" alt="node">
+  <img src="https://img.shields.io/badge/node-22%2B-3E8E6C" alt="node">
   <img src="https://img.shields.io/badge/license-MIT-4285F4" alt="license">
   <img src="https://img.shields.io/badge/gateway-daily--cloudcode--pa-2E2733" alt="gateway">
 </p>
@@ -26,11 +26,12 @@
 | 特性 | 说明 |
 |---|---|
 | 🔐 **零密钥设计** | 不在仓库中保存任何 Google `client_id`、`client_secret` 或用户 Refresh Token，动态桥接本地官方插件包 |
-| 🎨 **NovaMini 视觉体系** | 顶部深紫双环质感横幅、双语界面切换（**English / 中文**）、日夜主题切换、清晰卡片边框与平滑渐变曲线图 |
+| 🎨 **NovaMini 视觉体系** | 顶部深紫双环质感横幅、双语界面切换（**English / 中文**）、日夜主题切换、清晰卡片边框与真实 Chart.js 图表 |
 | 👥 **多账号池与一键授权** | 支持多 Google AI Pro 账号并列管理；内置双栈回环回调端口 (`127.0.0.1` + `::1:7155`) 与防冲突 URL 粘贴向导，彻底消除端口被占导致的登录报错 |
 | 🛡️ **一键账号风控解锁** | 自动检测网关 `VALIDATION_REQUIRED (403)` 拦截，直出官方一次性 Google 验证链接，解锁后立即恢复可用 |
-| 📊 **真实配额与倒计时** | 从 Google Cloud Code (`fetchAvailableModels`) 与 Gemini CLI (`retrieveUserQuota`) 拉取实时剩余比例与精确重置倒计时 |
-| 🔌 **OpenAI 兼容接口 & 9Router 注入** | 内置 `/v1/models` 与 `/v1/chat/completions`，支持将网关作为 `grav/*` 节点一键注入/移除出本地 9Router (`:20128`) |
+| 📊 **真实配额与倒计时** | 从 Google Cloud Code (`fetchAvailableModels`) 与 Gemini CLI (`retrieveUserQuota`) 拉取实时剩余比例与精确重置倒计时；以水平条形图（周窗口 + 5 小时窗口）呈现，并标注所属账号、项目与快照时间 |
+| 📈 **活动分析图表** | Overview 页三张图表并排一行：按模型家族的请求占比环形图、每日请求量堆叠柱状图（成功/失败）、按模型的请求量排行条形图；缺失日期以零值补齐，保证一天一格 |
+| 🔌 **OpenAI 兼容接口 & 9Router 注入** | 内置 `/v1/models` 与 `/v1/chat/completions`，支持将网关作为 `grav/*` 节点一键注入/移除出本地 9Router (`:20128`)；需本机已运行 9Router，注入失败会回显连接错误 |
 | 🛠️ **原生工具调用 (Function Calling)** | 支持将 OpenAI `tools`、`tool_choice` 及 `role: "tool"` 完整转译至 Gemini 函数声明，内置服务端 `tool_call.id` 签名缓存以在多轮长会话中自动保留与恢复真实的 Google `thought_signature` |
 | 👻 **静默后台运行** | Windows 下可通过 `novagravity.vbs` 以完全无窗口模式常驻后台 |
 
@@ -71,7 +72,19 @@ Start-Process wscript.exe "novagravity.vbs" -WorkingDirectory "D:\Labs\novagravi
 cp .env.example .env
 ```
 
-默认配置开箱即用，无需创建 `.env` 即可运行。若需更改插件目录或 9Router 地址，详见 `.env.example`。
+服务启动时（`src/data/env-file.mjs`）会读取项目根目录下的 `.env`；文件不存在时一切照常运行，无需任何配置。已存在于真实环境变量中的值优先于文件内容，因此 shell 里导出的变量始终覆盖 `.env` 的写法。
+
+可配置项见 `.env.example`：
+
+| 变量 | 作用 | 默认值 |
+|---|---|---|
+| `NOVAGRAVITY_PLUGIN_DIR` | 指定 `opencode-antigravity-auth` 插件目录 | 自动扫描 `~/.cache/opencode/npm` |
+| `NOVAGRAVITY_9ROUTER_BASE` | 9Router 管理接口地址 | `http://127.0.0.1:20128` |
+| `NOVAGRAVITY_LOCAL_V1_BASE` | 注入给 9Router 的本地上游地址 | `http://127.0.0.1:7155/v1` |
+| `NINEROUTER_NODE_API_KEY` | 注册到 9Router 的节点密钥（本网关不校验） | `sk-novagravity-local` |
+| `NOVAGRAVITY_ACTIVITY_FILE` | 审计日志文件路径 | `src/data/activity.json` |
+
+> 监听地址与端口固定为 `127.0.0.1:7155`（另加 `::1:7155`），不通过环境变量更改。
 
 ---
 
@@ -84,9 +97,10 @@ cp .env.example .env
 3. 授权完成后，浏览器会直接跳转回 `http://localhost:7155/oauth-callback` 并显示 **Account Connected Successfully**；控制面板弹窗会自动检测并关闭，新账号即刻入库。
 4. 若某账号出现黄色 `verification required` 提示，点击面板上的 **Open Verification** 完成一次性谷歌验证即可。
 
-### 2. 模型目录与实时测试
+### 2. 概览、模型目录与实时测试
 
-- **`Models & Quotas`**：查看所有可用的 Antigravity 路由（如 `claude-opus-4-6-thinking`、`claude-sonnet-4-6`、`gemini-3.8-flash-high`、`gpt-oss-120b-medium` 等），包括 Max Tokens、Max Output、实时配额进度条与重置倒计时。
+- **`Overview`**：顶部四张 KPI 卡（账号池、可用模型、最低剩余配额、今日模型测试数），下方一张统一配额面板（周窗口 + 5 小时窗口的水平条形图，标注所属账号、项目与快照时间），再下方三张活动图表并排一行——按模型家族的请求占比环形图、每日请求量堆叠柱状图（成功/失败）、按模型的请求量排行条形图。
+- **`Models & Quotas`**：查看所有可用的 Antigravity 路由（如 `claude-opus-4-6-thinking`、`claude-sonnet-4-6`、`gemini-3.8-flash-high`、`gpt-oss-120b-medium` 等），包括 Max Tokens、Max Output、每模型配额进度条与重置倒计时。
 - **`Model Check`**：在线发起真实模型推理测试，实时反馈延迟（ms）与 Token 消耗记录，并自动写入 **`Activity`** 审计表。
 
 ### 3. 运行时策略设置与 9Router 集成
@@ -95,7 +109,7 @@ cp .env.example .env
 - **Rotation Algorithm**：推荐使用 `round-robin` 或 `hybrid`。
 - **Rate-Limit Scheduling Mode**：多账号环境建议设为 **`Balance`**（首次遇到 429 限流立即无缝切换至下一个健康账号，不死等恢复）。
 - **Soft Quota Threshold**：设为 **`100%`** 以充分利用 Google 账号的全部真实配额。
-- **9Router Provider Integration**：点击 **`Inject to 9Router`** 即可将 novagravity 注册为本地 9Router 的 `grav/*` 供应商；也可随时点击 **`Remove from 9Router`** 一键卸载以隔离风险。
+- **9Router Provider Integration**：点击 **`Inject to 9Router`** 即可将 novagravity 注册为本地 9Router 的 `grav/*` 供应商；也可随时点击 **`Remove from 9Router`** 一键卸载以隔离风险。该功能依赖本机正在运行的 9Router（默认 `http://127.0.0.1:20128`），未运行时按钮会回显连接错误。
 
 ---
 
@@ -123,9 +137,13 @@ cp .env.example .env
 | `GET` | `/api/action/oauth-start` | 生成 PKCE OAuth 授权地址并重定向至本机 7155 端口 |
 | `POST` | `/api/action/exchange-code` | 手动回调 URL 兜底令牌交换（兼容 51121/7155 双端口） |
 | `POST` | `/api/action/refresh-models` | 拉取最新模型列表与各渠道实时配额快照 |
+| `POST` | `/api/action/refresh-rate-limits` | 只刷新配额快照（不重新拉取整个模型目录） |
 | `POST` | `/api/action/chat` | 执行单次受控在线推理测试并记录日志 |
+| `GET` | `/api/action/activity` | 读取审计日志与活动汇总（总请求、成功/失败、按模型与按日分布） |
 | `GET` / `POST` | `/api/action/settings` | 读写 OpenCode 插件轮换策略与面板默认参数 |
+| `POST` | `/api/action/set-active-account` | 切换主账号并立即刷新该账号的配额 |
 | `POST` | `/api/action/9router-inject` | 向本地 9Router 注册 `grav/*` 节点与连接 |
+| `POST` | `/api/action/9router-remove` | 从 9Router 移除 `grav/*` 节点 |
 | `GET` | `/v1/models` | OpenAI 兼容模型列表接口 |
 | `POST` | `/v1/chat/completions` | OpenAI 兼容对话接口（支持流式 SSE 与完整工具调用） |
 
@@ -139,11 +157,12 @@ novagravity/
 ├── .gitattributes                  # 跨平台换行符与二进制策略
 ├── .gitignore                      # 排除日志、凭据及本地会话文件
 ├── public/                         # 前端单页应用 (NovaMini 视觉体系)
-│   ├── index.html                  # 主框架与主题初始化
+│   ├── index.html                  # 主框架、导航与主题初始化
 │   └── assets/
-│       ├── app.js                  # 6大视图、双语字典 (EN/中文)、实时图表与操作逻辑
+│       ├── app.js                  # 6大视图、双语字典 (EN/中文)、Chart.js 图表与操作逻辑
 │       ├── app.css                 # Lilac 主题变量与高对比度卡片样式
 │       ├── chart.umd.min.js        # 离线图表库 (无外部 CDN 依赖)
+│       ├── fonts/                  # Nunito / Quicksand 本地字体
 │       └── brand/                  # 双环圆形品牌 Logo 与图标
 ├── src/
 │   ├── http/app.mjs                # 路由分发与静态资源服务
@@ -151,26 +170,30 @@ novagravity/
 │   │   ├── antigravity.mjs         # 官方插件桥接、Token 刷新与目录聚合
 │   │   ├── nine-router.mjs         # 9Router REST API 自动化注入与测试
 │   │   ├── plugin-status.mjs       # 凭据脱敏读取器
-│   │   └── activity.mjs            # 实时审计日志引擎
+│   │   ├── activity.mjs            # 实时审计日志引擎
+│   │   ├── env-file.mjs            # .env 载入器（真实环境变量优先）
+│   │   └── json-io.mjs             # 带 BOM 容错的 JSON 读写
 │   └── routes/
 │       ├── actions.mjs             # 账号管理、OAuth、设置与测试接口
 │       ├── openai.mjs              # OpenAI /v1 路由与流式分发
 │       ├── openai-conversion.mjs   # OpenAI <-> Gemini 工具调用与签名转换器
+│       ├── quota-refresh.mjs       # 配额自动刷新调度
 │       └── status.mjs              # 状态输出防泄露过滤器
-└── tests/                          # 自动化测试套件 (208 项测试全覆盖)
+├── scripts/                        # 运维脚本 (故障注入、模型冒烟、回归基线)
+└── tests/                          # 自动化测试套件 (352 项测试全覆盖)
 ```
 
 ---
 
 ## 🧪 测试与验证
 
-运行全量单元测试验证所有核心模块（HTTP 安全边界、Token 脱敏、模型目录过滤、工具调用与签名缓存恢复、SSE 流式完整性及 UI 规范）：
+运行全量单元测试验证所有核心模块（HTTP 安全边界、Token 脱敏、模型目录过滤、工具调用与签名缓存恢复、SSE 流式完整性、`.env` 载入优先级及 UI 规范）：
 
 ```bash
 npm test
 ```
 
-预期输出：`208 tests, 208 pass, 0 fail`。
+预期输出：`352 tests, 352 pass, 0 fail`。
 
 ---
 
