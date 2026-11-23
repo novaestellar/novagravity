@@ -8,6 +8,14 @@ function activityFile() {
 
 const FILE = activityFile();
 const MAX_ENTRIES = 500;
+// Upstream error bodies are kept whole (the gateway caps them at 4000 chars) so
+// appeal_url and quotaResetTimeStamp survive in the audit log. The dashboard
+// only reads the newest 200 entries, and the file is rewritten on every
+// request, so a byte ceiling keeps that rewrite bounded. The ceiling is applied
+// to the exact bytes that get written, pretty-printing included.
+const MAX_ERROR_CHARS = 4_000;
+const MAX_FILE_BYTES = 1_048_576;
+const MIN_ENTRIES = 20;
 let writeQueue = Promise.resolve();
 
 export async function readActivity(limit = 100) {
@@ -29,6 +37,36 @@ export async function clearActivity() {
   return writeQueue;
 }
 
+function serializeActivity(entries) {
+  return JSON.stringify(entries, null, 2);
+}
+
+/**
+ * Keep the log bounded by both entry count and serialized size.
+ *
+ * Entry count alone stopped being enough once error bodies are kept whole:
+ * 500 entries carrying a few 4 KB upstream traces each is multiple megabytes,
+ * and this file is read and rewritten on every single request. Dropping the
+ * smallest number of oldest entries that brings the payload under the ceiling
+ * keeps the rewrite cheap and preserves the newest history.
+ *
+ * The measurement uses the same pretty-printed form that is written to disk, so
+ * the ceiling describes the real file and not a compacted estimate of it.
+ */
+function trimEntries(entries) {
+  const kept = entries.slice(-MAX_ENTRIES);
+  let payload = serializeActivity(kept);
+  let bytes = Buffer.byteLength(payload, 'utf8');
+  while (bytes > MAX_FILE_BYTES && kept.length > MIN_ENTRIES) {
+    const avg = bytes / kept.length;
+    const drop = Math.min(kept.length - MIN_ENTRIES, Math.max(1, Math.ceil((bytes - MAX_FILE_BYTES) / avg)));
+    kept.splice(0, drop);
+    payload = serializeActivity(kept);
+    bytes = Buffer.byteLength(payload, 'utf8');
+  }
+  return { entries: kept, payload };
+}
+
 export function appendActivity(entry) {
   const record = {
     at: new Date().toISOString(),
@@ -43,7 +81,7 @@ export function appendActivity(entry) {
     totalTokens: Number.isFinite(entry.totalTokens) ? entry.totalTokens : null,
     ...(entry.signatures ? { signatures: entry.signatures } : {}),
     ...(entry.upstreamTrace ? { upstreamTrace: entry.upstreamTrace } : {}),
-    error: entry.error ? String(entry.error).slice(0, 300) : null
+    error: entry.error ? String(entry.error).slice(0, MAX_ERROR_CHARS) : null
   };
 
   writeQueue = writeQueue.then(async () => {
@@ -56,8 +94,8 @@ export function appendActivity(entry) {
       entries = [];
     }
     entries.push(record);
-    if (entries.length > MAX_ENTRIES) entries = entries.slice(-MAX_ENTRIES);
-    await fs.writeFile(FILE, JSON.stringify(entries, null, 2), 'utf-8');
+    const trimmed = trimEntries(entries);
+    await fs.writeFile(FILE, trimmed.payload, 'utf-8');
     return record;
   }).catch(() => record);
 
