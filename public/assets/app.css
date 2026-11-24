@@ -486,7 +486,13 @@ body {
   align-items: stretch;
 }
 
-/* The grid owns the spacing between the cards. */
+/* The grid owns the spacing between the cards. The panel that follows it
+   (the quota panel) keeps the standard gap, so the grid only has to cancel
+   the margin on its own children. */
+.overview-charts-grid {
+  margin-bottom: 22px;
+}
+
 .overview-charts-grid > .panel {
   margin-bottom: 0;
 }

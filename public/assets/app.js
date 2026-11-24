@@ -1277,39 +1277,6 @@ function renderOverview() {
   return `
     ${requestBanner()}
     ${noticeBanner()}
-    <div class="panel">
-      <h2 class="with-sub">
-        <span>${t('rate_title')}</span>
-        <div class="panel-actions">
-          <button class="btn btn-muted small-btn" onclick="refreshCatalog(this)">${t('refresh_models')}</button>
-          <button class="btn btn-muted small-btn" onclick="refreshRateLimits(this)">${t('gateway_refresh')}</button>
-        </div>
-      </h2>
-      <p class="muted small" style="margin-bottom:4px">${t('rate_sub')}</p>
-      <p class="muted small" style="margin-bottom:16px" data-quota-account="1">
-        <span class="badge badge-soft">${t('rate_account_sub')} ${accountLabel}</span>
-        <span class="badge ${quotaAgeState().stale ? 'badge-warn' : 'badge-soft'}" data-quota-snapshot-time="1">${snapshotLabel}</span>
-      </p>
-      <div class="quota-overview-grid" data-quota-panel="1">
-        <section class="quota-section quota-section-weekly" aria-labelledby="quotaWeeklyHeading">
-          <h3 id="quotaWeeklyHeading">${t('weekly_title')}</h3>
-          <p class="muted small quota-section-sub">${t('quota_weekly_caption')}</p>
-          <div class="quota-chart-wrap quota-chart-wrap-sm"><canvas id="weeklyChart"></canvas></div>
-          <p id="weeklyEmpty" class="muted small" hidden>${t('quota_no_weekly')}</p>
-          <div id="weeklyLegend" class="quota-legend"></div>
-          <p id="weeklyHint" class="muted small quota-hint"></p>
-        </section>
-        <section class="quota-section quota-section-fivehour" aria-labelledby="quotaFiveHourHeading">
-          <h3 id="quotaFiveHourHeading">${t('quota_5h_caption')}</h3>
-          <p class="muted small quota-section-sub">${allAtFullQuota ? t('quota_5h_full') : t('quota_5h_mixed')}${lowestQuotaPercent !== null && !allAtFullQuota ? ` · ${t('quota_lowest')} ${lowestQuotaPercent}%` : ''}</p>
-          <div class="quota-chart-wrap"><canvas id="rateChart"></canvas></div>
-          <p id="rateEmpty" class="muted small" hidden>${t('rate_empty')}</p>
-          <div id="rateLegend" class="quota-legend" data-quota-model-list="1"></div>
-          <p class="muted small quota-note">${t('quota_notice')}</p>
-          ${rateHint}
-        </section>
-      </div>
-    </div>
     <div class="overview-charts-grid">
       <section class="panel overview-chart-card">
         <h2>${t('mix_title')}</h2>
@@ -1342,7 +1309,40 @@ function renderOverview() {
         </div>
       </section>
     </div>
-`;
+<div class="panel">
+      <h2 class="with-sub">
+        <span>${t('rate_title')}</span>
+        <div class="panel-actions">
+          <button class="btn btn-muted small-btn" onclick="refreshCatalog(this)">${t('refresh_models')}</button>
+          <button class="btn btn-muted small-btn" onclick="refreshRateLimits(this)">${t('gateway_refresh')}</button>
+        </div>
+      </h2>
+      <p class="muted small" style="margin-bottom:4px">${t('rate_sub')}</p>
+      <p class="muted small" style="margin-bottom:16px" data-quota-account="1">
+        <span class="badge badge-soft">${t('rate_account_sub')} ${accountLabel}</span>
+        <span class="badge ${quotaAgeState().stale ? 'badge-warn' : 'badge-soft'}" data-quota-snapshot-time="1">${snapshotLabel}</span>
+      </p>
+      <div class="quota-overview-grid" data-quota-panel="1">
+        <section class="quota-section quota-section-weekly" aria-labelledby="quotaWeeklyHeading">
+          <h3 id="quotaWeeklyHeading">${t('weekly_title')}</h3>
+          <p class="muted small quota-section-sub">${t('quota_weekly_caption')}</p>
+          <div class="quota-chart-wrap quota-chart-wrap-sm"><canvas id="weeklyChart"></canvas></div>
+          <p id="weeklyEmpty" class="muted small" hidden>${t('quota_no_weekly')}</p>
+          <div id="weeklyLegend" class="quota-legend"></div>
+          <p id="weeklyHint" class="muted small quota-hint"></p>
+        </section>
+        <section class="quota-section quota-section-fivehour" aria-labelledby="quotaFiveHourHeading">
+          <h3 id="quotaFiveHourHeading">${t('quota_5h_caption')}</h3>
+          <p class="muted small quota-section-sub">${allAtFullQuota ? t('quota_5h_full') : t('quota_5h_mixed')}${lowestQuotaPercent !== null && !allAtFullQuota ? ` · ${t('quota_lowest')} ${lowestQuotaPercent}%` : ''}</p>
+          <div class="quota-chart-wrap"><canvas id="rateChart"></canvas></div>
+          <p id="rateEmpty" class="muted small" hidden>${t('rate_empty')}</p>
+          <div id="rateLegend" class="quota-legend" data-quota-model-list="1"></div>
+          <p class="muted small quota-note">${t('quota_notice')}</p>
+          ${rateHint}
+        </section>
+      </div>
+    </div>
+    `;
 }
 
 function renderAccounts() {

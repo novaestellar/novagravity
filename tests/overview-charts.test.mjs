@@ -123,3 +123,19 @@ test('the_cards_stretch_to_the_tallest_one', () => {
   assert.match(appCss, /\.overview-charts-grid\s*\{[^}]*align-items:\s*stretch/s);
   assert.match(appCss, /\.overview-chart-card\s*\{[^}]*height:\s*100%/s);
 });
+
+test('the_charts_row_comes_before_the_quota_panel', () => {
+  // The charts answer "what, when, which model" and the quota answers "how
+  // much is left". The charts sit on top; the quota panel follows.
+  const chartsIndex = overview.indexOf('class="overview-charts-grid"');
+  const quotaIndex = overview.indexOf('class="quota-overview-grid"');
+  assert.notEqual(chartsIndex, -1, 'the charts row must exist');
+  assert.notEqual(quotaIndex, -1, 'the quota grid must exist');
+  assert.ok(chartsIndex < quotaIndex, 'the charts row must be rendered before the quota panel');
+
+  // The quota panel is the last block of the overview, so it is the one that
+  // follows the chart row rather than preceding it.
+  const quotaPanelIndex = overview.indexOf("t('rate_title')");
+  assert.ok(quotaPanelIndex > chartsIndex, 'the quota heading must come after the charts row');
+  assert.match(appCss, /\.overview-charts-grid\s*\{[^}]*margin-bottom:\s*22px/s, 'the grid needs its own bottom gap now that the quota panel follows it');
+});
