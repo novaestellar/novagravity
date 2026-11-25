@@ -1,0 +1,9 @@
+{
+  "defaultModel": "gemini-3.8-flash-high",
+  "temperature": 0.4,
+  "maxOutputTokens": 2048,
+  "rotationStrategy": "hybrid",
+  "autoSyncInterval": 30,
+  "egressProxySource": "sticky-session",
+  "egressProxyUrl": "http://127.0.0.1:8128"
+}

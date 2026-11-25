@@ -3,6 +3,8 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
+import { accountIdentity as identityForEgress } from './egress-ip.mjs';
+import { probeEgressIpWithCurl } from './egress-ip-probe.mjs';
 
 /**
  * Bridge to the official opencode-antigravity-auth package.
@@ -605,7 +607,7 @@ export async function requestChat({ accessToken, projectId, model, prompt, signa
 }
 
 export function accountIdentity(account) {
-  return account?.id || account?.email || account?.refreshToken || '';
+  return identityForEgress(account);
 }
 
 function quotaFamilyKey(model = '') {
@@ -1051,6 +1053,78 @@ export function markAccountProbeResult(vault, account, { http = 0, reason = null
     return next;
   }
   return null;
+}
+
+/**
+ * Store the egress IP that was measured for an account.
+ *
+ * A failed measurement clears the stored IP instead of leaving a stale one
+ * behind, because a wrong IP is worse than a missing one: it would keep the
+ * duplicate report listing accounts that no longer share an address.
+ */
+export function markAccountEgressIp(vault, account, { ip = null, source = 'host', error = null, at = new Date().toISOString() } = {}) {
+  const accounts = Array.isArray(vault?.accounts) ? vault.accounts : [];
+  const targetId = accountIdentity(account);
+  const target = accounts.find((a) => accountIdentity(a) === targetId);
+  if (!target) return null;
+
+  const measured = typeof ip === 'string' && ip.trim() ? ip.trim() : null;
+  target.egressIp = measured;
+  target.egressIpSource = measured ? source : null;
+  target.egressIpCheckedAt = at;
+
+  if (error) {
+    target.egressIpError = String(error).slice(0, 200);
+  } else {
+    delete target.egressIpError;
+  }
+
+  return {
+    egressIp: measured,
+    egressIpSource: measured ? source : null,
+    egressIpCheckedAt: at
+  };
+}
+
+/**
+ * Measure the egress IP of every account, each over its own proxy when it has
+ * one and over the host connection otherwise.
+ *
+ * The probes run one after another: a burst of simultaneous requests across
+ * every account is itself a usage pattern no real client produces.
+ */
+export async function collectEgressIpMeasurements(accounts = [], measure = probeEgressIpWithCurl, target = {}) {
+  const results = [];
+
+  for (const account of accounts) {
+    if (!account || typeof account !== 'object') continue;
+    const email = account.email || account.id || null;
+    const proxyUrl = target.proxyUrl ?? null;
+    const sessionKey = target.sessionKey ?? null;
+
+    try {
+      const measured = await measure({ proxyUrl, sessionKey });
+      results.push({
+        email,
+        ok: true,
+        ip: measured.ip,
+        source: measured.source || (proxyUrl ? 'proxy' : 'host'),
+        error: null
+      });
+    } catch (err) {
+      results.push({
+        email,
+        ok: false,
+        ip: null,
+        source: proxyUrl ? 'proxy' : 'host',
+        error: String(err?.message || err).slice(0, 200)
+      });
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+
+  return results;
 }
 
 /**

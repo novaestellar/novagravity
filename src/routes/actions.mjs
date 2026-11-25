@@ -26,6 +26,18 @@ import {
 import { appendActivity, readActivity, summarizeActivity, clearActivity } from '../data/activity.mjs';
 import { configureQuotaRefresh, refreshQuotaForActiveAccount } from './quota-refresh.mjs';
 import {
+  collectEgressIpMeasurements,
+  markAccountEgressIp
+} from '../data/antigravity.mjs';
+import { buildDuplicateEgressIpGroups } from '../data/egress-ip.mjs';
+import { describeProxyEndpoint } from '../data/proxy-health.mjs';
+import {
+  DEFAULT_EGRESS_PROXY_SOURCE,
+  DEFAULT_EGRESS_PROXY_URL,
+  EGRESS_PROXY_SOURCES,
+  resolveProxyPlan
+} from '../data/proxy-plan.mjs';
+import {
   getNineRouterStatus,
   injectNineRouter,
   removeNineRouter,
@@ -276,6 +288,63 @@ async function probeAccounts({ force = false } = {}) {
 }
 
 /* --------------------------- model refresh --------------------------- */
+
+/**
+ * Measure the egress IP of every account and store the result in the vault.
+ *
+ * The measurement is per account: an account with a proxy is measured over
+ * that proxy, an account without one over the dashboard host. Accounts that
+ * end up on the same IP are the ones Google can correlate, so they are
+ * reported together.
+ */
+async function measureEgressIps() {
+  const vault = await readVault();
+  const accounts = Array.isArray(vault.accounts) ? vault.accounts : [];
+  const settings = await readSettings();
+  const plan = resolveProxyPlan(settings, accounts);
+
+  const measurements = [];
+  const at = new Date().toISOString();
+
+  for (const entry of plan.entries) {
+    const account = accounts.find((a) => (a.email || a.id) === entry.email);
+    if (!account) continue;
+
+    const [measurement] = await collectEgressIpMeasurements([account], undefined, {
+      proxyUrl: entry.proxyUrl,
+      sessionKey: entry.sessionKey
+    });
+
+    markAccountEgressIp(vault, account, {
+      ip: measurement.ip,
+      source: measurement.source,
+      error: measurement.error,
+      at
+    });
+
+    measurements.push({
+      email: measurement.email,
+      ok: measurement.ok,
+      ip: measurement.ip,
+      source: measurement.source,
+      error: measurement.error
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+
+  await writeVault(vault);
+
+  return {
+    ok: true,
+    measuredAt: at,
+    source: plan.source,
+    accounts: measurements,
+    duplicates: buildDuplicateEgressIpGroups(
+      accounts.map((a) => ({ email: a.email || a.id, egressIp: a.egressIp, egressIpSource: a.egressIpSource }))
+    )
+  };
+}
 
 async function buildQuotaSnapshot() {
   const { account, accessToken } = await activeToken();
@@ -759,7 +828,13 @@ export async function handleAction(req, res) {
           defaultModel: body.defaultModel || current.defaultModel,
           temperature: typeof body.temperature === 'number' ? body.temperature : current.temperature,
           maxOutputTokens: typeof body.maxOutputTokens === 'number' ? body.maxOutputTokens : current.maxOutputTokens,
-          autoSyncInterval: typeof body.autoSyncInterval === 'number' ? body.autoSyncInterval : current.autoSyncInterval
+          autoSyncInterval: typeof body.autoSyncInterval === 'number' ? body.autoSyncInterval : current.autoSyncInterval,
+          egressProxySource: EGRESS_PROXY_SOURCES.some((s) => s.id === body.egressProxySource)
+            ? body.egressProxySource
+            : (current.egressProxySource || DEFAULT_EGRESS_PROXY_SOURCE),
+          egressProxyUrl: typeof body.egressProxyUrl === 'string'
+            ? body.egressProxyUrl.trim()
+            : (current.egressProxyUrl || DEFAULT_EGRESS_PROXY_URL)
         };
         await writeSettings(updated);
 
@@ -814,6 +889,26 @@ export async function handleAction(req, res) {
       const force = String(req.url || '').includes('force=1');
       const result = await probeAccounts({ force });
       json(res, 200, result);
+      return;
+    }
+
+    // 3b. Measure the egress IP of every account, each over its own proxy when
+    // it has one. Accounts sharing an IP are the ones Google can correlate.
+    if (url.pathname === '/api/action/egress-ip') {
+      if (req.method !== 'POST') {
+        json(res, 405, { ok: false, error: 'Method not allowed' });
+        return;
+      }
+      const result = await measureEgressIps();
+      json(res, 200, result);
+      return;
+    }
+
+    // 3c. Is the configured egress proxy actually listening?
+    if (url.pathname === '/api/action/proxy-health' && req.method === 'POST') {
+      const settings = await readSettings();
+      const status = await describeProxyEndpoint({ endpoint: settings.egressProxyUrl });
+      json(res, 200, { ok: true, ...status });
       return;
     }
 
