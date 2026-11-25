@@ -47,10 +47,24 @@ export function buildProxyUrlForAccount({ proxyUrl = null, sessionKey = null } =
 }
 
 /**
+ * The proxy an account's own traffic should use.
+ *
+ * This is the same plan the measurement uses, so the address an account is
+ * measured at is the address its traffic actually leaves from. An account
+ * without a proxy returns null, which means the traffic goes out directly.
+ */
+export function proxyTargetForAccount(settings = {}, account = {}) {
+  const plan = resolveProxyPlan(settings, [account]);
+  const entry = plan.entries[0];
+  if (!entry || !entry.proxyUrl) return null;
+  return { proxyUrl: entry.proxyUrl, sessionKey: entry.sessionKey };
+}
+
+/**
  * Work out, for every account, which proxy it should be measured through.
  *
- * The plan is what the measurement and (later) the request routing both read,
- * so the two can never disagree about which address belongs to which account.
+ * The plan is what the measurement and the request routing both read, so the
+ * two can never disagree about which address belongs to which account.
  */
 export function resolveProxyPlan(settings = {}, accounts = []) {
   const source = EGRESS_PROXY_SOURCES.some((s) => s.id === settings.egressProxySource)

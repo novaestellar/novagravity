@@ -18,6 +18,7 @@ import {
 } from '../data/antigravity.mjs';
 import { appendActivity } from '../data/activity.mjs';
 import { readJsonFile } from '../data/json-io.mjs';
+import { proxyTargetForAccount } from '../data/proxy-plan.mjs';
 import { convertOpenAIChatRequest, convertGeminiResponse, parseGeminiStreamEvent, mapGeminiFinishReason } from './openai-conversion.mjs';
 
 // OpenAI-compatible clients abort an outbound fetch when response headers never
@@ -234,6 +235,7 @@ function isTransientNetworkError(err) {
 
 const CONFIG_DIR = path.join(process.env.USERPROFILE || process.env.HOME, '.config', 'opencode');
 const VAULT_FILE = path.join(CONFIG_DIR, 'antigravity-accounts.json');
+const SETTINGS_FILE = path.join(CONFIG_DIR, 'novagravity-settings.json');
 
 async function readVault() {
   return readJsonFile(VAULT_FILE);
@@ -243,6 +245,14 @@ async function writeVault(vault) {
   const tmp = `${VAULT_FILE}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   await fs.writeFile(tmp, JSON.stringify(vault, null, 2), 'utf-8');
   await fs.rename(tmp, VAULT_FILE);
+}
+
+async function readSettings() {
+  try {
+    return await readJsonFile(SETTINGS_FILE);
+  } catch {
+    return {};
+  }
 }
 
 async function globalActiveToken(model = '', excludeIds = new Set(), preferId = null) {
@@ -653,6 +663,11 @@ export function createOpenAIChatHandler(dependencies = {}) {
           armEarlyHeaders(creds.account);
           let response;
           try {
+            // The account that answers the request is the account whose proxy
+            // the traffic must leave through, so the exit address Google sees
+            // stays tied to that account.
+            const settings = await readSettings();
+            const proxyTarget = proxyTargetForAccount(settings, creds.account);
             response = await gatewayPost({
               accessToken: creds.accessToken,
               signal,
@@ -664,7 +679,8 @@ export function createOpenAIChatHandler(dependencies = {}) {
                 userAgent: 'antigravity',
                 requestId: `agent-${crypto.randomUUID()}`,
                 request: payloadReq
-              }
+              },
+              proxyTarget
             });
           } catch (err) {
             // Nothing was streamed, so the account can be freed immediately.

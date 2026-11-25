@@ -31,10 +31,12 @@ import {
 } from '../data/antigravity.mjs';
 import { buildDuplicateEgressIpGroups, maskProxyUrl } from '../data/egress-ip.mjs';
 import { describeProxyEndpoint } from '../data/proxy-health.mjs';
+import { resetProxyAgents, setProxyRoutingEnabled } from '../data/proxy-agents.mjs';
 import {
   DEFAULT_EGRESS_PROXY_SOURCE,
   DEFAULT_EGRESS_PROXY_URL,
   EGRESS_PROXY_SOURCES,
+  proxyTargetForAccount,
   resolveProxyPlan
 } from '../data/proxy-plan.mjs';
 import {
@@ -236,6 +238,10 @@ async function probeOneAccount(account) {
 
   let response;
   try {
+    // The probe answers "is this account healthy from its own address", so it
+    // has to leave through the same proxy the account's traffic would use.
+    const settings = await readSettings();
+    const proxyTarget = proxyTargetForAccount(settings, account);
     response = await gatewayPost({
       accessToken: token.access_token,
       pathName: '/v1internal:streamGenerateContent?alt=sse',
@@ -250,7 +256,8 @@ async function probeOneAccount(account) {
           contents: [{ role: 'user', parts: [{ text: 'ok' }] }],
           generationConfig: { maxOutputTokens: 8 }
         }
-      }
+      },
+      proxyTarget
     });
   } catch (err) {
     return { ...base, http: 0, ok: false, reason: 'NETWORK_ERROR', message: String(err?.message || err).slice(0, 200), ms: Date.now() - startedAt };
@@ -859,9 +866,17 @@ export async function handleAction(req, res) {
           // exactly that mask, the user did not touch the field, so the real
           // address (and its credentials) is kept instead of overwriting it
           // with the masked string.
-          egressProxyUrl: resolveSubmittedProxyUrl(body.egressProxyUrl, current.egressProxyUrl)
+          egressProxyUrl: resolveSubmittedProxyUrl(body.egressProxyUrl, current.egressProxyUrl),
+          // Routing the model traffic through the proxy adds a network hop, so
+          // it is off until it is asked for.
+          egressProxyRouting: body.egressProxyRouting !== undefined
+            ? Boolean(body.egressProxyRouting)
+            : (current.egressProxyRouting === true)
         };
         await writeSettings(updated);
+        setProxyRoutingEnabled(updated.egressProxyRouting);
+        // The pooled tunnels belong to the old settings, so they are dropped.
+        await resetProxyAgents();
 
         const currentPlugin = await readPluginConfig();
         const updatedPlugin = {

@@ -87,6 +87,10 @@ const UI_TEXT = {
     egress_active_source: 'proxy source',
     egress_check_proxy: 'Check proxy', egress_checking_proxy: 'checking...',
     egress_proxy_ready: 'proxy reachable', egress_proxy_unreachable: 'proxy unreachable',
+    egress_routing_label: 'Route model traffic through the proxy',
+    egress_routing_on: 'On: model requests leave through the account proxy. This adds a network hop, so answers are slower.',
+    egress_routing_off: 'Off: model requests go out directly. This is faster, and every account shares one exit address.',
+    egress_routing_state: 'traffic routing',
     quota_synced: 'Quota synced', quota_stale: 'Quota stale', quota_never: 'Quota never synced',
     accounts_summary: 'Account Pool Summary', email: 'email', status: 'status', project: 'project', action: 'action', no_accounts: 'No accounts registered in OpenCode vault.',
     accounts_title: 'Account Pool', enabled: 'active', disabled: 'disabled', tier: 'plan', set_active: 'Set Active', active_badge: 'Active Primary',
@@ -187,6 +191,10 @@ const UI_TEXT = {
     egress_active_source: '代理来源',
     egress_check_proxy: '检测代理', egress_checking_proxy: '检测中...',
     egress_proxy_ready: '代理可用', egress_proxy_unreachable: '代理不可用',
+    egress_routing_label: '模型流量走代理',
+    egress_routing_on: '已开启：模型请求经各账号自己的代理发出。会多一跳网络，响应因此变慢。',
+    egress_routing_off: '已关闭：模型请求直接发出。更快，但所有账号共用同一个出口地址。',
+    egress_routing_state: '流量路由',
     quota_synced: '配额已同步', quota_stale: '配额已过期', quota_never: '配额从未同步',
     accounts_summary: '账户池摘要', email: '邮箱', status: '状态', project: '项目', action: '操作', no_accounts: '账户库中暂无账号。',
     accounts_title: '账户池', enabled: '启用', disabled: '停用', tier: '套餐', set_active: '设为主账号', active_badge: '当前主账号',
@@ -725,6 +733,7 @@ async function saveSettings() {
   const switch_on_first_rate_limit = document.getElementById('setSwitchFirst')?.checked ?? true;
   const egressProxySource = document.getElementById('setEgressProxySource')?.value || 'sticky-session';
   const egressProxyUrl = document.getElementById('setEgressProxyUrl')?.value || '';
+  const egressProxyRouting = document.getElementById('setEgressProxyRouting')?.checked ?? false;
 
   const saveBtn = document.getElementById('saveSettingsBtn');
   if (saveBtn) saveBtn.disabled = true;
@@ -741,7 +750,8 @@ async function saveSettings() {
       soft_quota_threshold_percent,
       switch_on_first_rate_limit,
       egressProxySource,
-      egressProxyUrl
+      egressProxyUrl,
+      egressProxyRouting
     })
   });
   if (saveBtn) saveBtn.disabled = false;
@@ -1487,7 +1497,7 @@ function renderAccounts() {
         <button class="btn small-btn" onclick="startAddAccount()">${t('add_account')}</button>
       </h2>
       <div class="notice-panel-inline">Accounts registered in the OpenCode Antigravity Vault. The active primary account is used for outbound generation. Multi-account requests rotate automatically via the hybrid algorithm.</div>
-      <p class="muted small" style="margin-bottom:12px;">${t('egress_active_source')}: <b>${escapeHtml(egressProxySourceLabel())}</b> · <code>${escapeHtml(state.settings?.egressProxyUrl || 'http://127.0.0.1:8128')}</code></p>
+      <p class="muted small" style="margin-bottom:12px;">${t('egress_active_source')}: <b>${escapeHtml(egressProxySourceLabel())}</b> · <code>${escapeHtml(state.settings?.egressProxyUrl || 'http://127.0.0.1:8128')}</code> · ${t('egress_routing_state')}: <b>${state.settings?.egressProxyRouting ? t('egress_routing_on').split(':')[0] : t('egress_routing_off').split(':')[0]}</b></p>
       ${egressDuplicatePanel()}
       <div class="table-scroll"><table>
         <thead><tr><th>${t('email')}</th><th>${t('status')}</th><th>${t('tier')}</th><th>${t('project')}</th><th>${t('egress_ip')}</th><th>${t('action')}</th></tr></thead>
@@ -1717,6 +1727,12 @@ function renderSettings() {
             <button class="btn btn-muted small-btn" onclick="checkEgressProxy(this)">${t('egress_check_proxy')}</button>
             <span id="egressProxyStatus"></span>
           </div>
+
+          <label class="check" style="margin-top:4px;">
+            <input type="checkbox" id="setEgressProxyRouting" ${state.settings?.egressProxyRouting ? 'checked' : ''} onchange="document.getElementById('egressRoutingHint').textContent = this.checked ? t('egress_routing_on') : t('egress_routing_off')">
+            ${t('egress_routing_label')}
+          </label>
+          <p class="muted small" id="egressRoutingHint" style="margin-top:-6px;">${state.settings?.egressProxyRouting ? t('egress_routing_on') : t('egress_routing_off')}</p>
         </div>
       </div>
 

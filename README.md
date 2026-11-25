@@ -109,6 +109,8 @@ cp .env.example .env
   - `Per-account proxy`：每个账号使用自己配置的代理，未配置的账号回落到共用代理。
 
   代理地址填在同处的 `proxy address` 字段，其旁的 `Check proxy` 按钮会立即验证该代理是否真的在监听（代理不可达时测量会失败，因此值得先确认）。
+
+  同处还有一个 `Route model traffic through the proxy` 开关，**默认关闭**。打开后，模型请求（`streamGenerateContent`）与账号健康探测会经由该账号自己的代理发出，Google 看到的就是该账号专属的出口地址；关闭时请求直接发出，更快，但所有账号共用同一个出口地址。实现上 Node 的 `fetch` 无法按请求选择代理（它在进程启动时就固定了代理，且拒绝外部 dispatcher），所以走代理的请求改用 `undici`；每个账号复用自己的连接池，隧道与 TLS 会话得以复用。实测开启与关闭的模型请求耗时中位数相差约 1%（交错 A/B、20 组样本），未出现失败。
 - **`Models & Quotas`**：查看所有可用的 Antigravity 路由（如 `claude-opus-4-6-thinking`、`claude-sonnet-4-6`、`gemini-3.8-flash-high`、`gpt-oss-120b-medium` 等），包括 Max Tokens、Max Output、每模型配额进度条与重置倒计时。
 - **`Model Check`**：在线发起真实模型推理测试，实时反馈延迟（ms）与 Token 消耗记录，并自动写入 **`Activity`** 审计表。
 
@@ -186,6 +188,7 @@ novagravity/
 │   │   ├── egress-ip-probe.mjs     # 经各账号代理测量出口 IP
 │   │   ├── proxy-plan.mjs           # 出口代理来源与会话标识规划
 │   │   ├── proxy-health.mjs         # 出口代理连通性检查
+│   │   ├── proxy-agents.mjs         # 每账号一个代理连接池（undici ProxyAgent）
 │   │   └── json-io.mjs             # 带 BOM 容错的 JSON 读写
 │   └── routes/
 │       ├── actions.mjs             # 账号管理、OAuth、设置与测试接口
@@ -194,7 +197,7 @@ novagravity/
 │       ├── quota-refresh.mjs       # 配额自动刷新调度
 │       └── status.mjs              # 状态输出防泄露过滤器
 ├── scripts/                        # 运维脚本 (故障注入、模型冒烟、回归基线)
-└── tests/                          # 自动化测试套件 (417 项测试全覆盖)
+└── tests/                          # 自动化测试套件 (427 项测试全覆盖)
 ```
 
 ---
@@ -207,7 +210,7 @@ novagravity/
 npm test
 ```
 
-预期输出：`417 tests, 417 pass, 0 fail`。
+预期输出：`427 tests, 427 pass, 0 fail`。
 
 ---
 

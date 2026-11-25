@@ -4,6 +4,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { accountIdentity as identityForEgress } from './egress-ip.mjs';
+import { agentForAccount, isProxyRoutingEnabled } from './proxy-agents.mjs';
 import { probeEgressIpWithCurl } from './egress-ip-probe.mjs';
 
 /**
@@ -152,12 +153,22 @@ export async function getAccessToken(refreshToken) {
   });
 }
 
-export function gatewayPost({ accessToken, pathName, body, signal }, fetchImpl = fetch) {
+/**
+ * Send a request to the Cloud Code gateway.
+ *
+ * When the account has a proxy and routing is switched on, the request goes
+ * through that proxy, so the account reaches Google from its own exit
+ * address. The built-in fetch cannot do that: it resolves its proxy from the
+ * process environment at startup and it rejects an external dispatcher, so a
+ * proxied request has to use undici's fetch.
+ */
+export function gatewayPost({ accessToken, pathName, body, signal, proxyTarget = null }, fetchImpl = fetch) {
   if (gatewayPostImpl) return gatewayPostImpl({ accessToken, pathName, body, signal });
   return (async () => {
     const bridge = await pluginBridge();
     const isStream = String(pathName || '').includes('streamGenerateContent');
-    return fetchImpl(`${bridge.endpoint}${pathName}`, {
+    const url = `${bridge.endpoint}${pathName}`;
+    const requestInit = {
       method: 'POST',
       signal,
       headers: {
@@ -167,7 +178,18 @@ export function gatewayPost({ accessToken, pathName, body, signal }, fetchImpl =
         'User-Agent': bridge.userAgent
       },
       body: JSON.stringify(body)
-    });
+    };
+
+    const agent = proxyTarget && isProxyRoutingEnabled()
+      ? agentForAccount(proxyTarget)
+      : null;
+
+    if (!agent) {
+      return fetchImpl(url, requestInit);
+    }
+
+    const { fetch: undiciFetch } = await import('undici');
+    return undiciFetch(url, { ...requestInit, dispatcher: agent });
   })();
 }
 
@@ -548,7 +570,7 @@ export function normalizeGeneration({ temperature, maxOutputTokens } = {}) {
 }
 
 /** One live generation attempt against the official Cloud Code gateway. */
-export async function requestChat({ accessToken, projectId, model, prompt, signal, temperature, maxOutputTokens }) {
+export async function requestChat({ accessToken, projectId, model, prompt, signal, temperature, maxOutputTokens, proxyTarget = null }) {
   const startedAt = Date.now();
   const generationConfig = normalizeGeneration({ temperature, maxOutputTokens });
   const response = await gatewayPost({
@@ -566,7 +588,8 @@ export async function requestChat({ accessToken, projectId, model, prompt, signa
         generationConfig
       }
     },
-    signal
+    signal,
+    proxyTarget
   });
 
   const raw = await response.text();

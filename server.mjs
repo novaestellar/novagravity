@@ -1,4 +1,6 @@
 import http from 'node:http';
+import path from 'node:path';
+import os from 'node:os';
 import { loadEnvFile } from './src/data/env-file.mjs';
 
 const PORT = 7155;
@@ -11,11 +13,26 @@ if (env.loaded) {
   console.log(`[novagravity] .env loaded (${env.applied.length} applied, ${env.skipped.length} overridden by the environment)`);
 }
 
-const [{ createApp }, { readPluginStatus }, { startQuotaAutoRefresh }] = await Promise.all([
+const [{ createApp }, { readPluginStatus }, { startQuotaAutoRefresh }, { setProxyRoutingEnabled }, { readJsonFile }] = await Promise.all([
   import('./src/http/app.mjs'),
   import('./src/data/plugin-status.mjs'),
-  import('./src/routes/actions.mjs')
+  import('./src/routes/actions.mjs'),
+  import('./src/data/proxy-agents.mjs'),
+  import('./src/data/json-io.mjs')
 ]);
+
+// The proxy routing switch lives with the other settings. It is off unless
+// the file says otherwise, so a fresh install behaves exactly as before.
+const settingsPath = path.join(os.homedir(), '.config', 'opencode', 'novagravity-settings.json');
+try {
+  const settings = await readJsonFile(settingsPath);
+  setProxyRoutingEnabled(settings.egressProxyRouting === true);
+  if (settings.egressProxyRouting === true) {
+    console.log('[novagravity] egress proxy routing is ON');
+  }
+} catch {
+  setProxyRoutingEnabled(false);
+}
 
 const app = createApp({
   statusAdapter: readPluginStatus
