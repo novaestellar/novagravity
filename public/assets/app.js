@@ -81,10 +81,12 @@ const UI_TEXT = {
     egress_source_sticky: 'Sticky session per account',
     egress_source_rotating: 'Shared rotating proxy',
     egress_source_per_account: 'Per-account proxy',
-    egress_hint_sticky: 'Each account gets its own session key, so the proxy can pin a separate exit address per account. Needs a sticky proxy listener.',
+    egress_hint_sticky: 'Each account gets its own session key, so the proxy pins a separate exit address per account. The proxy must be a sticky listener that honours X-NP-Session.',
     egress_hint_rotating: 'Every account shares one rotating proxy. The address changes on every request, so no account can be told apart from another.',
     egress_hint_per_account: 'Each account uses the proxy configured for it. An account without one falls back to the shared proxy.',
     egress_active_source: 'proxy source',
+    egress_check_proxy: 'Check proxy', egress_checking_proxy: 'checking...',
+    egress_proxy_ready: 'proxy reachable', egress_proxy_unreachable: 'proxy unreachable',
     quota_synced: 'Quota synced', quota_stale: 'Quota stale', quota_never: 'Quota never synced',
     accounts_summary: 'Account Pool Summary', email: 'email', status: 'status', project: 'project', action: 'action', no_accounts: 'No accounts registered in OpenCode vault.',
     accounts_title: 'Account Pool', enabled: 'active', disabled: 'disabled', tier: 'plan', set_active: 'Set Active', active_badge: 'Active Primary',
@@ -179,10 +181,12 @@ const UI_TEXT = {
     egress_source_sticky: '每账号独立会话',
     egress_source_rotating: '共用轮换代理',
     egress_source_per_account: '按账号单独代理',
-    egress_hint_sticky: '每个账号使用各自的会话标识，代理可为每个账号固定一个独立出口。需要一个 sticky 代理监听端口。',
+    egress_hint_sticky: '每个账号使用各自的会话标识，代理为每个账号固定一个独立出口。代理需要是支持 X-NP-Session 的 sticky 监听端口。',
     egress_hint_rotating: '所有账号共用同一个轮换代理。地址每次请求都会变化，账号之间无法区分。',
     egress_hint_per_account: '每个账号使用自己配置的代理；未配置的账号回落到共用代理。',
     egress_active_source: '代理来源',
+    egress_check_proxy: '检测代理', egress_checking_proxy: '检测中...',
+    egress_proxy_ready: '代理可用', egress_proxy_unreachable: '代理不可用',
     quota_synced: '配额已同步', quota_stale: '配额已过期', quota_never: '配额从未同步',
     accounts_summary: '账户池摘要', email: '邮箱', status: '状态', project: '项目', action: '操作', no_accounts: '账户库中暂无账号。',
     accounts_title: '账户池', enabled: '启用', disabled: '停用', tier: '套餐', set_active: '设为主账号', active_badge: '当前主账号',
@@ -685,6 +689,30 @@ async function runCheck() {
   card.generation = data.generation || null;
   renderChatColumn();
   await loadAll({ silent: true });
+}
+
+// The proxy address in the settings says nothing about whether the listener
+// is running. Checking it here turns a silent measurement failure into a
+// visible answer.
+async function checkEgressProxy(btn) {
+  const badge = document.getElementById('egressProxyStatus');
+  if (btn) btn.disabled = true;
+  if (badge) badge.textContent = t('egress_checking_proxy');
+
+  try {
+    const res = await getJson('/api/action/proxy-health', { method: 'POST' });
+    if (badge) {
+      if (res.reachable) {
+        badge.innerHTML = `<span class="badge badge-ok">${t('egress_proxy_ready')}</span>`;
+      } else {
+        badge.innerHTML = `<span class="badge badge-fail" title="${escapeHtml(res.error || '')}">${t('egress_proxy_unreachable')}</span>`;
+      }
+    }
+  } catch (error) {
+    if (badge) badge.innerHTML = `<span class="badge badge-fail">${t('egress_proxy_unreachable')}</span>`;
+  }
+
+  if (btn) btn.disabled = false;
 }
 
 async function saveSettings() {
@@ -1684,7 +1712,11 @@ function renderSettings() {
           <p class="muted small" id="egressProxyHint" style="margin-top:-6px;">${egressProxyHint(egressProxySource())}</p>
 
           <label>${t('egress_proxy_url')}</label>
-          <input type="text" id="setEgressProxyUrl" value="${escapeHtml(state.settings?.egressProxyUrl || 'http://127.0.0.1:8128')}" spellcheck="false">
+          <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+            <input type="text" id="setEgressProxyUrl" value="${escapeHtml(state.settings?.egressProxyUrl || 'http://127.0.0.1:8128')}" spellcheck="false" style="flex:1 1 260px;">
+            <button class="btn btn-muted small-btn" onclick="checkEgressProxy(this)">${t('egress_check_proxy')}</button>
+            <span id="egressProxyStatus"></span>
+          </div>
         </div>
       </div>
 

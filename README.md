@@ -102,11 +102,11 @@ cp .env.example .env
 - **`Overview`**：顶部四张 KPI 卡（账号池、可用模型、最低剩余配额、今日模型测试数），其下三张活动图表并排一行——按模型家族的请求占比环形图、每日请求量堆叠柱状图（成功/失败）、按模型的请求量排行条形图；再下方是一张统一配额面板（周窗口 + 5 小时窗口的水平条形图，标注所属账号、项目与快照时间）。
 - **`Accounts`**：账户池表格列出每个账号的邮箱、状态、套餐、项目与**出口 IP**。点击 **`Measure Egress IPs`** 会逐个账号测量其出口地址，并��共用同一出口 IP 的账号分组列出——这些账号在 Google 看来是可以互相关联的。测量结果保存在 vault 中，代理地址与凭据不会出现在任何接口返回里。
 - **`Settings` → `Egress Proxy`**：选择账号访问 Google 的出口方式，三选一：
-  - `Sticky session per account`（默认）：每个账号带各自的会话标识（`X-NP-Session`），代理可为每个账号固定一个独立出口。需要一个 sticky 代理监听端口，例如 novaipstar 的 `python gateway.py --port 1090 --http-port 8128 --mode sticky`。
+  - `Sticky session per account`（默认）：每个账号带各自的会话标识（`X-NP-Session`），代理为每个账号固定一个独立出口。默认地址 `http://127.0.0.1:8128`，即 novaipstar 的 sticky 监听端口（`gateway.py --port 1090 --http-port 8128 --mode sticky`）；若该端口未运行，需要先启动它，否则测量会失败。
   - `Shared rotating proxy`：所有账号共用同一个轮换代理。地址每次请求都会变化，账号之间无法区分。
   - `Per-account proxy`：每个账号使用自己配置的代理，未配置的账号回落到共用代理。
 
-  代理地址填在同处的 `proxy address` 字段。
+  代理地址填在同处的 `proxy address` 字段，其旁的 `Check proxy` 按钮会立即验证该代理是否真的在监听（代理不可达时测量会失败，因此值得先确认）。
 - **`Models & Quotas`**：查看所有可用的 Antigravity 路由（如 `claude-opus-4-6-thinking`、`claude-sonnet-4-6`、`gemini-3.8-flash-high`、`gpt-oss-120b-medium` 等），包括 Max Tokens、Max Output、每模型配额进度条与重置倒计时。
 - **`Model Check`**：在线发起真实模型推理测试，实时反馈延迟（ms）与 Token 消耗记录，并自动写入 **`Activity`** 审计表。
 
@@ -183,6 +183,7 @@ novagravity/
 │   │   ├── egress-ip.mjs           # 出口 IP 归组与代理目标解析
 │   │   ├── egress-ip-probe.mjs     # 经各账号代理测量出口 IP
 │   │   ├── proxy-plan.mjs           # 出口代理来源与会话标识规划
+│   │   ├── proxy-health.mjs         # 出口代理连通性检查
 │   │   └── json-io.mjs             # 带 BOM 容错的 JSON 读写
 │   └── routes/
 │       ├── actions.mjs             # 账号管理、OAuth、设置与测试接口
@@ -191,7 +192,7 @@ novagravity/
 │       ├── quota-refresh.mjs       # 配额自动刷新调度
 │       └── status.mjs              # 状态输出防泄露过滤器
 ├── scripts/                        # 运维脚本 (故障注入、模型冒烟、回归基线)
-└── tests/                          # 自动化测试套件 (398 项测试全覆盖)
+└── tests/                          # 自动化测试套件 (406 项测试全覆盖)
 ```
 
 ---
@@ -204,7 +205,7 @@ novagravity/
 npm test
 ```
 
-预期输出：`398 tests, 398 pass, 0 fail`。
+预期输出：`406 tests, 406 pass, 0 fail`。
 
 ---
 

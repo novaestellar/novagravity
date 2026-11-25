@@ -30,6 +30,7 @@ import {
   markAccountEgressIp
 } from '../data/antigravity.mjs';
 import { buildDuplicateEgressIpGroups } from '../data/egress-ip.mjs';
+import { describeProxyEndpoint } from '../data/proxy-health.mjs';
 import {
   DEFAULT_EGRESS_PROXY_SOURCE,
   DEFAULT_EGRESS_PROXY_URL,
@@ -900,6 +901,14 @@ export async function handleAction(req, res) {
       }
       const result = await measureEgressIps();
       json(res, 200, result);
+      return;
+    }
+
+    // 3c. Is the configured egress proxy actually listening?
+    if (url.pathname === '/api/action/proxy-health' && req.method === 'POST') {
+      const settings = await readSettings();
+      const status = await describeProxyEndpoint({ endpoint: settings.egressProxyUrl });
+      json(res, 200, { ok: true, ...status });
       return;
     }
 
