@@ -39,7 +39,7 @@ process.env.NOVAGRAVITY_ACTIVITY_FILE = path.join(sandbox, 'activity.json');
 await fs.mkdir(path.join(sandbox, 'src', 'data'), { recursive: true });
 await fs.mkdir(path.join(sandbox, '.config', 'opencode'), { recursive: true });
 await fs.writeFile(
-  path.join(sandbox, 'src', 'data', 'settings.json'),
+  path.join(sandbox, '.config', 'opencode', 'novagravity-settings.json'),
   JSON.stringify({ defaultModel: 'gemini-4-hydrogen-sonar', temperature: 0.65, maxOutputTokens: 4096 })
 );
 await fs.writeFile(

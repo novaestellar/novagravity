@@ -84,6 +84,8 @@ cp .env.example .env
 | `NINEROUTER_NODE_API_KEY` | 注册到 9Router 的节点密钥（本网关不校验） | `sk-novagravity-local` |
 | `NOVAGRAVITY_ACTIVITY_FILE` | 审计日志文件路径 | `src/data/activity.json` |
 
+面板自身的设置（默认模型、温度、出口代理来源与地址）保存在 `~/.config/opencode/novagravity-settings.json`，**不在仓库内**——出口代理地址可能带有账号密码。`/api/action/settings` 返回的代理地址始终是脱敏形式（`http://***@host:port`）；在设置页原样保存不会覆盖掉真实地址。
+
 > 监听地址与端口固定为 `127.0.0.1:7155`（另加 `::1:7155`），不通过环境变量更改。
 
 ---
@@ -192,7 +194,7 @@ novagravity/
 │       ├── quota-refresh.mjs       # 配额自动刷新调度
 │       └── status.mjs              # 状态输出防泄露过滤器
 ├── scripts/                        # 运维脚本 (故障注入、模型冒烟、回归基线)
-└── tests/                          # 自动化测试套件 (406 项测试全覆盖)
+└── tests/                          # 自动化测试套件 (417 项测试全覆盖)
 ```
 
 ---
@@ -205,7 +207,7 @@ novagravity/
 npm test
 ```
 
-预期输出：`406 tests, 406 pass, 0 fail`。
+预期输出：`417 tests, 417 pass, 0 fail`。
 
 ---
 

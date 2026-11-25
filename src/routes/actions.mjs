@@ -29,7 +29,7 @@ import {
   collectEgressIpMeasurements,
   markAccountEgressIp
 } from '../data/antigravity.mjs';
-import { buildDuplicateEgressIpGroups } from '../data/egress-ip.mjs';
+import { buildDuplicateEgressIpGroups, maskProxyUrl } from '../data/egress-ip.mjs';
 import { describeProxyEndpoint } from '../data/proxy-health.mjs';
 import {
   DEFAULT_EGRESS_PROXY_SOURCE,
@@ -48,7 +48,10 @@ const CONFIG_DIR = path.join(os.homedir(), '.config', 'opencode');
 const VAULT_FILE = path.join(CONFIG_DIR, 'antigravity-accounts.json');
 const PLUGIN_CONFIG_FILE = path.join(CONFIG_DIR, 'antigravity.json');
 const MODELS_CACHE = path.resolve('src/data/models-cache.json');
-const SETTINGS_FILE = path.resolve('src/data/settings.json');
+// The settings hold the egress proxy address, which can carry credentials.
+// They live in the user config directory, never inside the repository, so a
+// proxy URL can never end up in a commit.
+const SETTINGS_FILE = path.join(CONFIG_DIR, 'novagravity-settings.json');
 async function readPluginConfig() {
   try {
     return await readJsonFile(PLUGIN_CONFIG_FILE);
@@ -83,6 +86,22 @@ async function readSettings() {
 
 async function writeSettings(settings) {
   await fs.writeFile(SETTINGS_FILE, JSON.stringify(settings, null, 2), 'utf-8');
+}
+
+/**
+ * Work out which proxy address to store.
+ *
+ * The settings response masks the proxy URL, so the form hands the mask back
+ * unchanged when the user did not edit the field. Storing that would replace
+ * the real address (and its credentials) with an unusable string. A submitted
+ * value that is the mask is therefore treated as "unchanged" and the stored
+ * value is kept.
+ */
+export function resolveSubmittedProxyUrl(submitted, stored) {
+  const value = typeof submitted === 'string' ? submitted.trim() : '';
+  if (!value) return stored || DEFAULT_EGRESS_PROXY_URL;
+  if (value === maskProxyUrl(stored)) return stored || DEFAULT_EGRESS_PROXY_URL;
+  return value;
 }
 
 /**
@@ -807,6 +826,9 @@ export async function handleAction(req, res) {
         const vault = await readVault().catch(() => ({ accounts: [], activeIndex: 0 }));
         json(res, 200, {
           ...settings,
+          // The proxy URL can carry credentials, so the response shows where the
+          // proxy is without showing who it belongs to.
+          egressProxyUrl: maskProxyUrl(settings.egressProxyUrl),
           pluginConfig,
           activeIndex: vault.activeIndex || 0,
           accounts: (vault.accounts || []).map((a, i) => ({
@@ -832,9 +854,12 @@ export async function handleAction(req, res) {
           egressProxySource: EGRESS_PROXY_SOURCES.some((s) => s.id === body.egressProxySource)
             ? body.egressProxySource
             : (current.egressProxySource || DEFAULT_EGRESS_PROXY_SOURCE),
-          egressProxyUrl: typeof body.egressProxyUrl === 'string'
-            ? body.egressProxyUrl.trim()
-            : (current.egressProxyUrl || DEFAULT_EGRESS_PROXY_URL)
+          // The form shows the masked address, because that is what the
+          // settings response can safely carry. When the submitted value is
+          // exactly that mask, the user did not touch the field, so the real
+          // address (and its credentials) is kept instead of overwriting it
+          // with the masked string.
+          egressProxyUrl: resolveSubmittedProxyUrl(body.egressProxyUrl, current.egressProxyUrl)
         };
         await writeSettings(updated);
 

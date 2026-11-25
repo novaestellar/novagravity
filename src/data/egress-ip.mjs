@@ -13,11 +13,13 @@ export function maskProxyUrl(raw) {
   if (!value) return '';
   try {
     const url = new URL(value);
-    if (url.username || url.password) {
-      url.username = '***';
-      url.password = '';
-    }
-    return url.toString();
+    if (!url.username && !url.password) return value;
+    // The credentials are replaced by hand rather than through URL.toString(),
+    // because that would also rewrite the rest of the address (a trailing
+    // slash, for example) and the masked value has to stay recognisable.
+    const authority = url.host;
+    const pathname = url.pathname === '/' ? '' : url.pathname;
+    return `${url.protocol}//***@${authority}${pathname}${url.search}${url.hash}`;
   } catch {
     return 'invalid-proxy-url';
   }

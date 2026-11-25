@@ -26,6 +26,10 @@ antigravity-accounts.json
 # Local runtime and databases
 src/data/activity.json
 src/data/models-cache.json
+# The dashboard settings hold the egress proxy address, which can carry
+# credentials. They live in the user config directory now; this entry keeps
+# an old copy from ever being committed.
+src/data/settings.json
 HANDOFF.md
 docs/
 
