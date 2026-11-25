@@ -69,6 +69,22 @@ const UI_TEXT = {
     argon_notice: 'Gemini 4 Argon is listed in Google\'s catalog but marked unavailable for standard Pro plan tiers. Test queries to Argon return 404.',
     model_alias_note: 'Legacy Google model aliases are preserved; canonical gateway route IDs are shown below each title.',
     probe_accounts: 'Probe Accounts', probe_running: 'Probing...',
+    egress_ip: 'egress IP', egress_measure: 'Measure Egress IPs', egress_measuring: 'Measuring...',
+    egress_never: 'not measured', egress_shared: 'shared IP', egress_host: 'host', egress_via_proxy: 'via proxy',
+    egress_duplicates_title: 'Accounts sharing an egress IP',
+    egress_duplicates_note: 'Accounts on one address can be correlated by Google. Give them separate proxies to separate their traffic.',
+    egress_no_duplicates: 'No two accounts share an egress IP.',
+    egress_proxy_title: 'Egress Proxy',
+    egress_proxy_sub: 'How each account reaches Google, and therefore which exit address it uses.',
+    egress_proxy_source: 'proxy source',
+    egress_proxy_url: 'proxy address',
+    egress_source_sticky: 'Sticky session per account',
+    egress_source_rotating: 'Shared rotating proxy',
+    egress_source_per_account: 'Per-account proxy',
+    egress_hint_sticky: 'Each account gets its own session key, so the proxy can pin a separate exit address per account. Needs a sticky proxy listener.',
+    egress_hint_rotating: 'Every account shares one rotating proxy. The address changes on every request, so no account can be told apart from another.',
+    egress_hint_per_account: 'Each account uses the proxy configured for it. An account without one falls back to the shared proxy.',
+    egress_active_source: 'proxy source',
     quota_synced: 'Quota synced', quota_stale: 'Quota stale', quota_never: 'Quota never synced',
     accounts_summary: 'Account Pool Summary', email: 'email', status: 'status', project: 'project', action: 'action', no_accounts: 'No accounts registered in OpenCode vault.',
     accounts_title: 'Account Pool', enabled: 'active', disabled: 'disabled', tier: 'plan', set_active: 'Set Active', active_badge: 'Active Primary',
@@ -151,6 +167,22 @@ const UI_TEXT = {
     argon_notice: 'Gemini 4 Argon 虽在 Google 目录中，但对当前 Pro 套餐标记为不可用，测试请求将返回 404。',
     model_alias_note: '保留旧版显示名称；底层真实网关 ID 显示在下方。',
     probe_accounts: '探测账户', probe_running: '探测中...',
+    egress_ip: '出口 IP', egress_measure: '测量出口 IP', egress_measuring: '测量中...',
+    egress_never: '未测量', egress_shared: 'IP 相同', egress_host: '主机', egress_via_proxy: '经代理',
+    egress_duplicates_title: '共用出口 IP 的账户',
+    egress_duplicates_note: '多个账户共用一个地址时，Google 很容易把它们关联起来。给它们配置各自的代理即可分离流量。',
+    egress_no_duplicates: '没有两个账户共用同一个出口 IP。',
+    egress_proxy_title: '出口代理',
+    egress_proxy_sub: '决定每个账号通过什么途径访问 Google，也就决定了它使用哪个出口地址。',
+    egress_proxy_source: '代理来源',
+    egress_proxy_url: '代理地址',
+    egress_source_sticky: '每账号独立会话',
+    egress_source_rotating: '共用轮换代理',
+    egress_source_per_account: '按账号单独代理',
+    egress_hint_sticky: '每个账号使用各自的会话标识，代理可为每个账号固定一个独立出口。需要一个 sticky 代理监听端口。',
+    egress_hint_rotating: '所有账号共用同一个轮换代理。地址每次请求都会变化，账号之间无法区分。',
+    egress_hint_per_account: '每个账号使用自己配置的代理；未配置的账号回落到共用代理。',
+    egress_active_source: '代理来源',
     quota_synced: '配额已同步', quota_stale: '配额已过期', quota_never: '配额从未同步',
     accounts_summary: '账户池摘要', email: '邮箱', status: '状态', project: '项目', action: '操作', no_accounts: '账户库中暂无账号。',
     accounts_title: '账户池', enabled: '启用', disabled: '停用', tier: '套餐', set_active: '设为主账号', active_badge: '当前主账号',
@@ -534,6 +566,20 @@ async function probeAccounts(btn) {
   await loadAll({ silent: true });
 }
 
+// Measuring the egress IP sends one request per account, each over that
+// account's own proxy when it has one. The button stays disabled until the
+// last measurement lands so a second click cannot double the traffic.
+async function measureEgressIps(btn) {
+  if (btn) { btn.disabled = true; btn.textContent = t('egress_measuring'); }
+  try {
+    await getJson('/api/action/egress-ip', { method: 'POST' });
+  } catch (error) {
+    alert(String(error?.message || error).slice(0, 200));
+  }
+  if (btn) { btn.disabled = false; btn.textContent = t('egress_measure'); }
+  await loadAll({ silent: true });
+}
+
 async function handle9RouterInject(btn) {
   if (btn) btn.disabled = true;
   const res = await getJson('/api/action/9router-inject', { method: 'POST' });
@@ -649,6 +695,8 @@ async function saveSettings() {
   const scheduling_mode = document.getElementById('setSchedMode')?.value || 'balance';
   const soft_quota_threshold_percent = parseInt(document.getElementById('setSoftQuota')?.value || '100', 10);
   const switch_on_first_rate_limit = document.getElementById('setSwitchFirst')?.checked ?? true;
+  const egressProxySource = document.getElementById('setEgressProxySource')?.value || 'sticky-session';
+  const egressProxyUrl = document.getElementById('setEgressProxyUrl')?.value || '';
 
   const saveBtn = document.getElementById('saveSettingsBtn');
   if (saveBtn) saveBtn.disabled = true;
@@ -663,7 +711,9 @@ async function saveSettings() {
       account_selection_strategy,
       scheduling_mode,
       soft_quota_threshold_percent,
-      switch_on_first_rate_limit
+      switch_on_first_rate_limit,
+      egressProxySource,
+      egressProxyUrl
     })
   });
   if (saveBtn) saveBtn.disabled = false;
@@ -1220,9 +1270,13 @@ function quotaCell(model) {
 }
 
 function accountRows(accounts) {
-  if (!accounts.length) return `<tr><td colspan="5" class="muted">${t('no_accounts')}</td></tr>`;
+  if (!accounts.length) return `<tr><td colspan="6" class="muted">${t('no_accounts')}</td></tr>`;
   const activeIdx = state.status?.activeIndex ?? 0;
   const now = Date.now();
+  const shared = new Set();
+  for (const group of egressDuplicateGroups()) {
+    for (const email of group.emails) shared.add(email);
+  }
   return accounts.map((a, i) => {
     const isActive = i === activeIdx;
     let healthBadge = `<span class="badge ${a.enabled ? 'badge-ok' : 'badge-fail'}">${a.enabled ? t('enabled') : t('disabled')}</span>`;
@@ -1242,11 +1296,14 @@ function accountRows(accounts) {
       }
     }
     const tierBadge = `<span class="badge badge-soft">${escapeHtml(a.tier || 'Starter Quota')}</span>`;
+    const email = a.email || 'unknown';
+    const egressCell = egressIpCell(a, shared.has(email));
     return `<tr>
       <td><b>${escapeHtml(a.email || 'unknown')}</b> ${isActive ? `<span class="badge badge-ok">${t('active_badge')}</span>` : ''}</td>
       <td>${healthBadge}</td>
       <td>${tierBadge}</td>
       <td><code>${escapeHtml(a.projectId || 'aicode-consumers')}</code></td>
+      <td>${egressCell}</td>
       <td>
         ${!isActive && a.enabled && !a.verificationRequired ? `<button class="btn btn-muted small-btn" onclick="setActiveAccount(${i})">${t('set_active')}</button>` : ''}
         <button class="btn btn-muted small-btn" onclick="toggleAccountEnabled('${a.email}', ${!a.enabled})">${a.enabled ? 'Disable' : 'Enable'}</button>
@@ -1254,6 +1311,52 @@ function accountRows(accounts) {
       </td>
     </tr>`;
   }).join('');
+}
+
+// The egress IP of an account is only meaningful once it was measured, and a
+// shared address is worth flagging: Google can correlate accounts that leave
+// from the same place.
+function egressIpCell(account, isShared) {
+  const ip = account.egressIp;
+  if (!ip) {
+    const reason = account.egressIpError ? `: ${account.egressIpError}` : '';
+    return `<span class="badge badge-soft" title="${escapeHtml(reason || t('egress_never'))}">${t('egress_never')}</span>`;
+  }
+  const via = account.egressIpSource === 'proxy' ? t('egress_via_proxy') : t('egress_host');
+  const title = isShared ? `${t('egress_shared')} · ${ip}` : `${ip} · ${via}`;
+  const tone = isShared ? 'badge-warn' : 'badge-soft';
+  return `<span class="badge ${tone}" data-egress-ip="1" title="${escapeHtml(title)}"><code>${escapeHtml(ip)}</code></span>`;
+}
+
+function egressDuplicateGroups() {
+  const accounts = state.status?.accounts || [];
+  const byIp = new Map();
+  for (const account of accounts) {
+    const ip = account?.egressIp;
+    if (!ip) continue;
+    const emails = byIp.get(ip) || [];
+    emails.push(account.email || account.id || 'unknown');
+    byIp.set(ip, emails);
+  }
+  return [...byIp.entries()]
+    .filter(([, emails]) => emails.length > 1)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([ip, emails]) => ({ ip, emails: emails.sort((x, y) => x.localeCompare(y)) }));
+}
+
+function egressDuplicatePanel() {
+  const groups = egressDuplicateGroups();
+  if (!groups.length) {
+    return `<div class="notice-panel-inline" id="egress-duplicates" hidden>${t('egress_no_duplicates')}</div>`;
+  }
+  const rows = groups.map((group) => `
+    <li><code>${escapeHtml(group.ip)}</code><span class="muted small">${escapeHtml(group.emails.join(', '))}</span></li>`).join('');
+  return `
+    <div class="notice-panel-inline egress-duplicates" id="egress-duplicates">
+      <b>${t('egress_duplicates_title')}</b>
+      <p class="small" style="margin:6px 0 10px">${t('egress_duplicates_note')}</p>
+      <ul class="egress-duplicate-list">${rows}</ul>
+    </div>`;
 }
 
 function renderOverview() {
@@ -1351,12 +1454,15 @@ function renderAccounts() {
     <div class="panel">
       <h2 class="with-sub">
         <span>${t('accounts_title')} ${quotaAgeBadge()}</span>
+        <button class="btn small-btn" onclick="measureEgressIps(this)">${t('egress_measure')}</button>
         <button class="btn small-btn" onclick="probeAccounts(this)">${t('probe_accounts')}</button>
         <button class="btn small-btn" onclick="startAddAccount()">${t('add_account')}</button>
       </h2>
       <div class="notice-panel-inline">Accounts registered in the OpenCode Antigravity Vault. The active primary account is used for outbound generation. Multi-account requests rotate automatically via the hybrid algorithm.</div>
+      <p class="muted small" style="margin-bottom:12px;">${t('egress_active_source')}: <b>${escapeHtml(egressProxySourceLabel())}</b> · <code>${escapeHtml(state.settings?.egressProxyUrl || 'http://127.0.0.1:8128')}</code></p>
+      ${egressDuplicatePanel()}
       <div class="table-scroll"><table>
-        <thead><tr><th>${t('email')}</th><th>${t('status')}</th><th>${t('tier')}</th><th>${t('project')}</th><th>${t('action')}</th></tr></thead>
+        <thead><tr><th>${t('email')}</th><th>${t('status')}</th><th>${t('tier')}</th><th>${t('project')}</th><th>${t('egress_ip')}</th><th>${t('action')}</th></tr></thead>
         <tbody>${accountRows(state.status?.accounts || [])}</tbody>
       </table></div>
     </div>`;
@@ -1484,6 +1590,28 @@ function renderActivity() {
   </div>`;
 }
 
+// The three proxy sources and what each one means for the accounts.
+const EGRESS_PROXY_SOURCES = [
+  { id: 'sticky-session', labelKey: 'egress_source_sticky', hintKey: 'egress_hint_sticky' },
+  { id: 'rotating-shared', labelKey: 'egress_source_rotating', hintKey: 'egress_hint_rotating' },
+  { id: 'per-account', labelKey: 'egress_source_per_account', hintKey: 'egress_hint_per_account' }
+];
+
+function egressProxySource() {
+  const chosen = state.settings?.egressProxySource;
+  return EGRESS_PROXY_SOURCES.some((s) => s.id === chosen) ? chosen : 'sticky-session';
+}
+
+function egressProxyHint(sourceId) {
+  const source = EGRESS_PROXY_SOURCES.find((s) => s.id === sourceId);
+  return source ? t(source.hintKey) : '';
+}
+
+function egressProxySourceLabel(sourceId = egressProxySource()) {
+  const source = EGRESS_PROXY_SOURCES.find((s) => s.id === sourceId);
+  return source ? t(source.labelKey) : sourceId;
+}
+
 function renderSettings() {
   const accounts = state.status?.accounts || [];
   const models = (state.status?.models || []).filter((m) => !m.disabled);
@@ -1545,6 +1673,22 @@ function renderSettings() {
       </div>
 
       <div style="border-top:1px solid var(--border); padding-top:20px; margin-top:16px;">
+        <h3 style="font-family:var(--display); font-size:16px; margin-bottom:12px; color:var(--primary);">${t('egress_proxy_title')}</h3>
+        <p class="muted small" style="margin-bottom:16px;">${t('egress_proxy_sub')}</p>
+
+        <div class="form-col">
+          <label>${t('egress_proxy_source')}</label>
+          <select id="setEgressProxySource" onchange="document.getElementById('egressProxyHint').textContent = egressProxyHint(this.value)">
+            ${EGRESS_PROXY_SOURCES.map((s) => `<option value="${s.id}" ${s.id === egressProxySource() ? 'selected' : ''}>${t(s.labelKey)}</option>`).join('')}
+          </select>
+          <p class="muted small" id="egressProxyHint" style="margin-top:-6px;">${egressProxyHint(egressProxySource())}</p>
+
+          <label>${t('egress_proxy_url')}</label>
+          <input type="text" id="setEgressProxyUrl" value="${escapeHtml(state.settings?.egressProxyUrl || 'http://127.0.0.1:8128')}" spellcheck="false">
+        </div>
+      </div>
+
+      <div style="border-top:1px solid var(--border); padding-top:20px; margin-top:20px;">
         <h3 style="font-family:var(--display); font-size:16px; margin-bottom:16px; color:var(--primary);">Dashboard &amp; Model Check Defaults</h3>
         
         <div class="form-col">

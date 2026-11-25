@@ -197,6 +197,10 @@ export async function readPluginStatus({ configDir, modelsCache } = {}) {
             blockedAt: typeof acc.blockedAt === 'number' ? acc.blockedAt : null,
             healthyAt: typeof acc.healthyAt === 'number' ? acc.healthyAt : null,
             latencyEwmaMs: typeof acc.latencyEwmaMs === 'number' ? acc.latencyEwmaMs : null,
+            egressIp: typeof acc.egressIp === 'string' && acc.egressIp ? acc.egressIp : null,
+            egressIpSource: typeof acc.egressIpSource === 'string' ? acc.egressIpSource : null,
+            egressIpCheckedAt: typeof acc.egressIpCheckedAt === 'string' ? acc.egressIpCheckedAt : null,
+            egressIpError: typeof acc.egressIpError === 'string' ? acc.egressIpError : null,
             lastProbe: acc.lastProbe && typeof acc.lastProbe === 'object'
               ? {
                 at: acc.lastProbe.at || null,
