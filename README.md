@@ -197,7 +197,7 @@ novagravity/
 │       ├── quota-refresh.mjs       # 配额自动刷新调度
 │       └── status.mjs              # 状态输出防泄露过滤器
 ├── scripts/                        # 运维脚本 (故障注入、模型冒烟、回归基线)
-└── tests/                          # 自动化测试套件 (427 项测试全覆盖)
+└── tests/                          # 自动化测试套件 (433 项测试全覆盖)
 ```
 
 ---
@@ -210,7 +210,7 @@ novagravity/
 npm test
 ```
 
-预期输出：`427 tests, 427 pass, 0 fail`。
+预期输出：`433 tests, 433 pass, 0 fail`。
 
 ---
 

@@ -16,16 +16,18 @@ import { ProxyAgent } from 'undici';
  */
 
 const agents = new Map();
-let disabled = false;
+// Routing is off until the settings say otherwise. The name says it plainly:
+// the flag is the state, not its negation.
+let enabled = false;
 
-/** Turn the routing off without touching the agents that already exist. */
-export function setProxyRoutingEnabled(enabled) {
-  disabled = !enabled;
+/** Turn the routing on or off without touching the agents that already exist. */
+export function setProxyRoutingEnabled(value) {
+  enabled = Boolean(value);
 }
 
 /** A request only goes through a proxy when routing is on. */
 export function isProxyRoutingEnabled() {
-  return !disabled;
+  return enabled;
 }
 
 function keyFor(proxyUrl, sessionKey) {

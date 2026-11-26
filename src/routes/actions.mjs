@@ -986,13 +986,16 @@ export async function handleAction(req, res) {
 
       try {
         const { account, accessToken } = await activeToken();
+        // The account that answers is the account whose proxy the traffic has
+        // to leave through, so the exit address Google sees stays tied to it.
         const result = await requestChat({
           accessToken,
           projectId: account.projectId,
           model,
           prompt,
           temperature,
-          maxOutputTokens
+          maxOutputTokens,
+          proxyTarget: proxyTargetForAccount(settings, account)
         });
         await appendActivity({
           kind: 'chat',

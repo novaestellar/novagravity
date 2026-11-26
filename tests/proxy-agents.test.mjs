@@ -31,11 +31,18 @@ test('two_accounts_with_different_session_keys_get_different_agents', () => {
   assert.notEqual(a, b, 'a pooled connection is pinned to one session key');
 });
 
-test('routing_can_be_switched_off', () => {
-  setProxyRoutingEnabled(false);
-  assert.equal(isProxyRoutingEnabled(), false);
+test('routing_is_off_until_it_is_asked_for', () => {
+  // The switch was inverted once: the flag was stored as "disabled", so
+  // isProxyRoutingEnabled() returned true in a fresh process and every
+  // request went through a proxy nobody had switched on.
+  assert.equal(isProxyRoutingEnabled(), false, 'a fresh process must not route');
+});
+
+test('routing_can_be_switched_off_and_on', () => {
   setProxyRoutingEnabled(true);
   assert.equal(isProxyRoutingEnabled(), true);
+  setProxyRoutingEnabled(false);
+  assert.equal(isProxyRoutingEnabled(), false);
 });
 
 test('the_pool_can_be_dropped_when_the_proxy_settings_change', async () => {
