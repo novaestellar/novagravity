@@ -1053,6 +1053,10 @@ export function markAccountProbeResult(vault, account, { http = 0, reason = null
   } else if (reason === 'TOS_VIOLATION') {
     target.blockedReason = 'TOS_VIOLATION';
     target.blockedAt = now;
+    // Google has disabled this account. Do not let the normal account
+    // rotation select it again until the user resolves the appeal outside the
+    // dashboard. This is not a cooldown and must survive process restarts.
+    target.enabled = false;
     // A ToS ban is not a verification gate; showing both would be misleading.
     delete target.verificationRequired;
     delete target.verificationRequiredAt;
