@@ -85,6 +85,10 @@ const UI_TEXT = {
     egress_hint_rotating: 'Every account shares one rotating proxy. The address changes on every request, so no account can be told apart from another.',
     egress_hint_per_account: 'Each account uses the proxy configured for it. An account without one falls back to the shared proxy.',
     egress_active_source: 'proxy source',
+    client_identity_title: 'Outbound client identity',
+    client_identity_checked: 'last checked',
+    client_identity_never: 'not checked yet',
+    client_identity_refresh: 'Check for a newer release',
     egress_check_proxy: 'Check proxy', egress_checking_proxy: 'checking...',
     egress_proxy_ready: 'proxy reachable', egress_proxy_unreachable: 'proxy unreachable',
     egress_routing_label: 'Route model traffic through the proxy',
@@ -189,6 +193,10 @@ const UI_TEXT = {
     egress_hint_rotating: '所有账号共用同一个轮换代理。地址每次请求都会变化，账号之间无法区分。',
     egress_hint_per_account: '每个账号使用自己配置的代理；未配置的账号回落到共用代理。',
     egress_active_source: '代理来源',
+    client_identity_title: '出站客户端标识',
+    client_identity_checked: 'terakhir dicek',
+    client_identity_never: 'belum pernah dicek',
+    client_identity_refresh: 'Cek rilis terbaru',
     egress_check_proxy: '检测代理', egress_checking_proxy: '检测中...',
     egress_proxy_ready: '代理可用', egress_proxy_unreachable: '代理不可用',
     egress_routing_label: '模型流量走代理',
@@ -302,16 +310,18 @@ async function getJson(url, options) {
 
 async function loadAll({ silent = false } = {}) {
   if (!silent) state.loading = true;
-  const [status, activity, settings, nineRouter] = await Promise.all([
+  const [status, activity, settings, nineRouter, userAgent] = await Promise.all([
     getJson('/api/status').catch((err) => ({ error: err.message })),
     getJson('/api/action/activity').catch(() => ({ entries: [], summary: null })),
     getJson('/api/action/settings').catch(() => null),
-    getJson('/api/action/9router-status').catch(() => null)
+    getJson('/api/action/9router-status').catch(() => null),
+    getJson('/api/action/user-agent').catch(() => null)
   ]);
   state.status = status;
   state.activity = activity;
   state.settings = settings;
   state.nineRouter = nineRouter;
+  state.userAgent = userAgent;
   state.verification = await getJson('/api/action/verify-status').catch((err) => ({ error: err.message }));
   state.loading = false;
   updateKpis();
@@ -1397,6 +1407,41 @@ function egressDuplicatePanel() {
     </div>`;
 }
 
+// Which official client version the outbound requests report. A stale
+// version is a free signal for upstream, so it is worth being able to see it.
+function clientIdentityPanel() {
+  const ua = state.userAgent || null;
+  if (!ua || !ua.userAgent) {
+    return `<div class="notice-panel-inline" id="client-identity" hidden>${t('client_identity_title')}</div>`;
+  }
+  const checked = ua.lastCheckAt
+    ? new Date(ua.lastCheckAt).toLocaleString()
+    : t('client_identity_never');
+  return `
+    <div class="notice-panel-inline" id="client-identity">
+      <b>${t('client_identity_title')}</b>
+      <p class="small" style="margin:6px 0 0">
+        <code>${escapeHtml(ua.userAgent)}</code>
+      </p>
+      <p class="muted small" style="margin:4px 0 0">
+        ${t('client_identity_checked')} ${escapeHtml(checked)} ·
+        <button class="btn small-btn" onclick="refreshClientIdentity(this)">${t('client_identity_refresh')}</button>
+      </p>
+    </div>`;
+}
+
+async function refreshClientIdentity(btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const res = await getJson('/api/action/user-agent/refresh', { method: 'POST' });
+    state.userAgent = res;
+    renderContent();
+  } catch (error) {
+    state.userAgent = { error: error.message };
+    renderContent();
+  }
+}
+
 function renderOverview() {
   const groups = state.status?.quotaGroups || [];
   const weekly = state.status?.weeklyQuota || {};
@@ -1499,6 +1544,7 @@ function renderAccounts() {
       <div class="notice-panel-inline">Accounts registered in the OpenCode Antigravity Vault. The active primary account is used for outbound generation. Multi-account requests rotate automatically via the hybrid algorithm.</div>
       <p class="muted small" style="margin-bottom:12px;">${t('egress_active_source')}: <b>${escapeHtml(egressProxySourceLabel())}</b> · <code>${escapeHtml(state.settings?.egressProxyUrl || 'http://127.0.0.1:8128')}</code> · ${t('egress_routing_state')}: <b>${state.settings?.egressProxyRouting ? t('egress_routing_on').split(':')[0] : t('egress_routing_off').split(':')[0]}</b></p>
       ${egressDuplicatePanel()}
+      ${clientIdentityPanel()}
       <div class="table-scroll"><table>
         <thead><tr><th>${t('email')}</th><th>${t('status')}</th><th>${t('tier')}</th><th>${t('project')}</th><th>${t('egress_ip')}</th><th>${t('action')}</th></tr></thead>
         <tbody>${accountRows(state.status?.accounts || [])}</tbody>

@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { accountIdentity as identityForEgress } from './egress-ip.mjs';
 import { agentForAccount, isProxyRoutingEnabled } from './proxy-agents.mjs';
 import { probeEgressIpWithCurl } from './egress-ip-probe.mjs';
+import { HubUserAgent, isSupportedHubVersion } from './hub-version.mjs';
 
 /**
  * Bridge to the official opencode-antigravity-auth package.
@@ -75,7 +76,7 @@ export async function pluginBridge() {
       const constants = await import(
         pathToFileURL(path.join(dir, 'dist', 'src', 'constants.js')).href
       );
-      return {
+      const bridge = {
         dir,
         authorizeAntigravity: entry.authorizeAntigravity,
         exchangeAntigravity: entry.exchangeAntigravity,
@@ -88,9 +89,58 @@ export async function pluginBridge() {
         userAgent: constants.getAntigravityUserAgent(),
         systemInstruction: constants.ANTIGRAVITY_SYSTEM_INSTRUCTION
       };
+
+      // The plugin resolves its own User-Agent from a runtime version constant
+      // that it refreshes from the Hub update manifest. novagravity reads the
+      // plugin's User-Agent directly, so it would inherit the plugin's
+      // hardcoded fallback forever. The holder keeps the agent current and
+      // only ever swaps in a strictly newer, supported release.
+      bridge.hubUserAgent = new HubUserAgent({
+        currentUserAgent: bridge.userAgent,
+        changelists: constants.ANTIGRAVITY_HUB_CHANGELISTS || {},
+        isSupported: (version) => isSupportedHubVersion(version, constants.ANTIGRAVITY_MINIMUM_VERSION)
+      });
+
+      return bridge;
     })();
   }
   return bridgePromise;
+}
+
+/**
+ * The User-Agent to send on the next request.
+ *
+ * It is resolved per request, not captured at startup, so a version upgrade
+ * that lands after the server booted still takes effect. The first call also
+ * performs the release lookup, so a process that starts later does not keep
+ * reporting the plugin's fallback version for its whole lifetime.
+ */
+export async function currentUserAgent() {
+  const bridge = await pluginBridge();
+  if (!bridge.hubUserAgent) return bridge.userAgent;
+  await bridge.hubUserAgent.ensure();
+  return bridge.hubUserAgent.current();
+}
+
+/** A short description of the outbound client identity, for the dashboard. */
+export async function userAgentStatus() {
+  const bridge = await pluginBridge();
+  if (!bridge.hubUserAgent) {
+    return { userAgent: bridge.userAgent, version: null, source: 'plugin', lastCheckAt: null };
+  }
+  return bridge.hubUserAgent.describe();
+}
+
+/**
+ * Look for a newer official Hub release.
+ *
+ * Safe to call at any time: a failed lookup keeps the current User-Agent and
+ * never throws.
+ */
+export async function refreshUserAgent({ force = false } = {}) {
+  const bridge = await pluginBridge();
+  if (!bridge.hubUserAgent) return null;
+  return bridge.hubUserAgent.refresh({ force });
 }
 
 let gatewayPostImpl = null;
@@ -175,7 +225,7 @@ export function gatewayPost({ accessToken, pathName, body, signal, proxyTarget =
         Authorization: `Bearer ${accessToken}`,
         'Content-Type': 'application/json',
         ...(isStream ? { Accept: 'text/event-stream' } : {}),
-        'User-Agent': bridge.userAgent
+        'User-Agent': await currentUserAgent()
       },
       body: JSON.stringify(body)
     };
@@ -314,7 +364,7 @@ export async function fetchRateLimitBuckets(accessToken, projectId, signal) {
     headers: {
       Authorization: `Bearer ${accessToken}`,
       'Content-Type': 'application/json',
-      'User-Agent': bridge.userAgent
+      'User-Agent': await currentUserAgent()
     },
     body: JSON.stringify(projectId ? { project: projectId } : {})
   });

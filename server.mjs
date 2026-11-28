@@ -13,12 +13,13 @@ if (env.loaded) {
   console.log(`[novagravity] .env loaded (${env.applied.length} applied, ${env.skipped.length} overridden by the environment)`);
 }
 
-const [{ createApp }, { readPluginStatus }, { startQuotaAutoRefresh }, { setProxyRoutingEnabled }, { readJsonFile }] = await Promise.all([
+const [{ createApp }, { readPluginStatus }, { startQuotaAutoRefresh }, { setProxyRoutingEnabled }, { readJsonFile }, { refreshUserAgent }] = await Promise.all([
   import('./src/http/app.mjs'),
   import('./src/data/plugin-status.mjs'),
   import('./src/routes/actions.mjs'),
   import('./src/data/proxy-agents.mjs'),
-  import('./src/data/json-io.mjs')
+  import('./src/data/json-io.mjs'),
+  import('./src/data/antigravity.mjs')
 ]);
 
 // The proxy routing switch lives with the other settings. It is off unless
@@ -40,6 +41,22 @@ const app = createApp({
 
 // Keep models-cache.json (and every dashboard quota bar) honest, not 30h old.
 startQuotaAutoRefresh();
+
+// The outbound client reports the official Antigravity Hub release in its
+// User-Agent. The plugin resolves that release at its own startup, so
+// novagravity would otherwise keep reporting a version that is many releases
+// behind. Refresh it here too: once at boot and then on the same cadence the
+// plugin uses. A failed lookup keeps the current User-Agent, so this can
+// never break the request path.
+const userAgentTimer = setInterval(() => {
+  void refreshUserAgent().catch(() => {});
+}, 3 * 60 * 60 * 1000);
+userAgentTimer.unref?.();
+void refreshUserAgent({ force: true })
+  .then((state) => {
+    if (state?.userAgent) console.log(`[novagravity] outbound User-Agent: ${state.userAgent}`);
+  })
+  .catch(() => {});
 
 const server = http.createServer(app);
 

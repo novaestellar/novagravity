@@ -21,7 +21,9 @@ import {
   removeAccountFromVault,
   gatewayPost,
   extractErrorReason,
-  markAccountProbeResult
+  markAccountProbeResult,
+  userAgentStatus,
+  refreshUserAgent
 } from '../data/antigravity.mjs';
 import { appendActivity, readActivity, summarizeActivity, clearActivity } from '../data/activity.mjs';
 import { configureQuotaRefresh, refreshQuotaForActiveAccount } from './quota-refresh.mjs';
@@ -966,6 +968,21 @@ export async function handleAction(req, res) {
       const failed = snapshot.quotaWarnings.length > 0;
       await appendActivity({ kind: 'quota-refresh', ok: !failed, status: failed ? 502 : 200 });
       json(res, failed ? 502 : 200, snapshot);
+      return;
+    }
+
+    // 3d. Which official Hub release does the outbound client report, and can
+    // it be upgraded to a newer one? A stale version is a free signal for
+    // upstream and can cost segmented-model access.
+    if (url.pathname === '/api/action/user-agent' && req.method === 'GET') {
+      const status = await userAgentStatus();
+      json(res, 200, { ok: true, ...status });
+      return;
+    }
+
+    if (url.pathname === '/api/action/user-agent/refresh' && req.method === 'POST') {
+      const status = await refreshUserAgent({ force: true });
+      json(res, 200, { ok: true, ...(status || (await userAgentStatus())) });
       return;
     }
 
