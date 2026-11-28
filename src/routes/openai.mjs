@@ -1071,6 +1071,12 @@ export function createOpenAIChatHandler(dependencies = {}) {
             ok: true,
             status: 200,
             ms: Date.now() - startedAt,
+            // The streamed path recorded no token usage, so a streamed request
+            // looked free in the activity log while the non-streamed path
+            // reported it. That made the request mix impossible to read.
+            inputTokens: state?.usage?.promptTokenCount ?? null,
+            outputTokens: state?.usage?.candidatesTokenCount ?? null,
+            totalTokens: state?.usage?.totalTokenCount ?? null,
             signatures: converted.signatureStats,
             ...(retryHistory.length ? { upstreamTrace: { retries: retryHistory } } : {})
           });
