@@ -1260,9 +1260,26 @@ export function removeAccountFromVault(vault, { email = null, id = null } = {}) 
   return removed;
 }
 
+/**
+ * The account to use when the caller does not pick one itself.
+ *
+ * The fallback must stay inside the eligibility rules. It used to return
+ * `accounts[activeIndex]` without any check, so a pool where every account
+ * was ineligible - all benched by a 429 cooldown, or all waiting on a
+ * verification gate - could hand back an account Google has already
+ * suspended for a TOS violation. One vault edit away from sending a request
+ * to a banned account is not an acceptable failure mode, so the fallback
+ * returns nothing instead.
+ */
 export function activeAccount(vault, model = '') {
   const selected = selectActiveAccount(vault, model);
   if (selected) return selected.account;
+
+  const accounts = Array.isArray(vault?.accounts) ? vault.accounts : [];
   const index = typeof vault?.activeIndex === 'number' ? vault.activeIndex : 0;
-  return vault?.accounts?.[index] || vault?.accounts?.[0] || null;
+  const candidates = [accounts[index], accounts[0]].filter(Boolean);
+  for (const account of candidates) {
+    if (isAccountEligible(account, model)) return account;
+  }
+  return null;
 }

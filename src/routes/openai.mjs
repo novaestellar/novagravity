@@ -25,6 +25,8 @@ import {
   scopeSessionIdToAccount,
   sessionIdWithProject
 } from '../data/session-scope.mjs';
+import { RateGuard } from '../data/rate-guard.mjs';
+import { accountRateGuard, createIsolatedRateGuard, waitForAccountRateBudget } from '../data/account-rate-budget.mjs';
 import { convertOpenAIChatRequest, convertGeminiResponse, parseGeminiStreamEvent, mapGeminiFinishReason } from './openai-conversion.mjs';
 
 // One scope per account, per process. The salt is random on every start, so
@@ -87,6 +89,15 @@ const ACCOUNT_SLOT_MIN_GAP_MS = 300;
 const REQUEST_JITTER_MIN_MS = 200;
 const REQUEST_JITTER_MAX_MS = 800;
 const accountGates = new Map(); // accountId -> { busy, lastAt }
+
+// A request rate per account. The concurrency gate above caps how many
+// generations run at once on one account; this caps how fast that account is
+// asked to work. Without it a client that sends requests back to back lands
+// them on one account as fast as the round trip allows, which is exactly the
+// shape upstream reads as machine traffic.
+//
+// The guard and its policy live in `data/account-rate-budget.mjs`, shared with
+// the playground route so both spend the same per-account budget.
 
 function accountGate(key) {
   const id = typeof key === 'string' && key ? key : 'unknown';
@@ -499,6 +510,19 @@ export function createOpenAIChatHandler(dependencies = {}) {
     : (Number.isFinite(dependencies.jitterMinMs)
       ? Math.max(0, Math.min(dependencies.jitterMinMs, jitterMaxMs))
       : REQUEST_JITTER_MIN_MS);
+  // The guard for this handler.
+  //
+  // In production the budget is shared process-wide, so the playground and
+  // this route spend the same per-account budget. A handler that was built
+  // with a stubbed account source is a test, and a test must not spend or
+  // inherit a budget: sharing one would let an early test throttle a later
+  // one, and the later test would measure the wait instead of the behaviour
+  // it is about. Tests can also inject their own guard to pin the timing.
+  const rateGuard = dependencies.rateGuard && typeof dependencies.rateGuard.acquire === 'function'
+    ? dependencies.rateGuard
+    : (activeToken === globalActiveToken
+      ? accountRateGuard
+      : createIsolatedRateGuard());
   const recordActivity = async (entry) => {
     try { await appendActivity(entry); } catch { /* Logging must not change the response protocol/status. */ }
   };
@@ -684,6 +708,11 @@ export function createOpenAIChatHandler(dependencies = {}) {
             ? { ...requestPayload, sessionId: scopedSessionId }
             : requestPayload;
           if (!hasTools) await requestJitter(jitterMinMs, jitterMaxMs);
+          // The rate guard throttles, it never drops. If this account is over
+          // its request budget, the request waits here instead of being sent
+          // and refused. The wait is bounded so a busy account can never push
+          // a turn past the client connect timeout.
+          await waitForAccountRateBudget(creds.account, { signal, guard: rateGuard });
           // Leaving the previous account parked is the one mistake this gate can
           // make permanent, so a new attempt always frees the old lease first.
           activeLease?.release();

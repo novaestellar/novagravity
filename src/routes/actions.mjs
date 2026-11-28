@@ -34,6 +34,7 @@ import {
 import { buildDuplicateEgressIpGroups, maskProxyUrl } from '../data/egress-ip.mjs';
 import { describeProxyEndpoint } from '../data/proxy-health.mjs';
 import { resetProxyAgents, setProxyRoutingEnabled } from '../data/proxy-agents.mjs';
+import { waitForAccountRateBudget } from '../data/account-rate-budget.mjs';
 import {
   DEFAULT_EGRESS_PROXY_SOURCE,
   DEFAULT_EGRESS_PROXY_URL,
@@ -1003,6 +1004,12 @@ export async function handleAction(req, res) {
 
       try {
         const { account, accessToken } = await activeToken();
+        // The playground used to have no throttle at all, so it could drive
+        // Google as fast as the round trip allowed. The activity log shows
+        // that path making 133 requests in one hour on one account, which is
+        // the pattern that ends in a TOS ban. It now waits for the account's
+        // request budget like every other route.
+        await waitForAccountRateBudget(account);
         // The account that answers is the account whose proxy the traffic has
         // to leave through, so the exit address Google sees stays tied to it.
         const result = await requestChat({
