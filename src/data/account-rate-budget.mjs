@@ -1,4 +1,5 @@
 import { RateGuard } from './rate-guard.mjs';
+import { PoolRateGuard } from './pool-rate-guard.mjs';
 
 /**
  * The shared request-rate policy for every route that talks to Google.
@@ -77,6 +78,54 @@ export function setRateGuardForTests(guard = null) {
 /** The guard the budget currently spends from. */
 export function currentRateGuard() {
   return activeGuard;
+}
+
+// The pool budget caps the fan-out of a rotation storm.
+//
+// The per-account guard cannot see one: every rotation lands on a different
+// account, so each account stays inside its own budget while the pool as a
+// whole sends one request per account in quick succession. This ceiling is
+// looser than the per-account one on purpose - it caps the storm, it does
+// not pace normal traffic.
+//
+// The observed normal rate is a handful of requests a minute across the
+// whole pool, so a ceiling of 20 leaves a wide margin while still stopping a
+// seven-way rotation from firing seven requests back to back.
+export const DEFAULT_POOL_MAX_PER_MINUTE = 20;
+
+export const poolRateGuard = new PoolRateGuard({
+  maxPerMinute: DEFAULT_POOL_MAX_PER_MINUTE,
+  minGapMs: 0
+});
+
+let activePoolGuard = poolRateGuard;
+
+/** Test seam: point the pool budget at a different guard. */
+export function setPoolRateGuardForTests(guard = null) {
+  activePoolGuard = guard && typeof guard.acquire === 'function' ? guard : poolRateGuard;
+  return activePoolGuard;
+}
+
+/**
+ * Wait until the pool may send another request.
+ *
+ * Unlike the per-account budget, this one does not simply wait and let the
+ * request through. Its job is to stop a rotation storm, and a storm is made
+ * of several requests inside one window. Waiting would only delay the storm:
+ * the rotation would keep going and the requests would still leave, just
+ * later and in a tighter clump.
+ *
+ * So the pool budget refuses instead of waiting. A refusal here means the
+ * rotation stops and the client gets the last non-2xx the pool produced,
+ * which is the honest answer: the pool is already working hard enough.
+ */
+export async function waitForPoolBudget({ signal = null, guard = null } = {}) {
+  const effective = guard || activePoolGuard;
+  if (!effective) return { ok: true, reason: null, waitMs: 0 };
+
+  const verdict = effective.acquire('');
+  if (verdict.ok) return { ok: true, reason: null, waitMs: 0 };
+  return { ok: false, reason: verdict.reason, waitMs: verdict.waitMs };
 }
 
 /**

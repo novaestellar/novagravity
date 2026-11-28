@@ -26,7 +26,14 @@ import {
   sessionIdWithProject
 } from '../data/session-scope.mjs';
 import { RateGuard } from '../data/rate-guard.mjs';
-import { accountRateGuard, createIsolatedRateGuard, waitForAccountRateBudget } from '../data/account-rate-budget.mjs';
+import {
+  accountRateGuard,
+  createIsolatedRateGuard,
+  poolRateGuard,
+  waitForAccountRateBudget,
+  waitForPoolBudget
+} from '../data/account-rate-budget.mjs';
+import { PoolRateGuard } from '../data/pool-rate-guard.mjs';
 import { convertOpenAIChatRequest, convertGeminiResponse, parseGeminiStreamEvent, mapGeminiFinishReason } from './openai-conversion.mjs';
 
 // One scope per account, per process. The salt is random on every start, so
@@ -523,6 +530,13 @@ export function createOpenAIChatHandler(dependencies = {}) {
     : (activeToken === globalActiveToken
       ? accountRateGuard
       : createIsolatedRateGuard());
+  // The pool budget follows the same rule: shared in production, isolated for
+  // a handler with a stubbed account source.
+  const poolGuard = dependencies.poolRateGuard && typeof dependencies.poolRateGuard.acquire === 'function'
+    ? dependencies.poolRateGuard
+    : (activeToken === globalActiveToken
+      ? poolRateGuard
+      : new PoolRateGuard({ maxPerMinute: 0, minGapMs: 0, enabled: false }));
   const recordActivity = async (entry) => {
     try { await appendActivity(entry); } catch { /* Logging must not change the response protocol/status. */ }
   };
@@ -707,7 +721,30 @@ export function createOpenAIChatHandler(dependencies = {}) {
           const payloadReq = scopedSessionId
             ? { ...requestPayload, sessionId: scopedSessionId }
             : requestPayload;
-          if (!hasTools) await requestJitter(jitterMinMs, jitterMaxMs);
+          // The pool guard caps the fan-out. The per-account guard cannot see
+          // a rotation storm, because each rotation lands on a different
+          // account and every account stays inside its own budget. This one
+          // counts every request the pool makes, so a storm is stopped before
+          // it becomes one request per account in quick succession.
+          //
+          // It refuses rather than waits: waiting would only delay the storm,
+          // and the requests would still leave, just later and in a tighter
+          // clump. A refusal ends the rotation and the client gets the last
+          // non-2xx the pool produced, which is the honest answer.
+          const poolVerdict = await waitForPoolBudget({ signal, guard: poolGuard });
+          if (!poolVerdict.ok) {
+            throw Object.assign(
+              new Error(`Pool request budget exhausted (${poolVerdict.reason}); stopping the rotation`),
+              { status: 503, poolBudgetExhausted: true }
+            );
+          }
+          // Every request gets the pre-request delay and the concurrency
+          // slot, including one that carries tool declarations. The tool path
+          // used to skip both, which made it the least serialized path in the
+          // codebase: a tool loop could put two generations on one account at
+          // once and fire them back to back. That is the shape upstream reads
+          // as an agent hammering the API.
+          await requestJitter(jitterMinMs, jitterMaxMs);
           // The rate guard throttles, it never drops. If this account is over
           // its request budget, the request waits here instead of being sent
           // and refused. The wait is bounded so a busy account can never push
@@ -718,7 +755,7 @@ export function createOpenAIChatHandler(dependencies = {}) {
           activeLease?.release();
           activeLease = null;
           const accountId = accountIdentity(creds.account);
-          const slot = await acquireAccountSlot(accountId, { signal, skip: hasTools });
+          const slot = await acquireAccountSlot(accountId, { signal });
           activeLease = slotLease(slot, accountId);
           // Only now is it known which account answers, and therefore how long a
           // normal answer from it takes.
@@ -766,6 +803,16 @@ export function createOpenAIChatHandler(dependencies = {}) {
             try {
               resp = await openUpstreamForCreds(activeCreds);
             } catch (err) {
+              // The pool budget stopped the rotation on purpose. The client
+              // gets the last non-2xx the pool produced, not a bare error,
+              // because that response is the real upstream answer.
+              if (err?.poolBudgetExhausted) {
+                if (lastNon200) return lastNon200;
+                return new Response(
+                  JSON.stringify({ error: { message: err.message, code: 'pool_budget_exhausted' } }),
+                  { status: 503, headers: { 'Content-Type': 'application/json' } }
+                );
+              }
               if (signal.aborted || res.destroyed || !isTransientNetworkError(err)) throw err;
               retryHistory.push({
                 attempt: retryHistory.length + 1,
