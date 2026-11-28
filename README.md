@@ -102,7 +102,7 @@ cp .env.example .env
 ### 2. 概览、模型目录与实时测试
 
 - **`Overview`**：顶部四张 KPI 卡（账号池、可用模型、最低剩余配额、今日模型测试数），其下三张活动图表并排一行——按模型家族的请求占比环形图、每日请求量堆叠柱状图（成功/失败）、按模型的请求量排行条形图；再下方是一张统一配额面板（周窗口 + 5 小时窗口的水平条形图，标注所属账号、项目与快照时间）。
-- **`Accounts`**：账户池表格列出每个账号的邮箱、状态、套餐、项目与**出口 IP**。点击 **`Measure Egress IPs`** 会逐个账号测量其出口地址，并��共用同一出口 IP 的账号分组列出——这些账号在 Google 看来是可以互相关联的。测量结果保存在 vault 中，代理地址与凭据不会出现在任何接口返回里。
+- **`Accounts`**：账户池表格列出每个账号的邮箱、状态、套餐、项目与**出口 IP**。点击 **`Measure Egress IPs`** 会逐个账号测量其出口地址，并把共用同一出口 IP 的账号分组列出——这些账号在 Google 看来是可以互相关联的。测量结果保存在 vault 中，代理地址与凭据不会出现在任何接口返回里。表格上方还有一块 **Outbound client identity** 面板，显示当前出站 `User-Agent`（即官方 Hub 版本号）并可手动检查是否有更新的版本。
 - **`Settings` → `Egress Proxy`**：选择账号访问 Google 的出口方式，三选一：
   - `Sticky session per account`（默认）：每个账号带各自的会话标识（`X-NP-Session`），代理为每个账号固定一个独立出口。默认地址 `http://127.0.0.1:8128`，即 novaipstar 的 sticky 监听端口（`gateway.py --port 1090 --http-port 8128 --mode sticky`）；若该端口未运行，需要先启动它，否则测量会失败。
   - `Shared rotating proxy`：所有账号共用同一个轮换代理。地址每次请求都会变化，账号之间无法区分。
@@ -133,6 +133,14 @@ cp .env.example .env
    - 将 3 个以上可用 Google AI Pro 账号加入池中，配合 `round-robin` + `balance` 策略，可有效解决 Claude Opus 在长上下文下因短时 TPM 过高引起的单账号冷却问题。
 3. **验证环境对应独立账号**：
    - 若某账号需点击 Google 验证链接，请务必在**对应账号的浏览器配置（Chrome Profile）**中打开，避免带入 `?pli=1` 导致将确认权限误授予其他账号。
+4. **不要用面板 Playground 跑批量压测**：
+   - Playground 现在已接入与 OpenAI 兼容端点相同的每账号预算，但它仍是为"单次人工验证"设计的：它会完整缓冲响应体，且一次点击就是一次真实上游请求。批量验证请走 `/v1/chat/completions`。
+5. **避免模型横扫（model sweep）**：
+   - 历史上导致 TOS 封禁的直接前兆，是在单个账号上于几十秒内横扫十余个模型。确需做矩阵验证时，请**每小时每账号一个模型**，而不是每分钟每账号一个。
+6. **推理模型的输出预算要给足**：
+   - 部分模型（如 `gemini-4-hydrogen-*`）在服务端会先消耗 thinking token。用过小的 `max_tokens` 会导致"预算耗尽但正文为空"，表现为 `MAX_TOKENS` 且返回空内容——那是探测预算不足，不是路由故障。探测请用 `max_tokens: 2048`。
+7. **观察真实上游次数，而不是客户端次数**：
+   - 一次客户端请求在遇到 429/503 时会触发跨账号轮换，实际出站次数会更多。`activity.json` 的 `upstreamTrace.retries` 字段记录了真实尝试轨迹，是核对实际用量的依据。
 
 ---
 
@@ -154,6 +162,9 @@ cp .env.example .env
 | `GET` / `POST` | `/api/action/settings` | 读写 OpenCode 插件轮换策略、面板默认参数与出口代理来源 |
 | `POST` | `/api/action/set-active-account` | 切换主账号并立即刷新该账号的配额 |
 | `POST` | `/api/action/egress-ip` | 逐账号测量出口 IP（经各账号代理），返回共用同一 IP 的账号分组 |
+| `GET` | `/api/action/user-agent` | 查询当前出站 User-Agent（即官方 Hub 版本号）与最近一次检查时间 |
+| `POST` | `/api/action/user-agent/refresh` | 强制检查官方最新版本并在更新时升级出站 User-Agent |
+| `POST` | `/api/action/proxy-health` | 检查已配置的出口代理是否真的在监听 |
 | `POST` | `/api/action/9router-inject` | 向本地 9Router 注册 `grav/*` 节点与连接 |
 | `POST` | `/api/action/9router-remove` | 从 9Router 移除 `grav/*` 节点 |
 | `GET` | `/v1/models` | OpenAI 兼容模型列表接口 |
@@ -189,6 +200,11 @@ novagravity/
 │   │   ├── proxy-plan.mjs           # 出口代理来源与会话标识规划
 │   │   ├── proxy-health.mjs         # 出口代理连通性检查
 │   │   ├── proxy-agents.mjs         # 每账号一个代理连接池（undici ProxyAgent）
+│   │   ├── hub-version.mjs          # 出站 User-Agent 跟随官方 Hub 版本
+│   │   ├── session-scope.mjs        # 会话 ID 按账号隔离
+│   │   ├── rate-guard.mjs           # 每账号请求预算（限速而非丢包）
+│   │   ├── pool-rate-guard.mjs      # 全池请求预算（防轮换风暴）
+│   │   ├── account-rate-budget.mjs  # 每账号与全池预算的统一入口与等待逻辑
 │   │   └── json-io.mjs             # 带 BOM 容错的 JSON 读写
 │   └── routes/
 │       ├── actions.mjs             # 账号管理、OAuth、设置与测试接口
@@ -197,8 +213,27 @@ novagravity/
 │       ├── quota-refresh.mjs       # 配额自动刷新调度
 │       └── status.mjs              # 状态输出防泄露过滤器
 ├── scripts/                        # 运维脚本 (故障注入、模型冒烟、回归基线)
-└── tests/                          # 自动化测试套件 (433 项测试全覆盖)
+└── tests/                          # 自动化测试套件 (506 项测试全覆盖)
 ```
+
+---
+
+## 🛡️ 出站风控策略 (Outbound Safety)
+
+多账号池最容易被 Google 判为滥用。本项目把"请求形态"当成一等公民处理，以下机制全部生效：
+
+| 机制 | 位置 | 作用 |
+|---|---|---|
+| **出站 User-Agent 跟随官方版本** | `data/hub-version.mjs` | 上报的 Hub 版本号自动跟随官方发布（此前固定停在 `2.24.0`，已落后 12 个版本）。版本过旧是白送给 Google 的特征，也可能招致分段模型的 404/429 |
+| **会话 ID 按账号隔离** | `data/session-scope.mjs` | 此前全池共用一个进程级 `sessionId`，等于免费提供跨账号关联线索。现在每个账号呈现的会话句柄都不同，而同一账号始终保持一致（不破坏 KV 缓存与思维签名续接） |
+| **每账号请求预算** | `data/rate-guard.mjs` | 单账号 30 次/分钟 + 最小 1000ms 间隔。超出时**等待**而非丢弃，所以表现为延迟而不是失败 |
+| **全池请求预算（防轮换风暴）** | `data/pool-rate-guard.mjs` | 每账号预算看不见轮换风暴：每次轮换落在不同账号上，每个账号都在自己的预算内，但全池实际是一口气每个账号各打一发。现由全池预算封顶，**拒绝**而非等待（等待只会把风暴推迟、压缩得更密） |
+| **并发槽位与抖动（含工具调用）** | `routes/openai.mjs` | 每账号同一时刻只跑一个生成，并带 200–800ms 随机抖动。工具调用路径此前**跳过**这两项保护，因而成为全代码库里最不设防、最像"Agent 在猛砸接口"的路径，现已一并纳入 |
+| **Playground 同样受限流** | `routes/actions.mjs` | 面板 Playground 此前**完全没有**限流、抖动、并发槽位与轮换保护，可以按最快往返速度轰炸 Google。审计日志显示该路径曾在单账号上打出 133 次/小时，而这正是两次 TOS 封禁的共同形态。现在它与 OpenAI 兼容端点共用同一套每账号预算 |
+| **绝不回落到已封禁账号** | `data/antigravity.mjs` | 兜底选号此前会绕过资格检查直接返回 `accounts[activeIndex]`，当全池均不可用时可能选中被 Google 封禁的账号。现在兜底同样遵守资格规则，宁可返回空 |
+| **TOS 判定即永久退出轮换** | `data/antigravity.mjs` | Google 返回 `TOS_VIOLATION` 时，账号被标记 `blockedReason` 且 `enabled: false`，跨进程重启依然有效，不再被反复重试 |
+
+> 以上阈值是**默认值**，可按实际用量调整。默认值高于观测到的正常用量（正常路径每分钟个位数），因此不会拖慢日常使用。
 
 ---
 
@@ -210,7 +245,21 @@ novagravity/
 npm test
 ```
 
-预期输出：`433 tests, 433 pass, 0 fail`。
+预期输出：`506 tests, 506 pass, 0 fail`。
+
+### 行为验证（真实模型）
+
+以下五项已在真实模型上实测通过，均经由带限流的 `/v1/chat/completions` 路径：
+
+| 能力 | 结果 | 实测证据 |
+|---|---|---|
+| **实时流式** | ✅ 增量推送 | 6 个文本事件，抵达间隔 1–84ms，跨度 217ms，`transfer-encoding: chunked` |
+| **内容过滤** | ✅ 原样透传 | 原始上游帧中无 `promptFeedback`、无 `blockReason`、无 `safetyRating`，`finishReason` 为 `STOP`；本项目不额外过滤 |
+| **幻觉控制** | ✅ 有据可依 | 提问"澳大利亚首都 / 人类登陆火星的年份 / 17×23"，模型答"Canberra / Humans have not landed on Mars yet / 391"，三项皆正确 |
+| **大上下文** | ✅ 可处理 | 117KB 提示（26176 prompt tokens）正确作答，单轮 12 秒完成 |
+| **工具调用** | ✅ 完整闭环 | 第一轮返回 `finish_reason: tool_calls` 并携带真实 396 字符 `thought_signature`；第二轮回填工具结果后，终答引用了工具返回值。签名是真实往返，不是哨兵值替换 |
+
+> 验证过程刻意控制预算：15 次客户端请求、17 次上游调用、分散在 3 个账号，被封禁的两个账号全程未被触碰。
 
 ---
 
