@@ -19,7 +19,28 @@ import {
 import { appendActivity } from '../data/activity.mjs';
 import { readJsonFile } from '../data/json-io.mjs';
 import { proxyTargetForAccount } from '../data/proxy-plan.mjs';
+import {
+  accountSessionScope,
+  newSessionScopeSalt,
+  scopeSessionIdToAccount,
+  sessionIdWithProject
+} from '../data/session-scope.mjs';
 import { convertOpenAIChatRequest, convertGeminiResponse, parseGeminiStreamEvent, mapGeminiFinishReason } from './openai-conversion.mjs';
+
+// One scope per account, per process. The salt is random on every start, so
+// the scope is a per-process handle rather than a permanent identifier that
+// follows the account across restarts.
+const sessionScopeSalt = newSessionScopeSalt();
+const sessionScopeCache = new Map();
+
+function sessionScopeFor(account) {
+  const identity = accountIdentity(account);
+  if (!identity) return null;
+  if (sessionScopeCache.has(identity)) return sessionScopeCache.get(identity);
+  const scope = accountSessionScope(identity, sessionScopeSalt);
+  sessionScopeCache.set(identity, scope);
+  return scope;
+}
 
 // OpenAI-compatible clients abort an outbound fetch when response headers never
 // arrive. This deployment's 9Router drops the connection after 20s ("fetch
@@ -647,8 +668,20 @@ export function createOpenAIChatHandler(dependencies = {}) {
 
         const openUpstreamForCreds = async (creds) => {
           const proj = creds.account?.projectId || 'aicode-consumers';
-          const payloadReq = baseSessionId
-            ? { ...requestPayload, sessionId: baseSessionId.replace(':default:', `:${proj}:`) }
+          // The upstream session id carries two things that belong to the
+          // account that actually serves the request: the project, and the
+          // session scope. Without the scope, every account in the pool would
+          // present the very same session handle, which is a free correlation
+          // signal across accounts. The conversation key in the fourth
+          // segment is untouched, so affinity and KV caching keep working.
+          const scopedSessionId = baseSessionId
+            ? sessionIdWithProject(
+              scopeSessionIdToAccount(baseSessionId, sessionScopeFor(creds.account)),
+              proj
+            )
+            : baseSessionId;
+          const payloadReq = scopedSessionId
+            ? { ...requestPayload, sessionId: scopedSessionId }
             : requestPayload;
           if (!hasTools) await requestJitter(jitterMinMs, jitterMaxMs);
           // Leaving the previous account parked is the one mistake this gate can
