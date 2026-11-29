@@ -104,3 +104,19 @@ test('the README documents the outbound safety mechanisms', () => {
     assert.ok(readme.includes(needle), `the README must mention ${what}`);
   }
 });
+
+test('the README documents the dashboard panels that show the real cost', () => {
+  // The activity table shows the account and the attempt count, and the
+  // settings panel shows the budget. If the UI stops showing them, the
+  // README must stop claiming it.
+  const appJs = fs.readFileSync(path.join(root, 'public', 'assets', 'app.js'), 'utf8');
+
+  assert.ok(readme.includes('Outbound Request Budget'), 'the README must document the budget panel');
+  assert.ok(readme.includes('Attempts'), 'the README must document the attempts column');
+  assert.ok(readme.includes('Account'), 'the README must document the account column');
+
+  // The UI strings the README describes must actually exist in the code.
+  assert.ok(appJs.includes('settings_budget_title'), 'the budget panel must exist in the app');
+  assert.ok(appJs.includes('activity_upstream_total'), 'the upstream total must exist in the app');
+  assert.ok(appJs.includes('activity_rotated'), 'the rotation marker must exist in the app');
+});

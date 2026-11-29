@@ -112,6 +112,8 @@ cp .env.example .env
 
   同处还有一个 `Route model traffic through the proxy` 开关，**默认关闭**。打开后，模型请求（`streamGenerateContent`）与账号健康探测会经由该账号自己的代理发出，Google 看到的就是该账号专属的出口地址；关闭时请求直接发出，更快，但所有账号共用同一个出口地址。实现上 Node 的 `fetch` 无法按请求选择代理（它在进程启动时就固定了代理，且拒绝外部 dispatcher），所以走代理的请求改用 `undici`；每个账号复用自己的连接池，隧道与 TLS 会话得以复用。实测开启与关闭的模型请求耗时中位数相差约 1%（交错 A/B、20 组样本），未出现失败。
 - **`Models & Quotas`**：查看所有可用的 Antigravity 路由（如 `claude-opus-4-6-thinking`、`claude-sonnet-4-6`、`gemini-3.8-flash-high`、`gpt-oss-120b-medium` 等），包括 Max Tokens、Max Output、每模型配额进度条与重置倒计时。
+- **`Activity`**：面板请求审计表。表头给出**真实上游调用数**、**用到的账号数**与**发生轮换的请求数**——这些是判断请求量的真正依据，因为一次客户端请求在轮换后可能变成多次上游调用。表格每行显示 **Account**（服务该请求的账号）与 **Attempts**（该请求实际产生的上游调用次数，发生轮换的行会额外标出 `rotated`）。
+- **`Settings` → `Outbound Request Budget`**：显示当前生效的请求预算（每账号上限、最小间隔、全池上限）。这些数字由后端下发而非面板硬编码，因此不会出现"面板写着 30、代码其实不是"的偏差。
 - **`Model Check`**：在线发起真实模型推理测试，实时反馈延迟（ms）与 Token 消耗记录，并自动写入 **`Activity`** 审计表。
 
 ### 3. 运行时策略设置与 9Router 集成
@@ -140,7 +142,7 @@ cp .env.example .env
 6. **推理模型的输出预算要给足**：
    - 部分模型（如 `gemini-4-hydrogen-*`）在服务端会先消耗 thinking token。用过小的 `max_tokens` 会导致"预算耗尽但正文为空"，表现为 `MAX_TOKENS` 且返回空内容——那是探测预算不足，不是路由故障。探测请用 `max_tokens: 2048`。
 7. **观察真实上游次数，而不是客户端次数**：
-   - 一次客户端请求在遇到 429/503 时会触发跨账号轮换，实际出站次数会更多。`activity.json` 的 `upstreamTrace.retries` 字段记录了真实尝试轨迹，是核对实际用量的依据。
+   - 一次客户端请求在遇到 429/503 时会触发跨账号轮换，实际出站次数会更多。**Activity** 页表头的 "upstream calls" 与每行的 **Attempts** 列记录了真实次数，是核对实际用量的依据——不要用表格行数当请求量。
 
 ---
 
@@ -213,7 +215,7 @@ novagravity/
 │       ├── quota-refresh.mjs       # 配额自动刷新调度
 │       └── status.mjs              # 状态输出防泄露过滤器
 ├── scripts/                        # 运维脚本 (故障注入、模型冒烟、回归基线)
-└── tests/                          # 自动化测试套件 (506 项测试全覆盖)
+└── tests/                          # 自动化测试套件 (521 项测试全覆盖)
 ```
 
 ---
@@ -245,7 +247,7 @@ novagravity/
 npm test
 ```
 
-预期输出：`506 tests, 506 pass, 0 fail`。
+预期输出：`521 tests, 521 pass, 0 fail`。
 
 ### 行为验证（真实模型）
 
