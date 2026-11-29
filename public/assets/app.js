@@ -100,10 +100,15 @@ const UI_TEXT = {
     accounts_title: 'Account Pool', enabled: 'active', disabled: 'disabled', tier: 'plan', set_active: 'Set Active', active_badge: 'Active Primary',
     remove: 'Remove', remove_confirm: 'Remove this account from the OpenCode vault? A backup of the vault file is written first.',
     model_catalog: 'Antigravity Model Catalog', model_id: 'model', family: 'family', max_tokens: 'max tokens', output_tokens: 'max output', quota: 'remaining quota', reset: 'reset', note: 'note', disabled_tag: 'unavailable',
-    playground_title: 'Model Check & Playground', quota_warning: 'Quota Notice: This test sends a live request to Google Cloud Code and consumes quota from the selected account.', target_model: 'target model', prompt: 'test prompt', consent: 'I understand this sends a live request and consumes Antigravity quota.', send_test: 'Send Test Request', refresh_models: '↻ Refresh Catalog', result_placeholder: 'Test response will appear here.', latency: 'latency', tokens: 'tokens', thought: 'thinking process',
+    playground_title: 'Model Check & Playground', quota_warning: 'Quota Notice: This test sends a live request to Google Cloud Code and consumes quota from the selected account.', playground_pacing_note: 'Requests are paced: one per second per account, 30 per minute. A second request sent right away waits instead of being dropped.', target_model: 'target model', prompt: 'test prompt', consent: 'I understand this sends a live request and consumes Antigravity quota.', send_test: 'Send Test Request', refresh_models: '↻ Refresh Catalog', result_placeholder: 'Test response will appear here.', latency: 'latency', tokens: 'tokens', thought: 'thinking process',
     activity_title: 'Dashboard Request Audit', activity_note: 'Real requests executed through this dashboard interface.', time: 'time', event: 'event', result: 'result', ok: 'success', fail: 'failed',
+    account: 'account', attempts: 'attempts',
+    activity_upstream_total: 'upstream calls', activity_accounts_used: 'accounts used', activity_rotated: 'rotated',
     settings_title: 'Runtime Configuration & Preferences', app_name: 'App Name', local_binding: 'Local Binding', integration: 'Integration', plugin: 'Plugin Package', gateway: 'Gateway Host',
     settings_primary_acc: 'Primary Active Account', settings_default_model: 'Default Playground Model', settings_temp: 'Generation Temperature', settings_max_tokens: 'Max Output Tokens',
+    settings_budget_title: 'Outbound Request Budget',
+    settings_budget_note: 'Every route that talks to Google spends this budget. A request over budget waits instead of being dropped, so a tight limit shows up as latency, not as a failure.',
+    settings_budget_per_account: 'Per account', settings_budget_min_gap: 'Minimum gap', settings_budget_pool: 'Whole pool', settings_budget_per_minute: 'requests per minute',
     settings_rot_strat: 'Rotation Algorithm', settings_sched_mode: 'Rate-Limit Scheduling Mode',
     settings_sched_balance: 'Balance (Switch immediately on rate limit - Recommended for multi-account)',
     settings_sched_cache: 'Cache-First (Wait for same account to recover)',
@@ -208,10 +213,15 @@ const UI_TEXT = {
     accounts_title: '账户池', enabled: '启用', disabled: '停用', tier: '套餐', set_active: '设为主账号', active_badge: '当前主账号',
     remove: '移除', remove_confirm: '确定从 OpenCode 账户库移除此账号？操作前会先备份账户库文件。',
     model_catalog: 'Antigravity 模型目录', model_id: '模型', family: '系列', max_tokens: '最大令牌', output_tokens: '最大输出', quota: '剩余配额', reset: '重置时间', note: '提示', disabled_tag: '不可用',
-    playground_title: '模型测试', quota_warning: '配额提示：此测试会向 Google Cloud Code 发送真实请求并消耗选中账号的配额。', target_model: '目标模型', prompt: '测试提示词', consent: '我了解这是真实请求并会消耗 Antigravity 配额。', send_test: '发送测试请求', refresh_models: '↻ 刷新目录', result_placeholder: '测试结果将在此显示。', latency: '延迟', tokens: '令牌', thought: '思考过程',
+    playground_title: '模型测试', quota_warning: '配额提示：此测试会向 Google Cloud Code 发送真实请求并消耗选中账号的配额。', playground_pacing_note: '请求已限速：每账号每秒一次、每分钟 30 次。紧接着发出的第二个请求会被延后，而不是被丢弃。', target_model: '目标模型', prompt: '测试提示词', consent: '我了解这是真实请求并会消耗 Antigravity 配额。', send_test: '发送测试请求', refresh_models: '↻ 刷新目录', result_placeholder: '测试结果将在此显示。', latency: '延迟', tokens: '令牌', thought: '思考过程',
     activity_title: '面板请求审计', activity_note: '通过本面板执行的真实请求记录。', time: '时间', event: '事件', result: '结果', ok: '成功', fail: '失败',
+    account: '账号', attempts: '尝试次数',
+    activity_upstream_total: '上游调用', activity_accounts_used: '使用账号数', activity_rotated: '已轮换',
     settings_title: '运行时配置与偏好设置', app_name: '应用名称', local_binding: '本地监听', integration: '集成方式', plugin: '插件包', gateway: '网关地址',
     settings_primary_acc: '当前主用账号', settings_default_model: '默认测试模型', settings_temp: '采样温度 (Temperature)', settings_max_tokens: '最大输出令牌',
+    settings_budget_title: '出站请求预算',
+    settings_budget_note: '所有通往 Google 的路径都共用这份预算。超出预算的请求会被延后而不是丢弃，因此限制过紧表现为延迟，而不是失败。',
+    settings_budget_per_account: '每账号', settings_budget_min_gap: '最小间隔', settings_budget_pool: '整个号池', settings_budget_per_minute: '次请求/分钟',
     settings_rot_strat: '账号轮换算法', settings_sched_mode: '速率限制调度模式',
     settings_sched_balance: 'Balance 均衡模式（遭遇限流立即切换账号 - 推荐多账号使用）',
     settings_sched_cache: 'Cache-First 缓存优先（等待同一账号恢复）',
@@ -1615,6 +1625,7 @@ function renderPlayground() {
         <button class="btn btn-muted small-btn" onclick="refreshCatalog(this)">${t('refresh_models')}</button>
       </h2>
       <div class="notice-panel-inline">${t('quota_warning')}</div>
+      <p class="muted small" style="margin:-8px 0 14px">${t('playground_pacing_note')}</p>
       <div class="form-col">
         <label for="pgModel">${t('target_model')}</label>
         <select id="pgModel">${modelOptions}</select>
@@ -1632,6 +1643,7 @@ function renderPlayground() {
 
 function renderActivity() {
   const entries = state.activity?.entries || [];
+  const summary = state.activity?.summary || null;
   // The error body is kept whole on purpose (appeal_url and quotaResetTimeStamp
   // live deep inside it), so the cell shows a short head and hides the rest
   // behind a disclosure. Without this a single 429 turns one table row into
@@ -1642,7 +1654,8 @@ function renderActivity() {
   };
   const rows = entries.map((e) => {
     const errText = e.error ? String(e.error) : '';
-    const retry = (e.upstreamTrace?.retries || []).find((r) => r.upstreamStatus === 429);
+    const retries = e.upstreamTrace?.retries || [];
+    const retry = retries.find((r) => r.upstreamStatus === 429);
     const kind = retry?.quota429Kind || '';
     const cooldown = Number.isFinite(retry?.cooldownMs)
       ? ` ${Math.round(retry.cooldownMs / 60000)} ${t('minutes')}`
@@ -1653,13 +1666,34 @@ function renderActivity() {
     const kindBadge = kind
       ? `<br><span class="badge badge-warn tiny">${escapeHtml(kind)}${escapeHtml(cooldown)}</span>`
       : '';
+    // One client request is not one upstream request. A rotation sends the
+    // request again on another account, and every rotation is recorded. The
+    // column shows the real count so the request volume can be judged from
+    // the table instead of guessed.
+    const attempts = 1 + retries.length;
+    const rotated = attempts > 1;
+    const accountCell = e.account
+      ? `<span class="small">${escapeHtml(e.account)}</span>${rotated ? `<br><span class="badge badge-warn tiny">${escapeHtml(t('activity_rotated'))}</span>` : ''}`
+      : '<span class="muted small">—</span>';
     return `<tr>
     <td class="small">${escapeHtml(new Date(e.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }))}</td>
     <td>${escapeHtml(e.kind)}${e.model ? ` · <code class="tiny">${escapeHtml(e.model)}</code>` : ''}</td>
+    <td>${accountCell}</td>
+    <td class="small">${attempts}${rotated ? ` <span class="muted tiny">${escapeHtml(t('attempts'))}</span>` : ''}</td>
     <td><span class="badge ${e.ok ? 'badge-ok' : 'badge-fail'}">${e.ok ? t('ok') : t('fail')}</span>${e.status ? ` <span class="muted small">${e.status}</span>` : ''}${kindBadge}</td>
     <td class="small">${e.ms !== null && e.ms !== undefined ? `${e.ms} ms` : '—'}${detail}</td>
   </tr>`;
   }).join('');
+
+  // The headline numbers are the real cost: how many upstream calls were
+  // made, over how many accounts, and how many requests needed a rotation.
+  const costLine = summary && Number.isFinite(summary.upstreamCalls)
+    ? `<p class="muted small" style="margin-bottom:14px">
+        ${t('activity_upstream_total')}: <b>${summary.upstreamCalls}</b> ·
+        ${t('activity_accounts_used')}: <b>${summary.accountCount || 0}</b>
+        ${summary.rotatedRequests ? ` · ${t('activity_rotated')}: <b>${summary.rotatedRequests}</b>` : ''}
+      </p>`
+    : '';
 
   return `<div class="panel">
     <h2 class="with-sub">
@@ -1667,9 +1701,10 @@ function renderActivity() {
       <button class="btn btn-muted small-btn" onclick="handleClearLogs()">${t('settings_clear_logs')}</button>
     </h2>
     <p class="muted small" style="margin-bottom:14px">${t('activity_note')}</p>
+    ${costLine}
     <div class="table-scroll"><table>
-      <thead><tr><th>${t('time')}</th><th>${t('event')}</th><th>${t('result')}</th><th>${t('latency')}</th></tr></thead>
-      <tbody>${rows || `<tr><td colspan="4" class="muted">${t('usage_empty')}</td></tr>`}</tbody>
+      <thead><tr><th>${t('time')}</th><th>${t('event')}</th><th>${t('account')}</th><th>${t('attempts')}</th><th>${t('result')}</th><th>${t('latency')}</th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="6" class="muted">${t('usage_empty')}</td></tr>`}</tbody>
     </table></div>
   </div>`;
 }
@@ -1696,12 +1731,28 @@ function egressProxySourceLabel(sourceId = egressProxySource()) {
   return source ? t(source.labelKey) : sourceId;
 }
 
+// The minimum gap reads better in seconds than in milliseconds.
+function formatGapMs(ms) {
+  const value = Number(ms);
+  if (!Number.isFinite(value) || value <= 0) return '—';
+  if (value % 1000 === 0) return `${value / 1000} s`;
+  return `${value} ms`;
+}
+
 function renderSettings() {
   const accounts = state.status?.accounts || [];
   const models = (state.status?.models || []).filter((m) => !m.disabled);
   const defModel = state.settings?.defaultModel || 'gemini-3.8-flash-high';
   const temp = state.settings?.temperature ?? 0.4;
   const maxTok = state.settings?.maxOutputTokens ?? 2048;
+  // The backend owns the request budget, so the dashboard reads the numbers
+  // instead of repeating them. The fallback is only here so the panel still
+  // renders before the first settings response arrives.
+  const BUDGET_LIMITS = state.settings?.budgetLimits || {
+    maxPerMinute: 30,
+    minGapMs: 1000,
+    poolMaxPerMinute: 20
+  };
 
   const plugin = state.settings?.pluginConfig || {};
   const rotStrat = plugin.account_selection_strategy || 'hybrid';
@@ -1718,6 +1769,16 @@ function renderSettings() {
         <div><span class="muted">${t('integration')}</span><b>opencode-antigravity-auth v2.1.2</b></div>
         <div><span class="muted">${t('gateway')}</span><b>daily-cloudcode-pa.googleapis.com</b></div>
       </div>
+
+      <div style="border-top:1px solid var(--border); padding-top:20px;">
+        <h3 style="font-family:var(--display); font-size:16px; margin-bottom:16px; color:var(--primary);">${t('settings_budget_title')}</h3>
+        <p class="muted small" style="margin:0 0 14px;">${t('settings_budget_note')}</p>
+        <div class="kv">
+          <div><span class="muted">${t('settings_budget_per_account')}</span><b>${escapeHtml(String(BUDGET_LIMITS.maxPerMinute))} ${escapeHtml(t('settings_budget_per_minute'))}</b></div>
+          <div><span class="muted">${t('settings_budget_min_gap')}</span><b>${escapeHtml(formatGapMs(BUDGET_LIMITS.minGapMs))}</b></div>
+          <div><span class="muted">${t('settings_budget_pool')}</span><b>${escapeHtml(String(BUDGET_LIMITS.poolMaxPerMinute))} ${escapeHtml(t('settings_budget_per_minute'))}</b></div>
+        </div>
+</div>
 
       <div style="border-top:1px solid var(--border); padding-top:20px;">
         <h3 style="font-family:var(--display); font-size:16px; margin-bottom:16px; color:var(--primary);">OpenCode Antigravity Rotation &amp; Scheduling</h3>

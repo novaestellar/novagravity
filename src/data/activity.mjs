@@ -101,14 +101,35 @@ export function appendActivity(entry) {
   return writeQueue;
 }
 
+/**
+ * How many upstream calls an activity entry really produced.
+ *
+ * One client request is not one upstream request. When the gateway rotates to
+ * another account - a 429, a 503, a blocked account - it sends another
+ * request, and every rotation is recorded in the entry's upstream trace.
+ *
+ * This is the number that matters for judging request volume. Counting
+ * client requests instead would understate the real cost, sometimes by a
+ * factor of seven.
+ */
+export function countUpstreamCalls(entry) {
+  if (!entry || typeof entry !== 'object') return 0;
+  const retries = entry.upstreamTrace?.retries;
+  const retryCount = Array.isArray(retries) ? retries.length : 0;
+  return 1 + retryCount;
+}
+
 export function summarizeActivity(entries) {
   const byModel = new Map();
   const byDay = new Map();
+  const byAccount = new Map();
   let ok = 0;
   let fail = 0;
   let inputTokens = 0;
   let outputTokens = 0;
   let totalTokens = 0;
+  let upstreamCalls = 0;
+  let rotatedRequests = 0;
 
   for (const entry of entries) {
     if (!['chat', '9router-chat', '9router-stream'].includes(entry.kind)) continue;
@@ -117,6 +138,19 @@ export function summarizeActivity(entries) {
     inputTokens += Number(entry.inputTokens) || 0;
     outputTokens += Number(entry.outputTokens) || 0;
     totalTokens += Number(entry.totalTokens) || 0;
+
+    const calls = countUpstreamCalls(entry);
+    upstreamCalls += calls;
+    if (calls > 1) rotatedRequests += 1;
+
+    const account = typeof entry.account === 'string' ? entry.account.trim() : '';
+    if (account) {
+      const bucket = byAccount.get(account) || { account, requests: 0, upstreamCalls: 0, failed: 0 };
+      bucket.requests += 1;
+      bucket.upstreamCalls += calls;
+      if (!entry.ok) bucket.failed += 1;
+      byAccount.set(account, bucket);
+    }
 
     const model = entry.model || 'unknown';
     byModel.set(model, (byModel.get(model) || 0) + 1);
@@ -130,6 +164,8 @@ export function summarizeActivity(entries) {
     }
   }
 
+  const accountRows = [...byAccount.values()].sort((a, b) => b.upstreamCalls - a.upstreamCalls);
+
   return {
     total: ok + fail,
     ok,
@@ -137,6 +173,14 @@ export function summarizeActivity(entries) {
     inputTokens,
     outputTokens,
     totalTokens,
+    // The real cost of the traffic, in upstream calls, and how many of the
+    // client requests needed a rotation to get there.
+    upstreamCalls,
+    rotatedRequests,
+    accountCount: accountRows.length,
+    byAccount: accountRows,
+    busiestAccount: accountRows[0]?.account || null,
+    busiestAccountUpstreamCalls: accountRows[0]?.upstreamCalls || 0,
     byModel: [...byModel.entries()]
       .map(([model, count]) => ({ model, count }))
       .sort((a, b) => b.count - a.count),

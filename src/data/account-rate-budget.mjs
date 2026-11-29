@@ -80,6 +80,21 @@ export function currentRateGuard() {
   return activeGuard;
 }
 
+/**
+ * The budget limits in force, for the dashboard.
+ *
+ * The UI reads these instead of repeating the numbers. A limit shown in the
+ * dashboard that the code does not enforce would be worse than no limit at
+ * all.
+ */
+export function describeBudgetLimits() {
+  return {
+    maxPerMinute: DEFAULT_MAX_PER_MINUTE,
+    minGapMs: DEFAULT_MIN_GAP_MS,
+    poolMaxPerMinute: DEFAULT_POOL_MAX_PER_MINUTE
+  };
+}
+
 // The pool budget caps the fan-out of a rotation storm.
 //
 // The per-account guard cannot see one: every rotation lands on a different

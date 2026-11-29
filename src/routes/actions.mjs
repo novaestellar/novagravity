@@ -34,7 +34,7 @@ import {
 import { buildDuplicateEgressIpGroups, maskProxyUrl } from '../data/egress-ip.mjs';
 import { describeProxyEndpoint } from '../data/proxy-health.mjs';
 import { resetProxyAgents, setProxyRoutingEnabled } from '../data/proxy-agents.mjs';
-import { waitForAccountRateBudget } from '../data/account-rate-budget.mjs';
+import { waitForAccountRateBudget, describeBudgetLimits } from '../data/account-rate-budget.mjs';
 import {
   DEFAULT_EGRESS_PROXY_SOURCE,
   DEFAULT_EGRESS_PROXY_URL,
@@ -840,6 +840,11 @@ export async function handleAction(req, res) {
           // proxy is without showing who it belongs to.
           egressProxyUrl: maskProxyUrl(settings.egressProxyUrl),
           pluginConfig,
+          // The request budget belongs to the backend, so the dashboard reads
+          // the numbers instead of repeating them. A limit shown in the UI
+          // that the code does not enforce would be worse than no limit at
+          // all.
+          budgetLimits: describeBudgetLimits(),
           activeIndex: vault.activeIndex || 0,
           accounts: (vault.accounts || []).map((a, i) => ({
             index: i,
