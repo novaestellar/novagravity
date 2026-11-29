@@ -120,3 +120,17 @@ test('the README documents the dashboard panels that show the real cost', () => 
   assert.ok(appJs.includes('activity_upstream_total'), 'the upstream total must exist in the app');
   assert.ok(appJs.includes('activity_rotated'), 'the rotation marker must exist in the app');
 });
+
+test('the README claims the budget can be changed, and it can', () => {
+  const appJs = fs.readFileSync(path.join(root, 'public', 'assets', 'app.js'), 'utf8');
+
+  assert.ok(readme.includes('可调整'), 'the README must say the budget is adjustable');
+  assert.ok(appJs.includes('id="setBudgetPerAccount"'), 'the per-account limit must be editable');
+  assert.ok(appJs.includes('id="setBudgetPool"'), 'the pool limit must be editable');
+
+  // The backend has to accept and apply an override, or the panel would show
+  // a control that does nothing.
+  const budget = fs.readFileSync(path.join(root, 'src', 'data', 'account-rate-budget.mjs'), 'utf8');
+  assert.ok(budget.includes('applyBudgetLimits'), 'the backend must apply a budget override');
+  assert.ok(budget.includes('applyBudgetOverrides'), 'the backend must clamp an override');
+});

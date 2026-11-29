@@ -620,7 +620,7 @@ export function normalizeGeneration({ temperature, maxOutputTokens } = {}) {
 }
 
 /** One live generation attempt against the official Cloud Code gateway. */
-export async function requestChat({ accessToken, projectId, model, prompt, signal, temperature, maxOutputTokens, proxyTarget = null }) {
+export async function requestChat({ accessToken, projectId, model, prompt, signal, temperature, maxOutputTokens, proxyTarget = null, onSent = null }) {
   const startedAt = Date.now();
   const generationConfig = normalizeGeneration({ temperature, maxOutputTokens });
   const response = await gatewayPost({
@@ -641,6 +641,11 @@ export async function requestChat({ accessToken, projectId, model, prompt, signa
     signal,
     proxyTarget
   });
+  // The request is on its way. The rate guard measures its gap from here, so
+  // a random pre-request delay cannot shorten the limit.
+  if (typeof onSent === 'function') {
+    try { onSent(); } catch { /* the send already happened; never fail the request over it */ }
+  }
 
   const raw = await response.text();
   const ms = Date.now() - startedAt;

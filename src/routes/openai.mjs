@@ -29,6 +29,7 @@ import { RateGuard } from '../data/rate-guard.mjs';
 import {
   accountRateGuard,
   createIsolatedRateGuard,
+  markAccountRequestSent,
   poolRateGuard,
   waitForAccountRateBudget,
   waitForPoolBudget
@@ -690,6 +691,10 @@ export function createOpenAIChatHandler(dependencies = {}) {
         const triedAccountIds = new Set();
         const baseSessionId = requestPayload.sessionId;
         const conversationKey = conversationKeyOf(baseSessionId);
+        // How long the request budget held this request back, in total, and
+        // the moment the request was allowed to go out.
+        let budgetWaitedMs = 0;
+        let budgetClaimedAt = 0;
         const pickAccount = async () => {
           // Prefer the account this conversation already used. activeToken falls back
           // to normal selection when that account is no longer eligible or was tried.
@@ -745,11 +750,22 @@ export function createOpenAIChatHandler(dependencies = {}) {
           // once and fire them back to back. That is the shape upstream reads
           // as an agent hammering the API.
           await requestJitter(jitterMinMs, jitterMaxMs);
-          // The rate guard throttles, it never drops. If this account is over
-          // its request budget, the request waits here instead of being sent
-          // and refused. The wait is bounded so a busy account can never push
-          // a turn past the client connect timeout.
-          await waitForAccountRateBudget(creds.account, { signal, guard: rateGuard });
+          // The budget is claimed after the delay, so the claim time is the
+          // moment the request is about to go out. The gap is measured
+          // between claims, which means the random delay cannot shorten the
+          // limit: a request with a short delay still has to wait for the
+          // one before it.
+          //
+          // The claim waits, it never drops: a request that has to wait is
+          // held until the account has budget again, so a tight limit shows
+          // up as latency rather than as a failed turn.
+          const waited = await waitForAccountRateBudget(creds.account, { signal, guard: rateGuard });
+          // How long the budget held this request back, and the moment the
+          // request was actually allowed to go out. Both are recorded so the
+          // throttle is visible in the audit log: the gap between two claim
+          // times is the real distance between two upstream requests.
+          budgetWaitedMs += waited?.waitedMs || 0;
+          if (waited?.claimedAt) budgetClaimedAt = waited.claimedAt;
           // Leaving the previous account parked is the one mistake this gate can
           // make permanent, so a new attempt always frees the old lease first.
           activeLease?.release();
@@ -781,6 +797,10 @@ export function createOpenAIChatHandler(dependencies = {}) {
               },
               proxyTarget
             });
+            // The request is on its way now, so the gap is measured from
+            // here. This is the moment that matters: the random delay in
+            // front of it must not be able to shorten the limit.
+            markAccountRequestSent(creds.account, { guard: rateGuard });
           } catch (err) {
             // Nothing was streamed, so the account can be freed immediately.
             activeLease?.release();
@@ -1021,6 +1041,8 @@ export function createOpenAIChatHandler(dependencies = {}) {
             ok: false,
             status: response.status,
             ms: Date.now() - startedAt,
+            ...(budgetWaitedMs ? { budgetWaitedMs } : {}),
+            ...(budgetClaimedAt ? { budgetClaimedAt: new Date(budgetClaimedAt).toISOString() } : {}),
             error: errText.slice(0, MAX_ERROR_BODY_CHARS),
             ...(retryHistory.length ? { upstreamTrace: { retries: retryHistory } } : {})
           });
@@ -1195,6 +1217,8 @@ export function createOpenAIChatHandler(dependencies = {}) {
             ok: true,
             status: 200,
             ms: Date.now() - startedAt,
+            ...(budgetWaitedMs ? { budgetWaitedMs } : {}),
+            ...(budgetClaimedAt ? { budgetClaimedAt: new Date(budgetClaimedAt).toISOString() } : {}),
             inputTokens: promptTokens,
             outputTokens: completionTokens,
             totalTokens: usage.total_tokens,

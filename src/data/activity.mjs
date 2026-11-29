@@ -76,6 +76,15 @@ export function appendActivity(entry) {
     ok: Boolean(entry.ok),
     status: entry.status ?? null,
     ms: Number.isFinite(entry.ms) ? entry.ms : null,
+    // How long the request budget held the request back. A throttled request
+    // has to be visible as one, otherwise it looks like a normal request
+    // that happened to be slow.
+    ...(Number.isFinite(entry.budgetWaitedMs) && entry.budgetWaitedMs > 0
+      ? { budgetWaitedMs: entry.budgetWaitedMs }
+      : {}),
+    // The moment the request was allowed to go out. The distance between two
+    // claim times is the real distance between two upstream requests.
+    ...(entry.budgetClaimedAt ? { budgetClaimedAt: entry.budgetClaimedAt } : {}),
     inputTokens: Number.isFinite(entry.inputTokens) ? entry.inputTokens : null,
     outputTokens: Number.isFinite(entry.outputTokens) ? entry.outputTokens : null,
     totalTokens: Number.isFinite(entry.totalTokens) ? entry.totalTokens : null,

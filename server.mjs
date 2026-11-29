@@ -13,13 +13,14 @@ if (env.loaded) {
   console.log(`[novagravity] .env loaded (${env.applied.length} applied, ${env.skipped.length} overridden by the environment)`);
 }
 
-const [{ createApp }, { readPluginStatus }, { startQuotaAutoRefresh }, { setProxyRoutingEnabled }, { readJsonFile }, { refreshUserAgent }] = await Promise.all([
+const [{ createApp }, { readPluginStatus }, { startQuotaAutoRefresh }, { setProxyRoutingEnabled }, { readJsonFile }, { refreshUserAgent }, { applyBudgetLimits }] = await Promise.all([
   import('./src/http/app.mjs'),
   import('./src/data/plugin-status.mjs'),
   import('./src/routes/actions.mjs'),
   import('./src/data/proxy-agents.mjs'),
   import('./src/data/json-io.mjs'),
-  import('./src/data/antigravity.mjs')
+  import('./src/data/antigravity.mjs'),
+  import('./src/data/account-rate-budget.mjs')
 ]);
 
 // The proxy routing switch lives with the other settings. It is off unless
@@ -30,6 +31,12 @@ try {
   setProxyRoutingEnabled(settings.egressProxyRouting === true);
   if (settings.egressProxyRouting === true) {
     console.log('[novagravity] egress proxy routing is ON');
+  }
+  // A budget the user tightened has to survive a restart, otherwise the
+  // panel would show a limit that the server is not actually enforcing.
+  if (settings.budgetLimits) {
+    const applied = applyBudgetLimits(settings.budgetLimits);
+    console.log(`[novagravity] request budget: ${applied.maxPerMinute}/min per account, ${applied.minGapMs}ms gap, ${applied.poolMaxPerMinute}/min pool`);
   }
 } catch {
   setProxyRoutingEnabled(false);

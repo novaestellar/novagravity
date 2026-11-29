@@ -754,6 +754,13 @@ async function saveSettings() {
   const egressProxySource = document.getElementById('setEgressProxySource')?.value || 'sticky-session';
   const egressProxyUrl = document.getElementById('setEgressProxyUrl')?.value || '';
   const egressProxyRouting = document.getElementById('setEgressProxyRouting')?.checked ?? false;
+  // The request budget. The server clamps these into a usable range, so a
+  // stray value cannot disable the protection.
+  const budgetLimits = {
+    maxPerMinute: parseInt(document.getElementById('setBudgetPerAccount')?.value || '30', 10),
+    minGapMs: parseInt(document.getElementById('setBudgetMinGap')?.value || '1000', 10),
+    poolMaxPerMinute: parseInt(document.getElementById('setBudgetPool')?.value || '45', 10)
+  };
 
   const saveBtn = document.getElementById('saveSettingsBtn');
   if (saveBtn) saveBtn.disabled = true;
@@ -771,7 +778,8 @@ async function saveSettings() {
       switch_on_first_rate_limit,
       egressProxySource,
       egressProxyUrl,
-      egressProxyRouting
+      egressProxyRouting,
+      budgetLimits
     })
   });
   if (saveBtn) saveBtn.disabled = false;
@@ -1773,10 +1781,13 @@ function renderSettings() {
       <div style="border-top:1px solid var(--border); padding-top:20px;">
         <h3 style="font-family:var(--display); font-size:16px; margin-bottom:16px; color:var(--primary);">${t('settings_budget_title')}</h3>
         <p class="muted small" style="margin:0 0 14px;">${t('settings_budget_note')}</p>
-        <div class="kv">
-          <div><span class="muted">${t('settings_budget_per_account')}</span><b>${escapeHtml(String(BUDGET_LIMITS.maxPerMinute))} ${escapeHtml(t('settings_budget_per_minute'))}</b></div>
-          <div><span class="muted">${t('settings_budget_min_gap')}</span><b>${escapeHtml(formatGapMs(BUDGET_LIMITS.minGapMs))}</b></div>
-          <div><span class="muted">${t('settings_budget_pool')}</span><b>${escapeHtml(String(BUDGET_LIMITS.poolMaxPerMinute))} ${escapeHtml(t('settings_budget_per_minute'))}</b></div>
+        <div class="form-col">
+          <label>${t('settings_budget_per_account')}</label>
+          <input type="number" id="setBudgetPerAccount" min="5" max="300" step="1" value="${escapeHtml(String(BUDGET_LIMITS.maxPerMinute))}">
+          <label>${t('settings_budget_min_gap')}</label>
+          <input type="number" id="setBudgetMinGap" min="0" max="60000" step="100" value="${escapeHtml(String(BUDGET_LIMITS.minGapMs))}">
+          <label>${t('settings_budget_pool')}</label>
+          <input type="number" id="setBudgetPool" min="5" max="300" step="1" value="${escapeHtml(String(BUDGET_LIMITS.poolMaxPerMinute))}">
         </div>
 </div>
 

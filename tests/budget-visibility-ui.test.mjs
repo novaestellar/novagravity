@@ -43,32 +43,37 @@ test('the playground explains that requests are paced', () => {
 
 // The budget numbers belong in Settings, where the other runtime
 // configuration lives.
-test('the settings panel shows the request budget in force', () => {
-  const renderer = extract('renderSettings');
-  const TEXT = {
-    settings_title: 'Settings', app_name: 'name', local_binding: 'bind', integration: 'integration',
-    plugin: 'plugin', gateway: 'gateway', settings_primary_acc: 'primary',
-    settings_default_model: 'model', settings_temp: 'temp', settings_max_tokens: 'max',
-    settings_rot_strat: 'rotation', settings_sched_mode: 'sched', settings_sched_balance: 'balance',
-    settings_sched_wait: 'wait', settings_soft_quota: 'soft', settings_clear_logs: 'clear',
-    egress_proxy_title: 'egress', egress_proxy_sub: 'sub', egress_proxy_source: 'source',
-    egress_proxy_url: 'url', egress_source_sticky: 'sticky', egress_source_rotating: 'rotating',
-    egress_source_per_account: 'per', egress_hint_sticky: 'hs', egress_hint_rotating: 'hr',
-    egress_hint_per_account: 'hp', egress_active_source: 'active', egress_check_proxy: 'check',
-    egress_checking_proxy: 'checking', egress_proxy_ready: 'ready', egress_proxy_unreachable: 'down',
-    egress_routing_label: 'routing', egress_routing_on: 'on', egress_routing_off: 'off',
-    egress_routing_state: 'state',
-    settings_budget_title: 'BUDGET_TITLE',
-    settings_budget_note: 'BUDGET_NOTE'
-  };
+const SETTINGS_TEXT = {
+  settings_title: 'Settings', app_name: 'name', local_binding: 'bind', integration: 'integration',
+  plugin: 'plugin', gateway: 'gateway', settings_primary_acc: 'primary',
+  settings_default_model: 'model', settings_temp: 'temp', settings_max_tokens: 'max',
+  settings_rot_strat: 'rotation', settings_sched_mode: 'sched', settings_sched_balance: 'balance',
+  settings_sched_wait: 'wait', settings_soft_quota: 'soft', settings_clear_logs: 'clear',
+  egress_proxy_title: 'egress', egress_proxy_sub: 'sub', egress_proxy_source: 'source',
+  egress_proxy_url: 'url', egress_source_sticky: 'sticky', egress_source_rotating: 'rotating',
+  egress_source_per_account: 'per', egress_hint_sticky: 'hs', egress_hint_rotating: 'hr',
+  egress_hint_per_account: 'hp', egress_active_source: 'active', egress_check_proxy: 'check',
+  egress_checking_proxy: 'checking', egress_proxy_ready: 'ready', egress_proxy_unreachable: 'down',
+  egress_routing_label: 'routing', egress_routing_on: 'on', egress_routing_off: 'off',
+  egress_routing_state: 'state',
+  settings_budget_title: 'BUDGET_TITLE',
+  settings_budget_note: 'BUDGET_NOTE',
+  settings_budget_per_account: 'per account',
+  settings_budget_min_gap: 'min gap',
+  settings_budget_pool: 'pool',
+  settings_budget_per_minute: 'per minute'
+};
 
+function renderSettingsPanel() {
+  const renderer = extract('renderSettings');
   const context = {
     state: {
       status: { models: [] },
       settings: {
         egressProxySource: 'sticky-session',
         egressProxyUrl: 'http://127.0.0.1:8128',
-        egressProxyRouting: false
+        egressProxyRouting: false,
+        budgetLimits: { maxPerMinute: 30, minGapMs: 1000, poolMaxPerMinute: 45 }
       },
       plugin: { config: {}, status: {} },
       nineRouter: null
@@ -77,7 +82,7 @@ test('the settings panel shows the request budget in force', () => {
     Date,
     Number,
     escapeHtml: (value) => String(value ?? '').replace(/[&<>"']/g, ''),
-    t: (key) => TEXT[key] || key,
+    t: (key) => SETTINGS_TEXT[key] || key,
     egressProxySourceLabel: () => 'sticky',
     // The proxy source table lives outside the extracted function, so it has
     // to be supplied for the panel to render at all.
@@ -92,7 +97,11 @@ test('the settings panel shows the request budget in force', () => {
   };
   vm.createContext(context);
   vm.runInContext(renderer, context);
-  const html = context.renderSettings();
+  return context.renderSettings();
+}
+
+test('the settings panel shows the request budget in force', () => {
+  const html = renderSettingsPanel();
 
   assert.ok(html.includes('BUDGET_TITLE'), 'the settings panel must name the request budget');
   assert.ok(html.includes('BUDGET_NOTE'), 'the settings panel must explain it');
@@ -114,4 +123,13 @@ test('the gap is shown in seconds when it is a whole second', () => {
   assert.equal(context.formatGapMs(1000), '1 s');
   assert.equal(context.formatGapMs(2500), '2500 ms');
   assert.equal(context.formatGapMs(0), '—');
+});
+
+test('the budget can be edited in the panel', () => {
+  // A limit the user cannot change is a limit they cannot react with.
+  const html = renderSettingsPanel();
+
+  assert.ok(html.includes('id="setBudgetPerAccount"'), 'the per-account limit must be editable');
+  assert.ok(html.includes('id="setBudgetMinGap"'), 'the minimum gap must be editable');
+  assert.ok(html.includes('id="setBudgetPool"'), 'the pool limit must be editable');
 });

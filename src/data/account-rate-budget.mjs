@@ -88,11 +88,113 @@ export function currentRateGuard() {
  * all.
  */
 export function describeBudgetLimits() {
+  const current = currentBudgetLimits();
   return {
-    maxPerMinute: DEFAULT_MAX_PER_MINUTE,
-    minGapMs: DEFAULT_MIN_GAP_MS,
-    poolMaxPerMinute: DEFAULT_POOL_MAX_PER_MINUTE
+    maxPerMinute: current.maxPerMinute,
+    minGapMs: current.minGapMs,
+    poolMaxPerMinute: current.poolMaxPerMinute
   };
+}
+
+/**
+ * Reconfigure the guards without a restart.
+ *
+ * A budget the user cannot change is a budget they cannot react with. When
+ * usage looks too high, the fix has to be available while the server runs.
+ */
+export function applyBudgetLimits(limits = {}) {
+  const applied = applyBudgetOverrides(currentBudgetLimits(), limits);
+
+  accountRateGuard.maxPerMinute = applied.maxPerMinute;
+  accountRateGuard.minGapMs = applied.minGapMs;
+  poolRateGuard.maxPerMinute = applied.poolMaxPerMinute;
+
+  activeGuard = accountRateGuard;
+  activePoolGuard = poolRateGuard;
+
+  return applied;
+}
+
+/** The limits the guards are running with right now. */
+export function currentBudgetLimits() {
+  return {
+    maxPerMinute: accountRateGuard.maxPerMinute,
+    minGapMs: accountRateGuard.minGapMs,
+    poolMaxPerMinute: poolRateGuard.maxPerMinute
+  };
+}
+
+// The range the budget can be set to.
+//
+// The floor keeps the feature usable: a ceiling of zero would refuse every
+// request. The ceiling keeps a typo from disabling the protection, since a
+// very large ceiling would behave as if no guard existed at all.
+export const BUDGET_BOUNDS = Object.freeze({
+  minPerAccount: 5,
+  maxPerAccount: 300,
+  minGapMs: 0,
+  maxGapMs: 60_000,
+  minPoolPerMinute: 5,
+  maxPoolPerMinute: 300
+});
+
+/**
+ * Clamp one override into its allowed range.
+ *
+ * Returns null when the value is not usable, so the caller can keep the
+ * current value instead of writing a broken one. Without a range the value
+ * still has to be a finite number.
+ */
+export function clampBudgetValue(value, { min, max } = {}) {
+  if (value === null || value === undefined || value === '') return null;
+  const numeric = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(numeric)) return null;
+  const lower = Number.isFinite(min) ? min : -Infinity;
+  const upper = Number.isFinite(max) ? max : Infinity;
+  const clamped = Math.min(upper, Math.max(lower, Math.round(numeric)));
+  return Number.isFinite(clamped) ? clamped : null;
+}
+
+/**
+ * Apply the submitted overrides to the current budget.
+ *
+ * Only the fields that were actually given are touched, and an unusable
+ * value leaves its field alone.
+ */
+export function applyBudgetOverrides(current = {}, overrides = {}) {
+  const base = {
+    maxPerMinute: current.maxPerMinute ?? DEFAULT_MAX_PER_MINUTE,
+    minGapMs: current.minGapMs ?? DEFAULT_MIN_GAP_MS,
+    poolMaxPerMinute: current.poolMaxPerMinute ?? DEFAULT_POOL_MAX_PER_MINUTE
+  };
+
+  const result = { ...base };
+
+  if (overrides.maxPerMinute !== undefined) {
+    const value = clampBudgetValue(overrides.maxPerMinute, {
+      min: BUDGET_BOUNDS.minPerAccount,
+      max: BUDGET_BOUNDS.maxPerAccount
+    });
+    if (value !== null) result.maxPerMinute = value;
+  }
+
+  if (overrides.minGapMs !== undefined) {
+    const value = clampBudgetValue(overrides.minGapMs, {
+      min: BUDGET_BOUNDS.minGapMs,
+      max: BUDGET_BOUNDS.maxGapMs
+    });
+    if (value !== null) result.minGapMs = value;
+  }
+
+  if (overrides.poolMaxPerMinute !== undefined) {
+    const value = clampBudgetValue(overrides.poolMaxPerMinute, {
+      min: BUDGET_BOUNDS.minPoolPerMinute,
+      max: BUDGET_BOUNDS.maxPoolPerMinute
+    });
+    if (value !== null) result.poolMaxPerMinute = value;
+  }
+
+  return result;
 }
 
 // The pool budget caps the fan-out of a rotation storm.
@@ -103,10 +205,16 @@ export function describeBudgetLimits() {
 // looser than the per-account one on purpose - it caps the storm, it does
 // not pace normal traffic.
 //
-// The observed normal rate is a handful of requests a minute across the
-// whole pool, so a ceiling of 20 leaves a wide margin while still stopping a
-// seven-way rotation from firing seven requests back to back.
-export const DEFAULT_POOL_MAX_PER_MINUTE = 20;
+// The number comes from the observed traffic, not from a guess. The pool
+// produced 21 upstream calls in a rolling minute on the production path
+// alone, and 25 including a benchmark burst. A ceiling of 20 therefore sat
+// at or below the real peak and refused genuine requests, which is the
+// opposite of what a safety limit should do.
+//
+// At 45 there is room above the observed peak, while a full rotation storm
+// (seven rotations, each a fresh upstream call) is still cut off well before
+// it can finish.
+export const DEFAULT_POOL_MAX_PER_MINUTE = 45;
 
 export const poolRateGuard = new PoolRateGuard({
   maxPerMinute: DEFAULT_POOL_MAX_PER_MINUTE,
@@ -155,15 +263,39 @@ export async function waitForAccountRateBudget(account, { signal = null, guard =
     ? account
     : (account?.email || account?.id || '');
   const effective = guard || activeGuard;
-  if (!key || !effective) return;
+  if (!key || !effective) return { waitedMs: 0 };
 
+  // The claim reserves the per-minute slot and counts towards the gap, because
+  // it happens at the moment the request is about to go out. The request path
+  // waits a random amount before it claims, so the gap is measured between
+  // the moments the requests actually leave.
+  let waitedMs = 0;
   for (let attempt = 0; attempt < 8; attempt += 1) {
-    const verdict = effective.acquire(key);
-    if (verdict.ok) return;
+    const verdict = typeof effective.claim === 'function'
+      ? effective.claim(key)
+      : effective.acquire(key);
+    if (verdict.ok) return { waitedMs, claimedAt: Date.now() };
 
     const waitMs = Math.min(verdict.waitMs, MAX_WAIT_MS);
-    if (waitMs <= 0) return;
+    if (waitMs <= 0) return { waitedMs };
     await sleep(waitMs);
-    if (signal?.aborted) return;
+    waitedMs += waitMs;
+    if (signal?.aborted) return { waitedMs };
   }
+  return { waitedMs };
+}
+
+/**
+ * Record that a request on the account actually went out.
+ *
+ * The gap is enforced against this moment, so it has to be called once the
+ * request is really on its way.
+ */
+export function markAccountRequestSent(account, { guard = null } = {}) {
+  const key = typeof account === 'string'
+    ? account
+    : (account?.email || account?.id || '');
+  const effective = guard || activeGuard;
+  if (!key || !effective) return;
+  if (typeof effective.markSent === 'function') effective.markSent(key);
 }

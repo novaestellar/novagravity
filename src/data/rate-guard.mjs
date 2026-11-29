@@ -26,8 +26,14 @@ export class RateGuard {
     this.minGapMs = Number.isFinite(minGapMs) && minGapMs > 0 ? Math.floor(minGapMs) : 0;
     this.windowMs = Number.isFinite(windowMs) && windowMs > 0 ? Math.floor(windowMs) : RATE_WINDOW_MS;
     this.enabled = enabled !== false;
-    // accountKey -> { at: number[] }  (request timestamps inside the window)
+    // accountKey -> { at: number[], sent: number[] }
+    //   at   - when a request was allowed to go out
+    //   sent - the same, in order, so the gap can be measured against the
+    //          last request that left
     this.state = new Map();
+    // accountKey -> the claim that is waiting to be sent, so it can be given
+    // back if the request never goes out.
+    this.pending = new Map();
   }
 
   describe() {
@@ -37,6 +43,21 @@ export class RateGuard {
       minGapMs: this.minGapMs,
       windowMs: this.windowMs
     };
+  }
+
+  _entry(key) {
+    let entry = this.state.get(key);
+    if (!entry) {
+      entry = { at: [], sent: [] };
+      this.state.set(key, entry);
+    }
+    return entry;
+  }
+
+  _trim(entry, now) {
+    const cutoff = now - this.windowMs;
+    while (entry.at.length && entry.at[0] <= cutoff) entry.at.shift();
+    while (entry.sent.length && entry.sent[0] <= cutoff) entry.sent.shift();
   }
 
   /**
@@ -50,13 +71,11 @@ export class RateGuard {
     const key = String(accountKey || '').trim();
     if (!key) return { ok: false, waitMs: 0, reason: 'invalid' };
 
-    const entry = this.state.get(key) || { at: [] };
-    const cutoff = now - this.windowMs;
-    // Drop what left the window. The list stays sorted because requests are
-    // recorded in time order.
-    while (entry.at.length && entry.at[0] <= cutoff) entry.at.shift();
+    const entry = this._entry(key);
+    this._trim(entry, now);
 
-    const last = entry.at.length ? entry.at[entry.at.length - 1] : null;
+    // The gap is measured against the last request that actually went out.
+    const last = entry.sent.length ? entry.sent[entry.sent.length - 1] : null;
     if (last !== null && this.minGapMs > 0) {
       const readyAt = last + this.minGapMs;
       if (now < readyAt) {
@@ -71,8 +90,85 @@ export class RateGuard {
     }
 
     entry.at.push(now);
+    entry.sent.push(now);
     this.state.set(key, entry);
     return { ok: true, waitMs: 0, reason: null };
+  }
+
+  /**
+   * Claim the budget for a request that is about to go out.
+   *
+   * The claim reserves the per-minute slot and counts towards the gap,
+   * because it happens at the moment the request is about to be sent. The
+   * request path waits a random amount before it claims, so the gap is
+   * measured between the moments the requests actually leave: a random delay
+   * can shift when a request goes out, but it can never let two requests
+   * land closer together than the limit allows.
+   */
+  claim(accountKey, { now = Date.now() } = {}) {
+    if (!this.enabled) return { ok: true, waitMs: 0, reason: null };
+    const key = String(accountKey || '').trim();
+    if (!key) return { ok: false, waitMs: 0, reason: 'invalid' };
+
+    const entry = this._entry(key);
+    this._trim(entry, now);
+
+    const last = entry.sent.length ? entry.sent[entry.sent.length - 1] : null;
+    if (last !== null && this.minGapMs > 0) {
+      const readyAt = last + this.minGapMs;
+      if (now < readyAt) {
+        return { ok: false, waitMs: readyAt - now, reason: 'gap' };
+      }
+    }
+
+    if (this.maxPerMinute > 0 && entry.at.length >= this.maxPerMinute) {
+      const readyAt = entry.at[0] + this.windowMs;
+      return { ok: false, waitMs: Math.max(1, readyAt - now), reason: 'rate' };
+    }
+
+    entry.at.push(now);
+    entry.sent.push(now);
+    this.pending.set(key, now);
+    this.state.set(key, entry);
+    return { ok: true, waitMs: 0, reason: null };
+  }
+
+  /**
+   * Record that a claimed request actually went out.
+   *
+   * The request has already left at this point, so it cannot be refused -
+   * the only thing left to do is record it honestly.
+   */
+  markSent(accountKey, { now = Date.now() } = {}) {
+    if (!this.enabled) return { ok: true, waitMs: 0, reason: null };
+    const key = String(accountKey || '').trim();
+    if (!key) return { ok: false, waitMs: 0, reason: 'invalid' };
+
+    const entry = this._entry(key);
+    this._trim(entry, now);
+    this.pending.delete(key);
+    this.state.set(key, entry);
+    return { ok: true, waitMs: 0, reason: null };
+  }
+
+  /**
+   * Give a claimed slot back, because the request was never sent.
+   */
+  abandon(accountKey, { now = Date.now() } = {}) {
+    const key = String(accountKey || '').trim();
+    if (!key) return;
+    const entry = this.state.get(key);
+    if (!entry) return;
+    this._trim(entry, now);
+    const claimed = this.pending.get(key);
+    if (claimed !== undefined) {
+      this.pending.delete(key);
+      const index = entry.sent.indexOf(claimed);
+      if (index !== -1) entry.sent.splice(index, 1);
+      const atIndex = entry.at.indexOf(claimed);
+      if (atIndex !== -1) entry.at.splice(atIndex, 1);
+    }
+    this.state.set(key, entry);
   }
 
   /**

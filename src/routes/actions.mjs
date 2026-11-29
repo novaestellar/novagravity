@@ -34,7 +34,13 @@ import {
 import { buildDuplicateEgressIpGroups, maskProxyUrl } from '../data/egress-ip.mjs';
 import { describeProxyEndpoint } from '../data/proxy-health.mjs';
 import { resetProxyAgents, setProxyRoutingEnabled } from '../data/proxy-agents.mjs';
-import { waitForAccountRateBudget, describeBudgetLimits } from '../data/account-rate-budget.mjs';
+import {
+  waitForAccountRateBudget,
+  markAccountRequestSent,
+  describeBudgetLimits,
+  applyBudgetLimits,
+  applyBudgetOverrides
+} from '../data/account-rate-budget.mjs';
 import {
   DEFAULT_EGRESS_PROXY_SOURCE,
   DEFAULT_EGRESS_PROXY_URL,
@@ -879,10 +885,18 @@ export async function handleAction(req, res) {
           // it is off until it is asked for.
           egressProxyRouting: body.egressProxyRouting !== undefined
             ? Boolean(body.egressProxyRouting)
-            : (current.egressProxyRouting === true)
+            : (current.egressProxyRouting === true),
+          // The request budget is stored with the other settings, so a
+          // tightened limit survives a restart.
+          budgetLimits: applyBudgetOverrides(
+            current.budgetLimits || describeBudgetLimits(),
+            body.budgetLimits || {}
+          )
         };
         await writeSettings(updated);
         setProxyRoutingEnabled(updated.egressProxyRouting);
+        // The guards take effect right away, without a restart.
+        applyBudgetLimits(updated.budgetLimits);
         // The pooled tunnels belong to the old settings, so they are dropped.
         await resetProxyAgents();
 
@@ -1024,7 +1038,10 @@ export async function handleAction(req, res) {
           prompt,
           temperature,
           maxOutputTokens,
-          proxyTarget: proxyTargetForAccount(settings, account)
+          proxyTarget: proxyTargetForAccount(settings, account),
+          // The gap is measured from the moment the request is really on its
+          // way, so the random pre-request delay cannot shorten the limit.
+          onSent: () => markAccountRequestSent(account)
         });
         await appendActivity({
           kind: 'chat',
