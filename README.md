@@ -209,6 +209,9 @@ novagravity/
 │   │   ├── rate-guard.mjs           # 每账号请求预算（限速而非丢包）
 │   │   ├── pool-rate-guard.mjs      # 全池请求预算（防轮换风暴）
 │   │   ├── account-rate-budget.mjs  # 每账号与全池预算的统一入口与等待逻辑
+│   │   ├── account-status.mjs       # 订阅层级与 TOS 状态判定（暂停 / 待验证 / 正常）
+│   │   ├── status-scheduler.mjs     # 状态检查的定时计划
+│   │   ├── status-checker.mjs       # 状态检查执行器（不消耗配额）
 │   │   └── json-io.mjs             # 带 BOM 容错的 JSON 读写
 │   └── routes/
 │       ├── actions.mjs             # 账号管理、OAuth、设置与测试接口
@@ -217,8 +220,38 @@ novagravity/
 │       ├── quota-refresh.mjs       # 配额自动刷新调度
 │       └── status.mjs              # 状态输出防泄露过滤器
 ├── scripts/                        # 运维脚本 (故障注入、模型冒烟、回归基线)
-└── tests/                          # 自动化测试套件 (540 项测试全覆盖)
+└── tests/                          # 自动化测试套件 (579 项测试全覆盖)
 ```
+
+---
+
+## 📡 账号状态自动检测 (Account Status Check)
+
+账号被封禁、订阅到期、还是只是需要人工验证——这些以前只能靠推理请求报错才发现。现在由 `loadCodeAssist` 元数据接口主动询问 Google，**不消耗配额，也不发送模型请求**。
+
+| 信号 | 来源 | 含义 |
+|---|---|---|
+| `ineligibleTiers` + `reasonCode` | `loadCodeAssist` | 账号被暂停（真封禁）还是仅待验证 |
+| `paidTier.name` | `loadCodeAssist` | 已付费订阅还是试用 |
+| `currentTier.name` | `loadCodeAssist` | 当前生效的层级 |
+| `invalid_grant` | `oauth2/token` | 凭据已失效，需要重新登录 |
+
+关键区分点：**付费账号与试用账号的 tier id 都是 `g1-pro-tier`**，只有 tier *名称* 不同（付费没有 "Trial" 后缀）。因此判定只依据名称。
+
+行为：
+
+- 每 15 分钟自动检查一次**全部**账号，**包括已被封禁的账号**——这样 Google 解封后账号能自动恢复，不需要手工改文件。
+- 状态干净时清除过期的封禁标记（该标记此前是写一次就永不重验，导致账号早已解封却仍显示为封禁）。
+- 状态为待验证时**保持账号启用**——那是浏览器点一下就能解决的事，不该直接扣掉容量。
+- 状态为暂停时才禁用账号，且该状态跨重启保留。
+
+面板新增：
+
+- 账号表新增「订阅 / Subscription」列，区分 已付费 / 试用 / 免费 / 未检查。
+- 「检查账号状态 / Check Account Status」按钮，可随时手动触发。
+- 状态徽章改用检测结果（Suspended / Needs Verification），不再只依赖旧的写一次标记。
+
+接口：`POST /api/action/check-statuses`（加 `?force=1` 跳过间隔）。
 
 ---
 
@@ -249,7 +282,7 @@ novagravity/
 npm test
 ```
 
-预期输出：`540 tests, 540 pass, 0 fail`。
+预期输出：`579 tests, 579 pass, 0 fail`。
 
 ### 行为验证（真实模型）
 

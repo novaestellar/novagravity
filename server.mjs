@@ -13,7 +13,7 @@ if (env.loaded) {
   console.log(`[novagravity] .env loaded (${env.applied.length} applied, ${env.skipped.length} overridden by the environment)`);
 }
 
-const [{ createApp }, { readPluginStatus }, { startQuotaAutoRefresh }, { setProxyRoutingEnabled }, { readJsonFile }, { refreshUserAgent }, { applyBudgetLimits }] = await Promise.all([
+const [{ createApp }, { readPluginStatus }, { startQuotaAutoRefresh, startStatusAutoRefresh }, { setProxyRoutingEnabled }, { readJsonFile }, { refreshUserAgent }, { applyBudgetLimits }] = await Promise.all([
   import('./src/http/app.mjs'),
   import('./src/data/plugin-status.mjs'),
   import('./src/routes/actions.mjs'),
@@ -48,6 +48,11 @@ const app = createApp({
 
 // Keep models-cache.json (and every dashboard quota bar) honest, not 30h old.
 startQuotaAutoRefresh();
+
+// Keep each account's real state honest too: suspended, verification-gated,
+// paid or trial. The check calls Google's metadata endpoint, which costs no
+// quota, so it can run on a timer instead of waiting for a request to fail.
+startStatusAutoRefresh();
 
 // The outbound client reports the official Antigravity Hub release in its
 // User-Agent. The plugin resolves that release at its own startup, so

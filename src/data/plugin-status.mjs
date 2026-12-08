@@ -195,6 +195,20 @@ export async function readPluginStatus({ configDir, modelsCache } = {}) {
             lastUsed: acc.lastUsed || null,
             blockedReason: acc.blockedReason || null,
             blockedAt: typeof acc.blockedAt === 'number' ? acc.blockedAt : null,
+            // Subscription and TOS state, derived from Google's own metadata
+            // by the status scheduler. Without these the dashboard could only
+            // show a block flag that was written once and never re-checked.
+            subscriptionStatus: acc.subscriptionStatus || 'unknown',
+            tierClass: acc.tierClass || 'unknown',
+            paidTier: acc.paidTier || null,
+            paidTierId: acc.paidTierId || null,
+            currentTier: acc.currentTier || null,
+            currentTierId: acc.currentTierId || null,
+            statusState: acc.statusState || 'unknown',
+            statusCheckedAt: acc.statusCheckedAt || null,
+            // The verification URL carries a Google ticket (the `plt`
+            // parameter), so it is served by /api/action/verify-status
+            // instead of being embedded in the status payload.
             healthyAt: typeof acc.healthyAt === 'number' ? acc.healthyAt : null,
             latencyEwmaMs: typeof acc.latencyEwmaMs === 'number' ? acc.latencyEwmaMs : null,
             egressIp: typeof acc.egressIp === 'string' && acc.egressIp ? acc.egressIp : null,

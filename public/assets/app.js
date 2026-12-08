@@ -98,6 +98,10 @@ const UI_TEXT = {
     quota_synced: 'Quota synced', quota_stale: 'Quota stale', quota_never: 'Quota never synced',
     accounts_summary: 'Account Pool Summary', email: 'email', status: 'status', project: 'project', action: 'action', no_accounts: 'No accounts registered in OpenCode vault.',
     accounts_title: 'Account Pool', enabled: 'active', disabled: 'disabled', tier: 'plan', set_active: 'Set Active', active_badge: 'Active Primary',
+    subscription: 'Subscription', subscription_paid: 'Paid', subscription_trial: 'Trial', subscription_free: 'Free', subscription_unknown: 'Unchecked',
+    status_check_btn: 'Check Account Status', status_check_note: 'Reads Google metadata only. It spends no quota and sends no model request.',
+    status_check_result: 'Checked {n} accounts: {ok} ok, {verify} need verification, {suspended} suspended.',
+    status_suspended_badge: 'Suspended', status_verify_badge: 'Needs Verification',
     remove: 'Remove', remove_confirm: 'Remove this account from the OpenCode vault? A backup of the vault file is written first.',
     model_catalog: 'Antigravity Model Catalog', model_id: 'model', family: 'family', max_tokens: 'max tokens', output_tokens: 'max output', quota: 'remaining quota', reset: 'reset', note: 'note', disabled_tag: 'unavailable',
     playground_title: 'Model Check & Playground', quota_warning: 'Quota Notice: This test sends a live request to Google Cloud Code and consumes quota from the selected account.', playground_pacing_note: 'Requests are paced: one per second per account, 30 per minute. A second request sent right away waits instead of being dropped.', target_model: 'target model', prompt: 'test prompt', consent: 'I understand this sends a live request and consumes Antigravity quota.', send_test: 'Send Test Request', refresh_models: '↻ Refresh Catalog', result_placeholder: 'Test response will appear here.', latency: 'latency', tokens: 'tokens', thought: 'thinking process',
@@ -211,6 +215,10 @@ const UI_TEXT = {
     quota_synced: '配额已同步', quota_stale: '配额已过期', quota_never: '配额从未同步',
     accounts_summary: '账户池摘要', email: '邮箱', status: '状态', project: '项目', action: '操作', no_accounts: '账户库中暂无账号。',
     accounts_title: '账户池', enabled: '启用', disabled: '停用', tier: '套餐', set_active: '设为主账号', active_badge: '当前主账号',
+    subscription: '订阅', subscription_paid: '已付费', subscription_trial: '试用', subscription_free: '免费', subscription_unknown: '未检查',
+    status_check_btn: '检查账号状态', status_check_note: '只读取 Google 的元数据。不消耗配额，也不发送模型请求。',
+    status_check_result: '已检查 {n} 个账号：{ok} 个正常，{verify} 个待验证，{suspended} 个已封禁。',
+    status_suspended_badge: '已封禁', status_verify_badge: '待验证',
     remove: '移除', remove_confirm: '确定从 OpenCode 账户库移除此账号？操作前会先备份账户库文件。',
     model_catalog: 'Antigravity 模型目录', model_id: '模型', family: '系列', max_tokens: '最大令牌', output_tokens: '最大输出', quota: '剩余配额', reset: '重置时间', note: '提示', disabled_tag: '不可用',
     playground_title: '模型测试', quota_warning: '配额提示：此测试会向 Google Cloud Code 发送真实请求并消耗选中账号的配额。', playground_pacing_note: '请求已限速：每账号每秒一次、每分钟 30 次。紧接着发出的第二个请求会被延后，而不是被丢弃。', target_model: '目标模型', prompt: '测试提示词', consent: '我了解这是真实请求并会消耗 Antigravity 配额。', send_test: '发送测试请求', refresh_models: '↻ 刷新目录', result_placeholder: '测试结果将在此显示。', latency: '延迟', tokens: '令牌', thought: '思考过程',
@@ -594,6 +602,30 @@ async function refreshRateLimits(btn) {
 async function probeAccounts(btn) {
   if (btn) { btn.disabled = true; btn.textContent = t('probe_running'); }
   await getJson('/api/action/probe-accounts?force=1', { method: 'POST' });
+  if (btn) btn.disabled = false;
+  await loadAll({ silent: true });
+}
+
+// The status check asks Google what each account is entitled to right now.
+// It is a metadata call, so unlike the health probe it spends no quota and
+// sends no model request. That is what makes it safe to run on a timer, and
+// what lets an account Google unbanned come back without anyone editing a
+// file by hand.
+async function checkAccountStatuses(btn) {
+  if (btn) { btn.disabled = true; btn.textContent = t('probe_running'); }
+  try {
+    const result = await getJson('/api/action/check-statuses?force=1', { method: 'POST' });
+    const summary = result?.summary || {};
+    if (summary.total) {
+      showToast(t('status_check_result')
+        .replace('{n}', summary.total)
+        .replace('{ok}', summary.ok || 0)
+        .replace('{verify}', summary.verify || 0)
+        .replace('{suspended}', summary.suspended || 0));
+    }
+  } catch (error) {
+    alert(String(error?.message || error).slice(0, 200));
+  }
   if (btn) btn.disabled = false;
   await loadAll({ silent: true });
 }
@@ -1346,10 +1378,10 @@ function accountRows(accounts) {
   return accounts.map((a, i) => {
     const isActive = i === activeIdx;
     let healthBadge = `<span class="badge ${a.enabled ? 'badge-ok' : 'badge-fail'}">${a.enabled ? t('enabled') : t('disabled')}</span>`;
-    if (a.blockedReason === 'TOS_VIOLATION') {
-      healthBadge = `<span class="badge badge-fail" title="Google disabled this account for a Terms of Service violation">ToS Blocked</span>`;
-    } else if (a.verificationRequired || a.blockedReason === 'VALIDATION_REQUIRED') {
-      healthBadge = `<span class="badge badge-fail" title="Google verification required">Needs Verif</span>`;
+    if (a.statusState === 'suspended' || a.blockedReason === 'TOS_VIOLATION') {
+      healthBadge = `<span class="badge badge-fail" title="Google disabled this account for a Terms of Service violation">${t('status_suspended_badge')}</span>`;
+    } else if (a.statusState === 'verify' || a.verificationRequired || a.blockedReason === 'VALIDATION_REQUIRED') {
+      healthBadge = `<span class="badge badge-fail" title="Google verification required">${t('status_verify_badge')}</span>`;
     } else if (a.coolingDownUntil && a.coolingDownUntil > now) {
       const mins = Math.ceil((a.coolingDownUntil - now) / 60000);
       healthBadge = `<span class="badge badge-warn" title="Cooldown until reset">Cooldown (${mins}m)</span>`;
@@ -1362,12 +1394,27 @@ function accountRows(accounts) {
       }
     }
     const tierBadge = `<span class="badge badge-soft">${escapeHtml(a.tier || 'Starter Quota')}</span>`;
+    // A paid account and a trial account both report the g1-pro-tier id, so
+    // the tier id alone cannot say which one has the paid entitlements.
+    // The checker resolves that from the tier name and reports it here.
+    const subClass = a.subscriptionStatus || 'unknown';
+    const subLabel = subClass === 'paid'
+      ? t('subscription_paid')
+      : subClass === 'trial'
+        ? t('subscription_trial')
+        : subClass === 'free'
+          ? t('subscription_free')
+          : t('subscription_unknown');
+    const subTone = subClass === 'paid' ? 'badge-ok' : subClass === 'trial' ? 'badge-warn' : 'badge-soft';
+    const subTitle = a.paidTier ? a.paidTier : t('subscription_unknown');
+    const subBadge = `<span class="badge ${subTone}" title="${escapeHtml(subTitle)}" data-tier-class="${escapeHtml(a.tierClass || 'unknown')}">${subLabel}</span>`;
     const email = a.email || 'unknown';
     const egressCell = egressIpCell(a, shared.has(email));
     return `<tr>
       <td><b>${escapeHtml(a.email || 'unknown')}</b> ${isActive ? `<span class="badge badge-ok">${t('active_badge')}</span>` : ''}</td>
       <td>${healthBadge}</td>
       <td>${tierBadge}</td>
+      <td>${subBadge}</td>
       <td><code>${escapeHtml(a.projectId || 'aicode-consumers')}</code></td>
       <td>${egressCell}</td>
       <td>
@@ -1557,14 +1604,16 @@ function renderAccounts() {
         <span>${t('accounts_title')} ${quotaAgeBadge()}</span>
         <button class="btn small-btn" onclick="measureEgressIps(this)">${t('egress_measure')}</button>
         <button class="btn small-btn" onclick="probeAccounts(this)">${t('probe_accounts')}</button>
+        <button class="btn small-btn" onclick="checkAccountStatuses(this)" title="${escapeHtml(t('status_check_note'))}">${t('status_check_btn')}</button>
         <button class="btn small-btn" onclick="startAddAccount()">${t('add_account')}</button>
       </h2>
       <div class="notice-panel-inline">Accounts registered in the OpenCode Antigravity Vault. The active primary account is used for outbound generation. Multi-account requests rotate automatically via the hybrid algorithm.</div>
+      <p class="muted small" style="margin-bottom:12px;">${escapeHtml(t('status_check_note'))}</p>
       <p class="muted small" style="margin-bottom:12px;">${t('egress_active_source')}: <b>${escapeHtml(egressProxySourceLabel())}</b> · <code>${escapeHtml(state.settings?.egressProxyUrl || 'http://127.0.0.1:8128')}</code> · ${t('egress_routing_state')}: <b>${state.settings?.egressProxyRouting ? t('egress_routing_on').split(':')[0] : t('egress_routing_off').split(':')[0]}</b></p>
       ${egressDuplicatePanel()}
       ${clientIdentityPanel()}
       <div class="table-scroll"><table>
-        <thead><tr><th>${t('email')}</th><th>${t('status')}</th><th>${t('tier')}</th><th>${t('project')}</th><th>${t('egress_ip')}</th><th>${t('action')}</th></tr></thead>
+        <thead><tr><th>${t('email')}</th><th>${t('status')}</th><th>${t('tier')}</th><th>${t('subscription')}</th><th>${t('project')}</th><th>${t('egress_ip')}</th><th>${t('action')}</th></tr></thead>
         <tbody>${accountRows(state.status?.accounts || [])}</tbody>
       </table></div>
     </div>`;

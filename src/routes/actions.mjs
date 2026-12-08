@@ -54,6 +54,8 @@ import {
   removeNineRouter,
   testNineRouterRoute
 } from '../data/nine-router.mjs';
+import { checkAccountStatuses, summarizeStatusCheck } from '../data/status-checker.mjs';
+import { statusCheckIntervalMs } from '../data/status-scheduler.mjs';
 
 const CONFIG_DIR = path.join(os.homedir(), '.config', 'opencode');
 const VAULT_FILE = path.join(CONFIG_DIR, 'antigravity-accounts.json');
@@ -320,6 +322,60 @@ async function probeAccounts({ force = false } = {}) {
 
   await writeVault(vault);
   return { probedAt: new Date().toISOString(), model: PROBE_MODEL, accounts: results };
+}
+
+/* ------------------------ account status check ------------------------ */
+
+// The health probe above spends a generation per account. The status check
+// does not: loadCodeAssist is a metadata call that costs no quota, so it can
+// run on a timer for every account and answer three questions at once -
+// suspended or gated, paid or trial, and how long ago it was checked.
+//
+// The health probe stays for the thing it is actually good at: proving an
+// account can still serve a request from its own address.
+async function checkStatuses({ force = false } = {}) {
+  const vault = await readVault();
+  const accounts = Array.isArray(vault.accounts) ? vault.accounts : [];
+
+  const result = await checkAccountStatuses(vault, {
+    refreshToken: async (email, account) => {
+      const token = await getAccessToken(account.refreshToken);
+      return token.access_token;
+    },
+    loadAssist: async (accessToken) => {
+      const response = await loadCodeAssist(accessToken);
+      return response.payload || {};
+    },
+    now: Date.now(),
+    intervalMs: force ? 0 : statusCheckIntervalMs()
+  });
+
+  await writeVault(vault);
+  return { ...result, summary: summarizeStatusCheck(result) };
+}
+
+let statusTimer = null;
+
+/**
+ * Keep the account status honest without anyone having to report a ban, a
+ * dropped subscription, or a verification by hand.
+ */
+export function startStatusAutoRefresh({ intervalMs = statusCheckIntervalMs() } = {}) {
+  if (statusTimer) return statusTimer;
+  const tick = () => {
+    void checkStatuses().catch(() => {});
+  };
+  statusTimer = setInterval(tick, intervalMs);
+  // The first pass waits a moment so it does not compete with the boot-time
+  // quota refresh for the same Google calls.
+  setTimeout(tick, 30_000).unref?.();
+  return statusTimer;
+}
+
+export function stopStatusAutoRefresh() {
+  if (!statusTimer) return;
+  clearInterval(statusTimer);
+  statusTimer = null;
 }
 
 /* --------------------------- model refresh --------------------------- */
@@ -950,6 +1006,15 @@ export async function handleAction(req, res) {
     if (url.pathname === '/api/action/probe-accounts' && req.method === 'POST') {
       const force = String(req.url || '').includes('force=1');
       const result = await probeAccounts({ force });
+      json(res, 200, result);
+      return;
+    }
+
+    // 3a-bis. Account status check: suspended, verification-gated, paid or
+    // trial. Costs no quota, so it can be run on demand or on a timer.
+    if (url.pathname === '/api/action/check-statuses' && req.method === 'POST') {
+      const force = String(req.url || '').includes('force=1');
+      const result = await checkStatuses({ force });
       json(res, 200, result);
       return;
     }
