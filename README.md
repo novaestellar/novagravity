@@ -212,6 +212,8 @@ novagravity/
 │   │   ├── account-status.mjs       # 订阅层级与 TOS 状态判定（暂停 / 待验证 / 正常）
 │   │   ├── status-scheduler.mjs     # 状态检查的定时计划
 │   │   ├── status-checker.mjs       # 状态检查执行器（不消耗配额）
+│   │   ├── agy-runner.mjs           # 调用官方 Antigravity CLI (agy)
+│   │   ├── agy-bridge.mjs           # 解析 agy 的 NDJSON 流
 │   │   └── json-io.mjs             # 带 BOM 容错的 JSON 读写
 │   └── routes/
 │       ├── actions.mjs             # 账号管理、OAuth、设置与测试接口
@@ -220,7 +222,7 @@ novagravity/
 │       ├── quota-refresh.mjs       # 配额自动刷新调度
 │       └── status.mjs              # 状态输出防泄露过滤器
 ├── scripts/                        # 运维脚本 (故障注入、模型冒烟、回归基线)
-└── tests/                          # 自动化测试套件 (579 项测试全覆盖)
+└── tests/                          # 自动化测试套件 (602 项测试全覆盖)
 ```
 
 ---
@@ -282,7 +284,7 @@ novagravity/
 npm test
 ```
 
-预期输出：`579 tests, 579 pass, 0 fail`。
+预期输出：`602 tests, 602 pass, 0 fail`。
 
 ### 行为验证（真实模型）
 
