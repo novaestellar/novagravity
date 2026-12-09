@@ -36,11 +36,17 @@ process.stdin.on('data', (chunk) => {
       process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }) + '\\n');
     };
     if (request.method === 'initialize') {
+      // Exactly the shape the working AGY-run MCP server uses: echo the
+      // requested protocol version, advertise tools with listChanged false,
+      // and include the instructions field.
       reply({
         protocolVersion: request.params?.protocolVersion || '2024-11-05',
-        capabilities: { tools: { listChanged: true } },
-        serverInfo: { name: 'novagravity', version: '1.0.0' }
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: { name: 'novagravity', version: '1.0.0' },
+        instructions: 'Use these tools when the task needs them.'
       });
+    } else if (request.method === 'ping') {
+      reply({});
     } else if (request.method === 'tools/list') {
       reply({
         tools: [{

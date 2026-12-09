@@ -8,6 +8,9 @@ const state = {
   settings: null,
   chat: [],
   loading: false,
+  // The swap daemon's state: which account is active, how much quota each
+  // has left, and when it last moved.
+  swapStatus: null,
   charts: { rate: null, usage: null, weekly: null, mix: null, daily: null }
 };
 
@@ -102,6 +105,11 @@ const UI_TEXT = {
     status_check_btn: 'Check Account Status', status_check_note: 'Reads Google metadata only. It spends no quota and sends no model request.',
     status_check_result: 'Checked {n} accounts: {ok} ok, {verify} need verification, {suspended} suspended.',
     status_suspended_badge: 'Suspended', status_verify_badge: 'Needs Verification',
+    swap_title: 'Account Pool (live)', swap_refresh: 'Refresh', swap_note: 'Live quota and eligibility, read from the swap daemon that owns the rotation. It is the same state the request path uses.',
+    swap_active_label: 'Active account', swap_active: 'Active', swap_eligible: 'Eligible',
+    swap_quota: 'Quota left', swap_quota_unknown: 'unknown', swap_paid_accounts: 'paid accounts', swap_trial_accounts: 'trial accounts',
+    swap_no_accounts: 'The daemon knows no accounts.', swap_unavailable: 'The swap daemon is not running, so the live quota is unavailable. The accounts above still work.',
+    swap_log_title: 'Swap log', swap_log_time: 'When', swap_log_kind: 'Action', swap_no_events: 'No swap has been recorded yet.',
     remove: 'Remove', remove_confirm: 'Remove this account from the OpenCode vault? A backup of the vault file is written first.',
     model_catalog: 'Antigravity Model Catalog', model_id: 'model', family: 'family', max_tokens: 'max tokens', output_tokens: 'max output', quota: 'remaining quota', reset: 'reset', note: 'note', disabled_tag: 'unavailable',
     playground_title: 'Model Check & Playground', quota_warning: 'Quota Notice: This test sends a live request to Google Cloud Code and consumes quota from the selected account.', playground_pacing_note: 'Requests are paced: one per second per account, 30 per minute. A second request sent right away waits instead of being dropped.', target_model: 'target model', prompt: 'test prompt', consent: 'I understand this sends a live request and consumes Antigravity quota.', send_test: 'Send Test Request', refresh_models: '↻ Refresh Catalog', result_placeholder: 'Test response will appear here.', latency: 'latency', tokens: 'tokens', thought: 'thinking process',
@@ -219,6 +227,11 @@ const UI_TEXT = {
     status_check_btn: '检查账号状态', status_check_note: '只读取 Google 的元数据。不消耗配额，也不发送模型请求。',
     status_check_result: '已检查 {n} 个账号：{ok} 个正常，{verify} 个待验证，{suspended} 个已封禁。',
     status_suspended_badge: '已封禁', status_verify_badge: '待验证',
+    swap_title: '账户池（实时）', swap_refresh: '刷新', swap_note: '配额与可用状态直接读自负责轮换的切换守护进程，与请求路径使用的是同一份状态。',
+    swap_active_label: '当前账号', swap_active: '使用中', swap_eligible: '可用',
+    swap_quota: '剩余配额', swap_quota_unknown: '未知', swap_paid_accounts: '付费账号', swap_trial_accounts: '试用账号',
+    swap_no_accounts: '守护进程没有登记任何账号。', swap_unavailable: '切换守护进程未运行，因此无法显示实时配额。上面的账号仍然可用。',
+    swap_log_title: '切换日志', swap_log_time: '时间', swap_log_kind: '操作', swap_no_events: '还没有记录任何切换。',
     remove: '移除', remove_confirm: '确定从 OpenCode 账户库移除此账号？操作前会先备份账户库文件。',
     model_catalog: 'Antigravity 模型目录', model_id: '模型', family: '系列', max_tokens: '最大令牌', output_tokens: '最大输出', quota: '剩余配额', reset: '重置时间', note: '提示', disabled_tag: '不可用',
     playground_title: '模型测试', quota_warning: '配额提示：此测试会向 Google Cloud Code 发送真实请求并消耗选中账号的配额。', playground_pacing_note: '请求已限速：每账号每秒一次、每分钟 30 次。紧接着发出的第二个请求会被延后，而不是被丢弃。', target_model: '目标模型', prompt: '测试提示词', consent: '我了解这是真实请求并会消耗 Antigravity 配额。', send_test: '发送测试请求', refresh_models: '↻ 刷新目录', result_placeholder: '测试结果将在此显示。', latency: '延迟', tokens: '令牌', thought: '思考过程',
@@ -328,18 +341,22 @@ async function getJson(url, options) {
 
 async function loadAll({ silent = false } = {}) {
   if (!silent) state.loading = true;
-  const [status, activity, settings, nineRouter, userAgent] = await Promise.all([
+  const [status, activity, settings, nineRouter, userAgent, swapStatus] = await Promise.all([
     getJson('/api/status').catch((err) => ({ error: err.message })),
     getJson('/api/action/activity').catch(() => ({ entries: [], summary: null })),
     getJson('/api/action/settings').catch(() => null),
     getJson('/api/action/9router-status').catch(() => null),
-    getJson('/api/action/user-agent').catch(() => null)
+    getJson('/api/action/user-agent').catch(() => null),
+    // The swap daemon may not be running. That is a state to show, not an
+    // error to hide, so a failure resolves to an unavailable marker.
+    getJson('/api/action/swap-status').catch(() => ({ ok: false, available: false }))
   ]);
   state.status = status;
   state.activity = activity;
   state.settings = settings;
   state.nineRouter = nineRouter;
   state.userAgent = userAgent;
+  state.swapStatus = swapStatus;
   state.verification = await getJson('/api/action/verify-status').catch((err) => ({ error: err.message }));
   state.loading = false;
   updateKpis();
@@ -1596,6 +1613,82 @@ function renderOverview() {
     `;
 }
 
+function renderSwapPanel() {
+  const swap = state.swapStatus;
+  if (!swap || !swap.available) {
+    return `
+      <div class="panel" id="swapPanel">
+        <h2 class="with-sub"><span>${t('swap_title')}</span></h2>
+        <p class="muted small">${t('swap_unavailable')}</p>
+      </div>
+    `;
+  }
+
+  const rows = (swap.accounts || []).map((account) => {
+    const remaining = typeof account.remainingPct === 'number' ? account.remainingPct : null;
+    const tone = remaining === null ? 'badge-soft' : remaining <= 5 ? 'badge-fail' : remaining <= 25 ? 'badge-warn' : 'badge-ok';
+    const paid = account.paid === true;
+    const tierBadge = paid
+      ? `<span class="badge badge-ok" title="${escapeHtml(account.tier || '')}">${t('subscription_paid')}</span>`
+      : account.poolCount
+        ? `<span class="badge badge-warn" title="${escapeHtml(account.tier || '')}">${t('subscription_trial')}</span>`
+        : `<span class="badge badge-soft">${t('subscription_unknown')}</span>`;
+    const eligibleBadge = account.eligible
+      ? `<span class="badge badge-ok">${t('swap_eligible')}</span>`
+      : `<span class="badge badge-fail">${escapeHtml(account.health || 'unknown')}</span>`;
+    const quota = remaining === null
+      ? `<span class="muted small">${t('swap_quota_unknown')}</span>`
+      : `<span class="badge ${tone}">${remaining}%</span>`;
+    const activeBadge = account.active ? `<span class="badge badge-ok">${t('swap_active')}</span>` : '';
+    return `<tr>
+        <td>${escapeHtml(account.email || '')}${activeBadge}</td>
+        <td>${tierBadge}</td>
+        <td>${quota}</td>
+        <td>${eligibleBadge}</td>
+      </tr>`;
+  }).join('');
+
+  const events = (swap.events || []).slice(0, 8).map((event) => {
+    const when = event.at ? new Date(event.at).toLocaleString() : '';
+    return `<tr>
+        <td class="muted small">${escapeHtml(when)}</td>
+        <td>${escapeHtml(event.kind || 'switch')}</td>
+        <td>${escapeHtml(event.email || '')}</td>
+      </tr>`;
+  }).join('');
+
+  return `
+    <div class="panel" id="swapPanel">
+      <h2 class="with-sub">
+        <span>${t('swap_title')}</span>
+        <button class="btn small-btn" onclick="refreshSwapStatus(this)">${t('swap_refresh')}</button>
+      </h2>
+      <p class="muted small" style="margin-bottom:12px;">${t('swap_note')}</p>
+      <p class="muted small" style="margin-bottom:12px;" data-swap-active="1">
+        ${t('swap_active_label')}: <b>${escapeHtml(swap.active || t('subscription_unknown'))}</b>
+        · ${t('swap_paid_accounts')}: <b>${swap.paidCount ?? 0}</b>
+        · ${t('swap_trial_accounts')}: <b>${swap.trialCount ?? 0}</b>
+      </p>
+      <div class="table-scroll"><table>
+        <thead><tr><th>${t('email')}</th><th>${t('subscription')}</th><th>${t('swap_quota')}</th><th>${t('status')}</th></tr></thead>
+        <tbody>${rows || `<tr><td colspan="4" class="muted small">${t('swap_no_accounts')}</td></tr>`}</tbody>
+      </table></div>
+      <h3 style="margin-top:18px;">${t('swap_log_title')}</h3>
+      <div class="table-scroll"><table id="swapLog">
+        <thead><tr><th>${t('swap_log_time')}</th><th>${t('swap_log_kind')}</th><th>${t('email')}</th></tr></thead>
+        <tbody>${events || `<tr><td colspan="3" class="muted small">${t('swap_no_events')}</td></tr>`}</tbody>
+      </table></div>
+    </div>
+  `;
+}
+
+async function refreshSwapStatus(btn) {
+  if (btn) btn.disabled = true;
+  state.swapStatus = await getJson('/api/action/swap-status').catch(() => ({ ok: false, available: false }));
+  if (btn) btn.disabled = false;
+  renderContent();
+}
+
 function renderAccounts() {
   return `
     ${requestBanner()}
@@ -1616,7 +1709,8 @@ function renderAccounts() {
         <thead><tr><th>${t('email')}</th><th>${t('status')}</th><th>${t('tier')}</th><th>${t('subscription')}</th><th>${t('project')}</th><th>${t('egress_ip')}</th><th>${t('action')}</th></tr></thead>
         <tbody>${accountRows(state.status?.accounts || [])}</tbody>
       </table></div>
-    </div>`;
+    </div>
+    ${renderSwapPanel()}`;
 }
 
 // Quota bars come from models-cache.json. Show how old that snapshot is instead

@@ -214,6 +214,8 @@ novagravity/
 │   │   ├── status-checker.mjs       # 状态检查执行器（不消耗配额）
 │   │   ├── agy-runner.mjs           # 调用官方 Antigravity CLI (agy)
 │   │   ├── agy-bridge.mjs           # 解析 agy 的 NDJSON 流
+│   │   ├── agy-swap-client.mjs      # 切换守护进程客户端（账号选择与轮换）
+│   │   ├── swap-summary.mjs         # 守护进程状态整形（面板展示用）
 │   │   └── json-io.mjs             # 带 BOM 容错的 JSON 读写
 │   └── routes/
 │       ├── actions.mjs             # 账号管理、OAuth、设置与测试接口
@@ -222,7 +224,7 @@ novagravity/
 │       ├── quota-refresh.mjs       # 配额自动刷新调度
 │       └── status.mjs              # 状态输出防泄露过滤器
 ├── scripts/                        # 运维脚本 (故障注入、模型冒烟、回归基线)
-└── tests/                          # 自动化测试套件 (602 项测试全覆盖)
+└── tests/                          # 自动化测试套件 (629 项测试全覆盖)
 ```
 
 ---
@@ -257,6 +259,26 @@ novagravity/
 
 ---
 
+## 🔄 账号池实时面板 (Live Account Pool)
+
+面板的「账户池（实时）」区块直接读取 **agy-swap 守护进程** 的状态，而不是自己维护一份副本——守护进程才是决定轮换的那一方，两边因此不可能显示不一致。
+
+显示内容：
+
+- **当前账号** — 守护进程认为正在服务的那个
+- **每个账号的剩余配额** — 实时数值，带重置时间
+- **付费 / 试用** — 通过配额分组数量区分
+- **可用状态** — `eligible`、是否被封禁、是否待验证
+- **切换日志** — 最近 8 次账号切换（时间、动作、账号）
+
+守护进程没运行时，面板会明说「未运行，因此无法显示实时配额」，而不是显示错误——上面的账号列表仍然可用。
+
+区分付费与试用的依据是**配额分组数量**，不是 tier 名称：守护进程对两者都报 `Google AI Pro`，但付费账号多带 Claude 与 GPT 的分组（非付费账号只有 2 组，付费账号 3–4 组），被限流待验证的账号则一组都没有。
+
+接口：`GET /api/action/swap-status`。
+
+---
+
 ## 🛡️ 出站风控策略 (Outbound Safety)
 
 多账号池最容易被 Google 判为滥用。本项目把"请求形态"当成一等公民处理，以下机制全部生效：
@@ -284,7 +306,7 @@ novagravity/
 npm test
 ```
 
-预期输出：`602 tests, 602 pass, 0 fail`。
+预期输出：`629 tests, 629 pass, 0 fail`。
 
 ### 行为验证（真实模型）
 

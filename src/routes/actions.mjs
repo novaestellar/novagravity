@@ -56,6 +56,8 @@ import {
 } from '../data/nine-router.mjs';
 import { checkAccountStatuses, summarizeStatusCheck } from '../data/status-checker.mjs';
 import { statusCheckIntervalMs } from '../data/status-scheduler.mjs';
+import { callAgySwap, fetchAccountSnapshot } from '../data/agy-swap-client.mjs';
+import { summarizeSwapAccounts } from '../data/swap-summary.mjs';
 
 const CONFIG_DIR = path.join(os.homedir(), '.config', 'opencode');
 const VAULT_FILE = path.join(CONFIG_DIR, 'antigravity-accounts.json');
@@ -1016,6 +1018,24 @@ export async function handleAction(req, res) {
       const force = String(req.url || '').includes('force=1');
       const result = await checkStatuses({ force });
       json(res, 200, result);
+      return;
+    }
+
+    // 3a-ter. The swap daemon's state: which account is active, how much
+    // quota each has left, and when it last moved. The daemon is the source
+    // of truth for that, so the dashboard shows it rather than keeping a
+    // second copy that could disagree.
+    if (url.pathname === '/api/action/swap-status' && req.method === 'GET') {
+      try {
+        const snapshot = await fetchAccountSnapshot();
+        const history = await callAgySwap({ path: '/v1/history' }).catch(() => ({ events: [] }));
+        const summary = summarizeSwapAccounts({ ...snapshot, events: history?.events || [] });
+        json(res, 200, { ok: true, ...summary });
+      } catch (error) {
+        // The daemon may simply not be running. That is a state to show, not
+        // an error to hide.
+        json(res, 200, { ok: false, ...summarizeSwapAccounts(null), error: String(error?.message || error).slice(0, 240) });
+      }
       return;
     }
 
