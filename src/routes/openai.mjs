@@ -108,19 +108,25 @@ function mcpServerUrl(conversationKey = '') {
 // declares the same tools is the same conversation as far as the MCP server
 // is concerned.
 function mcpConversationKey(body) {
-  const sessionId = body?.user || body?.session_id || body?.conversation_id;
-  if (typeof sessionId === 'string' && sessionId.trim()) {
-    return sessionId.trim().slice(0, 120);
-  }
-
+  // The key has to be the same for every turn of one conversation, or the
+  // second turn starts a fresh agent conversation and the tool result never
+  // reaches the agent.
+  //
+  // The tools are the reliable part: a conversation declares the same tools
+  // in every turn. The caller's own id is used as a suffix when it is there,
+  // but on its own it is not enough - a client that sends it in one turn and
+  // not in the next would split the conversation in two.
   const tools = Array.isArray(body?.tools) ? body.tools : [];
   const signature = tools
     .map((tool) => `${tool?.function?.name || ''}`)
     .sort()
     .join(',');
-  return `tools:${signature || 'none'}`;
-}
 
+  const sessionId = body?.user || body?.session_id || body?.conversation_id;
+  const suffix = typeof sessionId === 'string' && sessionId.trim() ? `:${sessionId.trim().slice(0, 60)}` : '';
+
+  return `tools:${signature || 'none'}${suffix}`;
+}
 // The agent's own conversation id, kept per conversation.
 //
 // The agent is stateless between processes: each run starts a fresh
@@ -208,33 +214,19 @@ function isAgentPathEnabled() {
 // and burning it on a model nobody can serve would cost the pool its
 // headroom.
 async function alignAgentAccount(model) {
-  const debug = Boolean(process.env.NOVAGRAVITY_AGENT_DEBUG);
   try {
-    const raw = await fetchAccountSnapshot().catch((error) => {
-      if (debug) console.log('[align] snapshot failed: ' + error?.message);
-      return null;
-    });
+    const raw = await fetchAccountSnapshot().catch(() => null);
     // The daemon answers with the raw provider list; the summary is what
     // says which account is active and which ones can serve a model.
     const snapshot = summarizeSwapAccounts(raw);
-    if (!snapshot?.available) {
-      if (debug) console.log('[align] no snapshot');
-      return null;
-    }
+    if (!snapshot?.available) return null;
 
     const plan = agentAccountPlan({ snapshot, model });
-    if (process.env.NOVAGRAVITY_AGENT_DEBUG) {
-      console.log('[align] model=' + model + ' active=' + snapshot.active + ' plan=' + JSON.stringify(plan));
-    }
     if (!plan.needsSwap || !plan.account) return plan;
 
     const result = await switchAccount(plan.account).catch(() => null);
-    if (process.env.NOVAGRAVITY_AGENT_DEBUG) {
-      console.log('[align] swap to ' + plan.account + ' -> ' + JSON.stringify(result));
-    }
     return { ...plan, swapped: Boolean(result?.switched) };
-  } catch (error) {
-    if (process.env.NOVAGRAVITY_AGENT_DEBUG) console.log('[align] failed: ' + error?.message);
+  } catch {
     // The daemon being unreachable must not take the request down: the
     // agent runs on whatever account is active.
     return null;

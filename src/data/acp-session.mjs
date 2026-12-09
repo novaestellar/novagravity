@@ -197,23 +197,26 @@ export class AcpSession {
   async start({ cwd, mcpServers = [], resumeConversationId = null } = {}) {
     const handshake = await this.request(buildAcpInitialize());
 
-    let session;
+    let session = null;
     if (resumeConversationId) {
       try {
-        session = await this.request({
+        const loaded = await this.request({
           jsonrpc: '2.0',
           method: 'session/load',
           params: { sessionId: resumeConversationId, cwd, mcpServers }
         });
+        // The agent answers a load it cannot do with an error result rather
+        // than a failure. A session without an id is no session, so a fresh
+        // one is started instead.
+        if (loaded?.sessionId) session = loaded;
       } catch {
-        // A conversation the agent no longer knows about is not a reason to
-        // fail the request: a fresh session answers it.
-        session = await this.request(buildAcpSessionNew({ cwd, mcpServers }));
+        session = null;
       }
-    } else {
-      session = await this.request(buildAcpSessionNew({ cwd, mcpServers }));
     }
 
+    if (!session) {
+      session = await this.request(buildAcpSessionNew({ cwd, mcpServers }));
+    }
     this.sessionId = session.sessionId || null;
     this.models = session.models || null;
     this.agentCapabilities = handshake.agentCapabilities || null;

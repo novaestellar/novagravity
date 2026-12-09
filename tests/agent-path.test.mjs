@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 const openai = await fs.readFile('src/routes/openai.mjs', 'utf-8');
 const agentWire = await fs.readFile('src/data/agent-wire.mjs', 'utf-8');
 const swapSummary = await fs.readFile('src/data/swap-summary.mjs', 'utf-8');
+const acpSession = await fs.readFile('src/data/acp-session.mjs', 'utf-8');
 
 // The agent path is the one where the official CLI makes the call, so the
 // credential never leaves it. It is off until it is switched on, because the
@@ -96,4 +97,21 @@ test('the_agent_path_is_the_default', () => {
     /return flag === '1' \|\| flag === 'true'/,
     'the agent path must not have to be switched on'
   );
+});
+
+test('a_second_turn_resumes_the_conversation_the_first_turn_started', () => {
+  // The agent is stateless between processes. Without the resume the second
+  // turn starts a fresh conversation, the tool result never reaches the
+  // agent, and the request comes back empty.
+  assert.match(openai, /agentConversationId/, 'the resume needs the conversation id');
+  assert.match(openai, /agentConversationFor\(conversationKey\)/, 'the route must look the conversation up');
+  assert.match(acpSession, /session\/load/, 'the session must be loaded, not created');
+  assert.match(acpSession, /resumeConversationId/, 'the session load needs the conversation id');
+});
+
+test('a_conversation_key_that_changes_would_split_the_conversation', () => {
+  // The key has to be the same for every turn of one conversation. It is
+  // built from the tools, because a client that sends its own id in one turn
+  // and not in the next would split the conversation in two.
+  assert.match(openai, /tools:\$\{signature \|\| 'none'\}/, 'the key must be built from the tools');
 });
