@@ -5,9 +5,11 @@ import vm from 'node:vm';
 
 const appJs = await fs.readFile('public/assets/app.js', 'utf8');
 const appCss = await fs.readFile('public/assets/app.css', 'utf8');
-const renderStart = appJs.indexOf('function renderOverview()');
+// The quota panel lives in its own function now: it describes the catalog,
+// so it sits on the models page next to it.
+const renderStart = appJs.indexOf('function renderQuotaPanel()');
 const renderEnd = appJs.indexOf('\nfunction renderAccounts()', renderStart);
-const renderer = appJs.slice(renderStart, renderEnd).replace('function renderOverview()', 'globalThis.renderOverview = function renderOverview()');
+const renderer = appJs.slice(renderStart, renderEnd).replace('function renderQuotaPanel()', 'globalThis.renderQuotaPanel = function renderQuotaPanel()');
 
 function renderOverviewWithFixture({ quotaGroups, weeklyQuota, account = 'active@example.invalid', projectId = 'test-project' }) {
   const context = {
@@ -48,7 +50,7 @@ function renderOverviewWithFixture({ quotaGroups, weeklyQuota, account = 'active
     })[key] || key
   };
   vm.runInNewContext(renderer, context);
-  return context.renderOverview();
+  return context.renderQuotaPanel();
 }
 
 test('overview_combines_weekly_and_five_hour_quotas_in_one_panel', () => {

@@ -110,6 +110,7 @@ const UI_TEXT = {
     swap_quota: 'Quota left', swap_quota_unknown: 'unknown', swap_paid_accounts: 'paid accounts', swap_trial_accounts: 'trial accounts',
     swap_no_accounts: 'The daemon knows no accounts.', swap_unavailable: 'The swap daemon is not running, so the live quota is unavailable. The accounts above still work.',
     swap_log_title: 'Swap log', swap_log_time: 'When', swap_log_kind: 'Action', swap_no_events: 'No swap has been recorded yet.',
+    served_by: 'Served by',
     remove: 'Remove', remove_confirm: 'Remove this account from the OpenCode vault? A backup of the vault file is written first.',
     model_catalog: 'Antigravity Model Catalog', model_id: 'model', family: 'family', max_tokens: 'max tokens', output_tokens: 'max output', quota: 'remaining quota', reset: 'reset', note: 'note', disabled_tag: 'unavailable',
     playground_title: 'Model Check & Playground', quota_warning: 'Quota Notice: This test sends a live request to Google Cloud Code and consumes quota from the selected account.', playground_pacing_note: 'Requests are paced: one per second per account, 30 per minute. A second request sent right away waits instead of being dropped.', target_model: 'target model', prompt: 'test prompt', consent: 'I understand this sends a live request and consumes Antigravity quota.', send_test: 'Send Test Request', refresh_models: '↻ Refresh Catalog', result_placeholder: 'Test response will appear here.', latency: 'latency', tokens: 'tokens', thought: 'thinking process',
@@ -232,6 +233,7 @@ const UI_TEXT = {
     swap_quota: '剩余配额', swap_quota_unknown: '未知', swap_paid_accounts: '付费账号', swap_trial_accounts: '试用账号',
     swap_no_accounts: '守护进程没有登记任何账号。', swap_unavailable: '切换守护进程未运行，因此无法显示实时配额。上面的账号仍然可用。',
     swap_log_title: '切换日志', swap_log_time: '时间', swap_log_kind: '操作', swap_no_events: '还没有记录任何切换。',
+    served_by: '由哪个账号提供',
     remove: '移除', remove_confirm: '确定从 OpenCode 账户库移除此账号？操作前会先备份账户库文件。',
     model_catalog: 'Antigravity 模型目录', model_id: '模型', family: '系列', max_tokens: '最大令牌', output_tokens: '最大输出', quota: '剩余配额', reset: '重置时间', note: '提示', disabled_tag: '不可用',
     playground_title: '模型测试', quota_warning: '配额提示：此测试会向 Google Cloud Code 发送真实请求并消耗选中账号的配额。', playground_pacing_note: '请求已限速：每账号每秒一次、每分钟 30 次。紧接着发出的第二个请求会被延后，而不是被丢弃。', target_model: '目标模型', prompt: '测试提示词', consent: '我了解这是真实请求并会消耗 Antigravity 配额。', send_test: '发送测试请求', refresh_models: '↻ 刷新目录', result_placeholder: '测试结果将在此显示。', latency: '延迟', tokens: '令牌', thought: '思考过程',
@@ -650,16 +652,9 @@ async function checkAccountStatuses(btn) {
 // Measuring the egress IP sends one request per account, each over that
 // account's own proxy when it has one. The button stays disabled until the
 // last measurement lands so a second click cannot double the traffic.
-async function measureEgressIps(btn) {
-  if (btn) { btn.disabled = true; btn.textContent = t('egress_measuring'); }
-  try {
-    await getJson('/api/action/egress-ip', { method: 'POST' });
-  } catch (error) {
-    alert(String(error?.message || error).slice(0, 200));
-  }
-  if (btn) { btn.disabled = false; btn.textContent = t('egress_measure'); }
-  await loadAll({ silent: true });
-}
+// The egress measurement used to report the address novagravity used per
+// account. In the agent path the agent makes the connection, so there is no
+// per-account address left to measure. The button is gone with it.
 
 async function handle9RouterInject(btn) {
   if (btn) btn.disabled = true;
@@ -1388,10 +1383,6 @@ function accountRows(accounts) {
   if (!accounts.length) return `<tr><td colspan="6" class="muted">${t('no_accounts')}</td></tr>`;
   const activeIdx = state.status?.activeIndex ?? 0;
   const now = Date.now();
-  const shared = new Set();
-  for (const group of egressDuplicateGroups()) {
-    for (const email of group.emails) shared.add(email);
-  }
   return accounts.map((a, i) => {
     const isActive = i === activeIdx;
     let healthBadge = `<span class="badge ${a.enabled ? 'badge-ok' : 'badge-fail'}">${a.enabled ? t('enabled') : t('disabled')}</span>`;
@@ -1426,14 +1417,12 @@ function accountRows(accounts) {
     const subTitle = a.paidTier ? a.paidTier : t('subscription_unknown');
     const subBadge = `<span class="badge ${subTone}" title="${escapeHtml(subTitle)}" data-tier-class="${escapeHtml(a.tierClass || 'unknown')}">${subLabel}</span>`;
     const email = a.email || 'unknown';
-    const egressCell = egressIpCell(a, shared.has(email));
     return `<tr>
       <td><b>${escapeHtml(a.email || 'unknown')}</b> ${isActive ? `<span class="badge badge-ok">${t('active_badge')}</span>` : ''}</td>
       <td>${healthBadge}</td>
       <td>${tierBadge}</td>
       <td>${subBadge}</td>
       <td><code>${escapeHtml(a.projectId || 'aicode-consumers')}</code></td>
-      <td>${egressCell}</td>
       <td>
         ${!isActive && a.enabled && !a.verificationRequired ? `<button class="btn btn-muted small-btn" onclick="setActiveAccount(${i})">${t('set_active')}</button>` : ''}
         <button class="btn btn-muted small-btn" onclick="toggleAccountEnabled('${a.email}', ${!a.enabled})">${a.enabled ? 'Disable' : 'Enable'}</button>
@@ -1446,48 +1435,15 @@ function accountRows(accounts) {
 // The egress IP of an account is only meaningful once it was measured, and a
 // shared address is worth flagging: Google can correlate accounts that leave
 // from the same place.
-function egressIpCell(account, isShared) {
-  const ip = account.egressIp;
-  if (!ip) {
-    const reason = account.egressIpError ? `: ${account.egressIpError}` : '';
-    return `<span class="badge badge-soft" title="${escapeHtml(reason || t('egress_never'))}">${t('egress_never')}</span>`;
-  }
-  const via = account.egressIpSource === 'proxy' ? t('egress_via_proxy') : t('egress_host');
-  const title = isShared ? `${t('egress_shared')} · ${ip}` : `${ip} · ${via}`;
-  const tone = isShared ? 'badge-warn' : 'badge-soft';
-  return `<span class="badge ${tone}" data-egress-ip="1" title="${escapeHtml(title)}"><code>${escapeHtml(ip)}</code></span>`;
-}
+// The egress address per account is gone: the agent makes the connection,
+// so there is no per-account address for the dashboard to report. The proxy
+// settings stay, because the legacy path still uses them.
 
-function egressDuplicateGroups() {
-  const accounts = state.status?.accounts || [];
-  const byIp = new Map();
-  for (const account of accounts) {
-    const ip = account?.egressIp;
-    if (!ip) continue;
-    const emails = byIp.get(ip) || [];
-    emails.push(account.email || account.id || 'unknown');
-    byIp.set(ip, emails);
-  }
-  return [...byIp.entries()]
-    .filter(([, emails]) => emails.length > 1)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([ip, emails]) => ({ ip, emails: emails.sort((x, y) => x.localeCompare(y)) }));
-}
-
-function egressDuplicatePanel() {
-  const groups = egressDuplicateGroups();
-  if (!groups.length) {
-    return `<div class="notice-panel-inline" id="egress-duplicates" hidden>${t('egress_no_duplicates')}</div>`;
-  }
-  const rows = groups.map((group) => `
-    <li><code>${escapeHtml(group.ip)}</code><span class="muted small">${escapeHtml(group.emails.join(', '))}</span></li>`).join('');
-  return `
-    <div class="notice-panel-inline egress-duplicates" id="egress-duplicates">
-      <b>${t('egress_duplicates_title')}</b>
-      <p class="small" style="margin:6px 0 10px">${t('egress_duplicates_note')}</p>
-      <ul class="egress-duplicate-list">${rows}</ul>
-    </div>`;
-}
+// The egress measurement used to report the address novagravity used per
+// account, and to warn when two accounts shared one. In the agent path the
+// agent makes the connection, so there is no per-account address left to
+// measure: the panel and the duplicate check are gone with it. The proxy
+// settings stay, because the legacy path still routes through them.
 
 // Which official client version the outbound requests report. A stale
 // version is a free signal for upstream, so it is worth being able to see it.
@@ -1545,8 +1501,7 @@ function renderOverview() {
   return `
     ${requestBanner()}
     ${noticeBanner()}
-    <div class="overview-charts-grid">
-      <section class="panel overview-chart-card">
+    <div class="overview-charts-grid">      <section class="panel overview-chart-card">
         <h2>${t('mix_title')}</h2>
         <p class="muted small" style="margin-bottom:16px">${t('mix_sub')}</p>
         <div class="mix-layout">
@@ -1577,6 +1532,36 @@ function renderOverview() {
         </div>
       </section>
     </div>
+    `;
+}
+
+/**
+ * The quota panel: the two windows plus the per-model list.
+ *
+ * It lives on the models page, next to the catalog it describes. The
+ * overview keeps the counters and the charts, which answer "how busy is
+ * this" at a glance; the quota detail belongs with the model list.
+ */
+function renderQuotaPanel() {
+  const groups = state.status?.quotaGroups || [];
+  const weekly = state.status?.weeklyQuota || {};
+  const allAtFullQuota = groups.length > 0 && groups.every((g) => (g.remainingFraction ?? 1) >= 0.999);
+  const lowest = groups
+    .filter((g) => Number.isFinite(g.remainingFraction))
+    .sort((a, b) => a.remainingFraction - b.remainingFraction)[0];
+  const lowestQuotaPercent = lowest ? Math.round(lowest.remainingFraction * 100) : null;
+
+  const accountLabel = state.status?.account
+    ? `${escapeHtml(state.status.account)} · ${escapeHtml(state.status.projectId || '')}`
+    : t('rate_account_unknown');
+  const snapshotLabel = state.status?.generatedAt
+    ? `${t('rate_generated_at')} ${new Date(state.status.generatedAt).toLocaleString()}`
+    : t('quota_never');
+  const rateHint = state.status?.quotaWarnings?.length
+    ? `<p class="muted small quota-hint">${escapeHtml(state.status.quotaWarnings.join(' · '))}</p>`
+    : '';
+
+  return `
 <div class="panel">
       <h2 class="with-sub">
         <span>${t('rate_title')}</span>
@@ -1695,18 +1680,17 @@ function renderAccounts() {
     <div class="panel">
       <h2 class="with-sub">
         <span>${t('accounts_title')} ${quotaAgeBadge()}</span>
-        <button class="btn small-btn" onclick="measureEgressIps(this)">${t('egress_measure')}</button>
-        <button class="btn small-btn" onclick="probeAccounts(this)">${t('probe_accounts')}</button>
-        <button class="btn small-btn" onclick="checkAccountStatuses(this)" title="${escapeHtml(t('status_check_note'))}">${t('status_check_btn')}</button>
-        <button class="btn small-btn" onclick="startAddAccount()">${t('add_account')}</button>
+        <div class="panel-actions">
+          <button class="btn small-btn" onclick="probeAccounts(this)">${t('probe_accounts')}</button>
+          <button class="btn small-btn" onclick="checkAccountStatuses(this)" title="${escapeHtml(t('status_check_note'))}">${t('status_check_btn')}</button>
+          <button class="btn small-btn" onclick="startAddAccount()">${t('add_account')}</button>
+        </div>
       </h2>
       <div class="notice-panel-inline">Accounts registered in the OpenCode Antigravity Vault. The active primary account is used for outbound generation. Multi-account requests rotate automatically via the hybrid algorithm.</div>
       <p class="muted small" style="margin-bottom:12px;">${escapeHtml(t('status_check_note'))}</p>
-      <p class="muted small" style="margin-bottom:12px;">${t('egress_active_source')}: <b>${escapeHtml(egressProxySourceLabel())}</b> · <code>${escapeHtml(state.settings?.egressProxyUrl || 'http://127.0.0.1:8128')}</code> · ${t('egress_routing_state')}: <b>${state.settings?.egressProxyRouting ? t('egress_routing_on').split(':')[0] : t('egress_routing_off').split(':')[0]}</b></p>
-      ${egressDuplicatePanel()}
       ${clientIdentityPanel()}
       <div class="table-scroll"><table>
-        <thead><tr><th>${t('email')}</th><th>${t('status')}</th><th>${t('tier')}</th><th>${t('subscription')}</th><th>${t('project')}</th><th>${t('egress_ip')}</th><th>${t('action')}</th></tr></thead>
+        <thead><tr><th>${t('email')}</th><th>${t('status')}</th><th>${t('tier')}</th><th>${t('subscription')}</th><th>${t('project')}</th><th>${t('action')}</th></tr></thead>
         <tbody>${accountRows(state.status?.accounts || [])}</tbody>
       </table></div>
     </div>
@@ -1744,6 +1728,7 @@ function renderModels() {
       <td>${quotaCell(m)}</td>
       <td class="small" data-reset-time="${m.resetTime || ''}">${m.resetTime ? resetText(m.resetTime) : '—'}</td>
       <td class="small">${m.notice ? `<span class="dot" title="${escapeHtml(m.notice)}">!</span>` : ''}</td>
+      <td class="small">${m.servedBy ? `<code class="tiny">${escapeHtml(m.servedBy)}</code>` : '—'}</td>
     </tr>`).join('');
 
   return `
@@ -1752,13 +1737,16 @@ function renderModels() {
     <div class="panel">
       <h2 class="with-sub">
         <span>${t('model_catalog')} · ${models.filter((m) => !m.disabled).length} ${quotaAgeBadge()}</span>
-        <button class="btn btn-muted small-btn" onclick="refreshCatalog(this)">${t('refresh_models')}</button>
+        <div class="panel-actions">
+          <button class="btn btn-muted small-btn" onclick="refreshCatalog(this)">${t('refresh_models')}</button>
+        </div>
       </h2>
       <div class="table-scroll"><table>
-        <thead><tr><th>${t('model_id')}</th><th>${t('family')}</th><th>${t('max_tokens')}</th><th>${t('output_tokens')}</th><th>${t('quota')}</th><th>${t('reset')}</th><th>${t('note')}</th></tr></thead>
-        <tbody>${rows || `<tr><td colspan="7" class="muted">${t('rate_empty')}</td></tr>`}</tbody>
+        <thead><tr><th>${t('model_id')}</th><th>${t('family')}</th><th>${t('max_tokens')}</th><th>${t('output_tokens')}</th><th>${t('quota')}</th><th>${t('reset')}</th><th>${t('note')}</th><th>${t('served_by')}</th></tr></thead>
+        <tbody>${rows || `<tr><td colspan="8" class="muted">${t('rate_empty')}</td></tr>`}</tbody>
       </table></div>
-    </div>`;
+    </div>
+    ${renderQuotaPanel()}`;
 }
 
 function renderPlayground() {

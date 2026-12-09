@@ -39,9 +39,16 @@ test('saving_the_settings_sends_the_proxy_choice', () => {
   assert.match(saveBody, /egressProxySource,\s*egressProxyUrl/, 'both proxy fields must reach the server');
 });
 
-test('the_accounts_page_says_which_proxy_source_is_active', () => {
+test('the_accounts_page_no_longer_names_the_proxy_source', () => {
+  // The proxy source only mattered because novagravity used to route its
+  // own traffic per account. The agent makes the connection, so the source
+  // is a setting of the legacy path and belongs on the settings page.
   const accountsStart = appJs.indexOf('function renderAccounts()');
   const accountsEnd = appJs.indexOf('function quotaAgeState()', accountsStart);
   const accountsBody = appJs.slice(accountsStart, accountsEnd);
-  assert.match(accountsBody, /egressProxySource/, 'the accounts page must show the active source');
+  assert.doesNotMatch(accountsBody, /egressProxySource/, 'the accounts page must not name the proxy source');
+});
+
+test('the_settings_page_still_names_the_proxy_source', () => {
+  assert.match(appJs, /setEgressProxySource/, 'the settings page must still offer the proxy source');
 });

@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 
-const appJs = await fs.readFile('public/assets/app.js', 'utf8');
-const appCss = await fs.readFile('public/assets/app.css', 'utf8');
+const appJs = await fs.readFile('public/assets/app.js', 'utf-8');
+const appCss = await fs.readFile('public/assets/app.css', 'utf-8');
 
 const accountsStart = appJs.indexOf('function accountRows(');
 const accountsEnd = appJs.indexOf('function renderOverview()', accountsStart);
@@ -13,33 +13,33 @@ const renderStart = appJs.indexOf('function renderAccounts()');
 const renderEnd = appJs.indexOf('function quotaAgeState()', renderStart);
 const renderBody = appJs.slice(renderStart, renderEnd);
 
-test('the_account_table_shows_the_measured_egress_ip', () => {
-  assert.match(accountsBody, /egressIp/, 'the account rows must render the egress IP');
-  assert.match(accountsBody, /data-egress-ip/, 'the egress IP needs a hook the UI can update');
+// The egress measurement reported the address novagravity used per account.
+// In the agent path the agent makes the connection, so there is no
+// per-account address left to measure, and the panel goes with it.
+//
+// These tests lock that decision in, so it cannot come back by accident.
+
+test('the_account_table_no_longer_shows_an_egress_ip', () => {
+  assert.doesNotMatch(accountsBody, /egressIp/, 'the account rows must not render an egress IP');
 });
 
-test('the_accounts_page_has_a_control_to_measure_the_egress_ips', () => {
-  assert.match(renderBody, /onclick="measureEgressIps\(this\)"/);
-  assert.match(appJs, /async function measureEgressIps\(btn\)/);
-  assert.match(appJs, /\/api\/action\/egress-ip/);
+test('the_accounts_page_no_longer_has_a_measure_control', () => {
+  assert.doesNotMatch(renderBody, /measureEgressIps/, 'the measure button must be gone');
+  assert.doesNotMatch(appJs, /async function measureEgressIps\(/, 'the handler must be gone');
 });
 
-test('the_accounts_page_reports_accounts_that_share_an_egress_ip', () => {
-  assert.match(renderBody, /egressDuplicatePanel\(\)/, 'the page must render the duplicate report');
-  assert.match(appJs, /function egressDuplicatePanel\(/);
-  assert.match(appJs, /function egressDuplicateGroups\(/);
+test('the_accounts_page_no_longer_reports_shared_addresses', () => {
+  assert.doesNotMatch(renderBody, /egressDuplicatePanel\(\)/, 'the duplicate report must be gone');
+  assert.doesNotMatch(appJs, /function egressDuplicatePanel\(/, 'the panel must be gone');
 });
 
-test('the_duplicate_panel_is_hidden_when_no_account_shares_an_ip', () => {
-  assert.match(appJs, /id="egress-duplicates"[^>]*hidden/, 'the panel starts hidden');
+test('the_account_table_header_no_longer_has_an_egress_column', () => {
+  assert.doesNotMatch(renderBody, /t\('egress_ip'\)/, 'the table needs no egress IP column');
 });
 
-test('the_egress_ip_column_is_part_of_the_account_table_header', () => {
-  assert.match(renderBody, /t\('egress_ip'\)/, 'the table needs an egress IP column');
-  assert.match(renderBody, /<th>/, 'the table header must render');
-});
-
-test('the_egress_ip_badges_use_the_existing_badge_vocabulary', () => {
-  assert.match(accountsBody, /badge badge-warn/, 'a duplicated IP must be visible at a glance');
-  assert.match(accountsBody, /badge badge-soft/, 'a measured IP needs a quiet variant');
+test('the_proxy_settings_stay_because_the_legacy_path_still_uses_them', () => {
+  // The measurement is gone, but the proxy configuration is not: the legacy
+  // request path still routes through it.
+  assert.match(appJs, /setEgressProxySource/, 'the proxy settings must stay');
+  assert.match(appJs, /checkEgressProxy/, 'the proxy check must stay');
 });

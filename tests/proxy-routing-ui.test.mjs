@@ -27,9 +27,16 @@ test('saving_the_settings_sends_the_routing_switch', () => {
   assert.match(saveBody, /egressProxyRouting/, 'the switch must be sent');
 });
 
-test('the_accounts_page_shows_whether_the_traffic_is_routed', () => {
+test('the_accounts_page_no_longer_shows_the_routing_state', () => {
+  // The routing switch says whether novagravity's own traffic goes through
+  // a proxy per account. In the agent path the agent makes the connection,
+  // so the state belongs on the settings page where the switch is.
   const accountsStart = appJs.indexOf('function renderAccounts()');
   const accountsEnd = appJs.indexOf('function quotaAgeState()', accountsStart);
   const accountsBody = appJs.slice(accountsStart, accountsEnd);
-  assert.match(accountsBody, /egressProxyRouting/, 'the accounts page must show the routing state');
+  assert.doesNotMatch(accountsBody, /egressProxyRouting/, 'the accounts page must not show the routing state');
+});
+
+test('the_settings_page_still_shows_the_routing_switch', () => {
+  assert.match(appJs, /setEgressProxyRouting/, 'the settings page must still offer the switch');
 });
