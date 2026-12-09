@@ -1380,11 +1380,16 @@ function quotaCell(model) {
 }
 
 function accountRows(accounts) {
-  if (!accounts.length) return `<tr><td colspan="6" class="muted">${t('no_accounts')}</td></tr>`;
+  if (!accounts.length) return `<tr><td colspan="7" class="muted">${t('no_accounts')}</td></tr>`;
   const activeIdx = state.status?.activeIndex ?? 0;
   const now = Date.now();
+  // The vault knows which accounts exist and what state they are in. The
+  // daemon knows the live quota. The row needs both, so the daemon's numbers
+  // are looked up by address.
+  const liveQuota = liveQuotaByEmail();
   return accounts.map((a, i) => {
     const isActive = i === activeIdx;
+    const live = liveQuota.get(a.email || '') || null;
     let healthBadge = `<span class="badge ${a.enabled ? 'badge-ok' : 'badge-fail'}">${a.enabled ? t('enabled') : t('disabled')}</span>`;
     if (a.statusState === 'suspended' || a.blockedReason === 'TOS_VIOLATION') {
       healthBadge = `<span class="badge badge-fail" title="Google disabled this account for a Terms of Service violation">${t('status_suspended_badge')}</span>`;
@@ -1416,12 +1421,18 @@ function accountRows(accounts) {
     const subTone = subClass === 'paid' ? 'badge-ok' : subClass === 'trial' ? 'badge-warn' : 'badge-soft';
     const subTitle = a.paidTier ? a.paidTier : t('subscription_unknown');
     const subBadge = `<span class="badge ${subTone}" title="${escapeHtml(subTitle)}" data-tier-class="${escapeHtml(a.tierClass || 'unknown')}">${subLabel}</span>`;
+    // The live quota comes from the daemon. It may not be running, in which
+    // case only the quota is unknown.
+    const quotaCell = live && typeof live.remainingPct === 'number'
+      ? `<span class="badge ${live.remainingPct <= 5 ? 'badge-fail' : live.remainingPct <= 25 ? 'badge-warn' : 'badge-ok'}">${live.remainingPct}%</span>`
+      : `<span class="badge badge-soft">${t('swap_quota_unknown')}</span>`;
     const email = a.email || 'unknown';
     return `<tr>
       <td><b>${escapeHtml(a.email || 'unknown')}</b> ${isActive ? `<span class="badge badge-ok">${t('active_badge')}</span>` : ''}</td>
       <td>${healthBadge}</td>
       <td>${tierBadge}</td>
       <td>${subBadge}</td>
+      <td>${quotaCell}</td>
       <td><code>${escapeHtml(a.projectId || 'aicode-consumers')}</code></td>
       <td>
         ${!isActive && a.enabled && !a.verificationRequired ? `<button class="btn btn-muted small-btn" onclick="setActiveAccount(${i})">${t('set_active')}</button>` : ''}
@@ -1598,6 +1609,21 @@ function renderQuotaPanel() {
     `;
 }
 
+/**
+ * The daemon's live quota, by account address.
+ *
+ * The vault knows which accounts exist and what state they are in; the
+ * daemon knows the quota. Neither alone is enough, so the row reads both.
+ */
+function liveQuotaByEmail() {
+  const map = new Map();
+  for (const account of state.swapStatus?.accounts || []) {
+    if (!account?.email) continue;
+    map.set(account.email, account);
+  }
+  return map;
+}
+
 function renderSwapPanel() {
   const swap = state.swapStatus;
   if (!swap || !swap.available) {
@@ -1608,30 +1634,6 @@ function renderSwapPanel() {
       </div>
     `;
   }
-
-  const rows = (swap.accounts || []).map((account) => {
-    const remaining = typeof account.remainingPct === 'number' ? account.remainingPct : null;
-    const tone = remaining === null ? 'badge-soft' : remaining <= 5 ? 'badge-fail' : remaining <= 25 ? 'badge-warn' : 'badge-ok';
-    const paid = account.paid === true;
-    const tierBadge = paid
-      ? `<span class="badge badge-ok" title="${escapeHtml(account.tier || '')}">${t('subscription_paid')}</span>`
-      : account.poolCount
-        ? `<span class="badge badge-warn" title="${escapeHtml(account.tier || '')}">${t('subscription_trial')}</span>`
-        : `<span class="badge badge-soft">${t('subscription_unknown')}</span>`;
-    const eligibleBadge = account.eligible
-      ? `<span class="badge badge-ok">${t('swap_eligible')}</span>`
-      : `<span class="badge badge-fail">${escapeHtml(account.health || 'unknown')}</span>`;
-    const quota = remaining === null
-      ? `<span class="muted small">${t('swap_quota_unknown')}</span>`
-      : `<span class="badge ${tone}">${remaining}%</span>`;
-    const activeBadge = account.active ? `<span class="badge badge-ok">${t('swap_active')}</span>` : '';
-    return `<tr>
-        <td>${escapeHtml(account.email || '')}${activeBadge}</td>
-        <td>${tierBadge}</td>
-        <td>${quota}</td>
-        <td>${eligibleBadge}</td>
-      </tr>`;
-  }).join('');
 
   const events = (swap.events || []).slice(0, 8).map((event) => {
     const when = event.at ? new Date(event.at).toLocaleString() : '';
@@ -1645,20 +1647,16 @@ function renderSwapPanel() {
   return `
     <div class="panel" id="swapPanel">
       <h2 class="with-sub">
-        <span>${t('swap_title')}</span>
-        <button class="btn small-btn" onclick="refreshSwapStatus(this)">${t('swap_refresh')}</button>
+        <span>${t('swap_log_title')}</span>
+        <div class="panel-actions">
+          <button class="btn small-btn" onclick="refreshSwapStatus(this)">${t('swap_refresh')}</button>
+        </div>
       </h2>
-      <p class="muted small" style="margin-bottom:12px;">${t('swap_note')}</p>
-      <p class="muted small" style="margin-bottom:12px;" data-swap-active="1">
+      <p class="muted small" style="margin-bottom:12px;">
         ${t('swap_active_label')}: <b>${escapeHtml(swap.active || t('subscription_unknown'))}</b>
         · ${t('swap_paid_accounts')}: <b>${swap.paidCount ?? 0}</b>
         · ${t('swap_trial_accounts')}: <b>${swap.trialCount ?? 0}</b>
       </p>
-      <div class="table-scroll"><table>
-        <thead><tr><th>${t('email')}</th><th>${t('subscription')}</th><th>${t('swap_quota')}</th><th>${t('status')}</th></tr></thead>
-        <tbody>${rows || `<tr><td colspan="4" class="muted small">${t('swap_no_accounts')}</td></tr>`}</tbody>
-      </table></div>
-      <h3 style="margin-top:18px;">${t('swap_log_title')}</h3>
       <div class="table-scroll"><table id="swapLog">
         <thead><tr><th>${t('swap_log_time')}</th><th>${t('swap_log_kind')}</th><th>${t('email')}</th></tr></thead>
         <tbody>${events || `<tr><td colspan="3" class="muted small">${t('swap_no_events')}</td></tr>`}</tbody>
@@ -1690,7 +1688,7 @@ function renderAccounts() {
       <p class="muted small" style="margin-bottom:12px;">${escapeHtml(t('status_check_note'))}</p>
       ${clientIdentityPanel()}
       <div class="table-scroll"><table>
-        <thead><tr><th>${t('email')}</th><th>${t('status')}</th><th>${t('tier')}</th><th>${t('subscription')}</th><th>${t('project')}</th><th>${t('action')}</th></tr></thead>
+        <thead><tr><th>${t('email')}</th><th>${t('status')}</th><th>${t('tier')}</th><th>${t('subscription')}</th><th>${t('swap_quota')}</th><th>${t('project')}</th><th>${t('action')}</th></tr></thead>
         <tbody>${accountRows(state.status?.accounts || [])}</tbody>
       </table></div>
     </div>

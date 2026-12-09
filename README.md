@@ -230,7 +230,7 @@ novagravity/
 │       ├── quota-refresh.mjs       # 配额自动刷新调度
 │       └── status.mjs              # 状态输出防泄露过滤器
 ├── scripts/                        # 运维脚本 (故障注入、模型冒烟、回归基线)
-└── tests/                          # 自动化测试套件 (766 项测试全覆盖)
+└── tests/                          # 自动化测试套件 (771 项测试全覆盖)
 ```
 
 ---
@@ -389,7 +389,7 @@ Agent 通路 + 无效凭证 → HTTP 200（凭证不在这条路上）
 npm test
 ```
 
-预期输出：`766 tests, 766 pass, 0 fail`。
+预期输出：`771 tests, 771 pass, 0 fail`。
 
 ### 行为验证（真实模型）
 
