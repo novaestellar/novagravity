@@ -1,14 +1,13 @@
 /**
- * The MCP server that hands the caller's tools to agy.
+ * The MCP server that hands the caller's tools to the agent.
  *
- * The ACP path works like this: the client (this process) starts an agy ACP
- * session and points it at an MCP server over HTTP. agy reads each tool's
- * schema, then calls the tool through `call_mcp_tool`, and this server
- * executes it.
+ * The agent can only call its own tools, so the caller's function
+ * declarations never reach it. The way through is the Agent Client
+ * Protocol: the client starts an ACP session, points the agent at an MCP
+ * server over HTTP, and the agent calls the caller's tools through it.
  *
- * That direction is the point. The tool set stays the caller's: the caller's
- * function declarations are what agy may call, and the caller's runtime
- * executes them. The credential never leaves agy.
+ * The direction is the point. The credential stays with the agent, the tool
+ * set stays the caller's, and the caller's runtime executes the tools.
  *
  * The exchange agy performs, observed against the real CLI:
  *
@@ -21,6 +20,12 @@
  *
  * The OAuth discovery probes have to be answered, or agy treats the
  * endpoint as protected and never reaches the tools.
+ *
+ * One thing the server must NOT do: execute the caller's tools. The caller
+ * is the one that owns them - in OpenCode's case, the editor process - so
+ * the server records the call and hands it back to the route, which returns
+ * it to the caller in the OpenAI shape. The caller runs the tool and sends
+ * the result back, and the turn continues.
  */
 
 import { buildToolsList, toMcpCallResult } from '../data/mcp-tools.mjs';
@@ -29,14 +34,82 @@ const SERVER_NAME = 'novagravity';
 const SERVER_VERSION = '1.0.0';
 const DEFAULT_PROTOCOL_VERSION = '2024-11-05';
 
+// What the agent sees when it calls a tool the caller owns. The tool itself
+// runs in the caller's process, so the agent is told to wait for the
+// caller's answer rather than given a made-up one.
+export const PENDING_MARKER = 'The tool is executed by the caller. Await its answer.';
+
 /**
- * Answer one request from agy.
+ * The sessions, one per caller conversation.
  *
- * `state` carries the tools and the executor for the session that owns this
- * server, so two sessions never see each other's tools.
+ * Each holds the tools the caller declared and the call it asked for. The
+ * conversation key is what ties a tool call to the request that produced
+ * it, so two conversations never see each other's tools.
+ */
+const sessions = new Map();
+
+/**
+ * The session for a conversation.
+ */
+export function getMcpSession(conversationKey) {
+  const key = String(conversationKey || 'default');
+  if (!sessions.has(key)) {
+    sessions.set(key, {
+      tools: [],
+      pending: null,
+      results: []
+    });
+  }
+  return sessions.get(key);
+}
+
+/**
+ * Forget a conversation.
+ */
+export function dropMcpSession(conversationKey) {
+  sessions.delete(String(conversationKey || 'default'));
+}
+
+/**
+ * The call the agent asked for, if it asked for one.
+ */
+export function takePendingToolCall(conversationKey) {
+  const session = sessions.get(String(conversationKey || 'default'));
+  if (!session?.pending) return null;
+  const pending = session.pending;
+  session.pending = null;
+  return pending;
+}
+
+/**
+ * The answers the caller sent back.
+ */
+export function takeToolResults(conversationKey) {
+  const session = sessions.get(String(conversationKey || 'default'));
+  if (!session?.results?.length) return [];
+  const results = session.results;
+  session.results = [];
+  return results;
+}
+
+/**
+ * Record the tools the caller declared.
+ */
+export function setSessionTools(conversationKey, tools) {
+  const session = getMcpSession(conversationKey);
+  session.tools = Array.isArray(tools) ? tools : [];
+  return session;
+}
+
+/**
+ * Answer one request from the agent.
  */
 export async function handleMcpRequest(req, res, raw, state = {}) {
   const path = (req.url || '').split('?')[0];
+  const session = state.session || getMcpSession(state.conversationKey);
+  // The tools come from the session when there is one, and from the state
+  // otherwise, so the server can be exercised without a conversation.
+  const tools = session?.tools?.length ? session.tools : (state.tools || []);
 
   // The OAuth discovery probes. agy asks whether the endpoint is protected;
   // answering "no" lets it continue to the tools.
@@ -101,13 +174,13 @@ export async function handleMcpRequest(req, res, raw, state = {}) {
       return;
 
     case 'tools/list':
-      reply({ tools: buildToolsList(state.tools) });
+      reply({ tools: buildToolsList(tools) });
       return;
 
     case 'tools/call': {
       const name = request.params?.name;
       const args = request.params?.arguments || {};
-      const known = buildToolsList(state.tools).some((tool) => tool.name === name);
+      const known = buildToolsList(tools).some((tool) => tool.name === name);
 
       if (!known) {
         // An unknown tool is an error the model can read and react to, not a
@@ -116,17 +189,13 @@ export async function handleMcpRequest(req, res, raw, state = {}) {
         return;
       }
 
-      if (typeof state.executor !== 'function') {
-        reply(toMcpCallResult(`The tool ${name} cannot run right now.`, { isError: true }));
-        return;
+      // The caller owns the tool, so the server records the call instead of
+      // running it. The route picks the call up and returns it to the caller.
+      if (session) {
+        session.pending = { name, arguments: args };
       }
 
-      try {
-        const value = await state.executor(name, args);
-        reply(toMcpCallResult(value));
-      } catch (error) {
-        reply(toMcpCallResult(String(error?.message || error), { isError: true }));
-      }
+      reply(toMcpCallResult(PENDING_MARKER));
       return;
     }
 

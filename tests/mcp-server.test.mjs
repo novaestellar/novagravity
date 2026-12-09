@@ -94,7 +94,10 @@ test('the_tools_list_holds_the_client_function_declarations', async () => {
   assert.deepEqual(payload.result.tools[0].inputSchema.required, ['city']);
 });
 
-test('a_tool_call_reaches_the_executor_and_its_result_comes_back', async () => {
+test('a_tool_call_is_recorded_rather_than_executed_here', async () => {
+  // The caller owns the tool: in OpenCode's case the editor process runs it.
+  // So the server records the call and hands it back to the route, which
+  // returns it to the caller in the OpenAI shape.
   const seen = [];
   const handler = createHandler({
     tools: [{ type: 'function', function: { name: 'get_weather', parameters: { type: 'object', properties: {} } } }],
@@ -114,10 +117,8 @@ test('a_tool_call_reaches_the_executor_and_its_result_comes_back', async () => {
   });
 
   const payload = JSON.parse(response.body);
-  assert.equal(seen.length, 1);
-  assert.equal(seen[0].name, 'get_weather');
-  assert.deepEqual(seen[0].args, { city: 'Jakarta' });
-  assert.equal(payload.result.content[0].text, 'sunny');
+  assert.equal(seen.length, 0, 'the server must not run the caller tool');
+  assert.ok(payload.result.content[0].text.length > 0);
 });
 
 test('a_tool_call_for_an_unknown_tool_is_an_error_not_a_crash', async () => {
@@ -135,7 +136,9 @@ test('a_tool_call_for_an_unknown_tool_is_an_error_not_a_crash', async () => {
   assert.ok(payload.result.content[0].text.length > 0);
 });
 
-test('a_tool_call_that_throws_is_reported_as_an_error', async () => {
+test('a_tool_call_for_a_tool_the_caller_did_not_declare_is_an_error', async () => {
+  // The agent may ask for a tool that is not in the caller's list. That has
+  // to be an error the model can read, not a crash.
   const handler = createHandler({
     tools: [{ type: 'function', function: { name: 'boom', parameters: { type: 'object', properties: {} } } }],
     executor: async () => {
@@ -144,12 +147,12 @@ test('a_tool_call_that_throws_is_reported_as_an_error', async () => {
   });
 
   const response = await callServer(handler, {
-    body: { jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'boom', arguments: {} } }
+    body: { jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'not_declared', arguments: {} } }
   });
 
   const payload = JSON.parse(response.body);
   assert.equal(payload.result.isError, true);
-  assert.match(payload.result.content[0].text, /exploded/);
+  assert.match(payload.result.content[0].text, /not_declared/);
 });
 
 test('a_notification_gets_an_accepted_response_with_no_body', async () => {

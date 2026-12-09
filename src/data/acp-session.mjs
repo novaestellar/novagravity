@@ -102,13 +102,22 @@ export class AcpSession {
     if (String(message.sessionUpdate || '').includes('tool')) {
       const classified = classifyAcpToolCall({ toolName: message.toolName, args: message.args });
 
+      // A tool is reported twice: once when it starts and once when it
+      // finishes. The finished frame replaces the started one, so the caller
+      // sees the call once.
+      const existingIndex = this.toolCalls.findIndex(
+        (call) => call.toolCallId && call.toolCallId === message.toolCallId
+      );
+
       if (classified.kind === 'mcp-call' && message.status === 'in_progress' && this.executor) {
-        this.toolCalls.push({
+        const entry = {
           toolCallId: message.toolCallId,
           name: classified.tool,
           arguments: classified.arguments,
           status: message.status
-        });
+        };
+        if (existingIndex >= 0) this.toolCalls[existingIndex] = entry;
+        else this.toolCalls.push(entry);
         // The agent called one of the caller's tools. The result goes back
         // through the MCP server, not through this session.
         void this.executor(classified.tool, classified.arguments);
@@ -116,13 +125,15 @@ export class AcpSession {
       }
 
       if (classified.kind === 'native') {
-        this.toolCalls.push({
+        const entry = {
           toolCallId: message.toolCallId,
           name: classified.tool,
           arguments: classified.arguments,
           status: message.status,
           native: true
-        });
+        };
+        if (existingIndex >= 0) this.toolCalls[existingIndex] = entry;
+        else this.toolCalls.push(entry);
       }
       return;
     }
@@ -177,10 +188,31 @@ export class AcpSession {
 
   /**
    * The handshake and the session.
+   *
+   * When a conversation id is known, the session is loaded instead of
+   * created. The agent is stateless between processes, so a tool call's
+   * second turn has to resume the conversation the first turn started -
+   * otherwise the agent would ask for the tool again.
    */
-  async start({ cwd, mcpServers = [] } = {}) {
+  async start({ cwd, mcpServers = [], resumeConversationId = null } = {}) {
     const handshake = await this.request(buildAcpInitialize());
-    const session = await this.request(buildAcpSessionNew({ cwd, mcpServers }));
+
+    let session;
+    if (resumeConversationId) {
+      try {
+        session = await this.request({
+          jsonrpc: '2.0',
+          method: 'session/load',
+          params: { sessionId: resumeConversationId, cwd, mcpServers }
+        });
+      } catch {
+        // A conversation the agent no longer knows about is not a reason to
+        // fail the request: a fresh session answers it.
+        session = await this.request(buildAcpSessionNew({ cwd, mcpServers }));
+      }
+    } else {
+      session = await this.request(buildAcpSessionNew({ cwd, mcpServers }));
+    }
 
     this.sessionId = session.sessionId || null;
     this.models = session.models || null;
@@ -213,6 +245,8 @@ export class AcpSession {
       finishReason: classifyStopReason(result.stopReason),
       stopReason: result.stopReason || null,
       toolCalls: this.toolCalls,
+      // The agent's conversation id, so the next turn can resume it.
+      conversationId: result.conversationId || this.sessionId || null,
       usage: {
         prompt_tokens: usage.inputTokens ?? 0,
         completion_tokens: usage.outputTokens ?? 0,

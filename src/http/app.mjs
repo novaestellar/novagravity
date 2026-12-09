@@ -1,6 +1,7 @@
 import { handleStatus } from '../routes/status.mjs';
 import { handleAction } from '../routes/actions.mjs';
 import { handleOpenAIModels, handleOpenAIChat } from '../routes/openai.mjs';
+import { handleMcpRequest } from '../routes/mcp.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -17,6 +18,24 @@ export function createApp({ statusAdapter, actionAdapter, publicDir } = {}) {
 
     if (url.pathname === '/v1/chat/completions' && req.method === 'POST') {
       await handleOpenAIChat(req, res);
+      return;
+    }
+
+    // The MCP server the agent calls to reach the caller's own tools. It
+    // listens on its own port, so it is mounted here but served separately.
+    if (url.pathname === '/mcp' || url.pathname.startsWith('/.well-known/oauth-protected-resource')) {
+      let raw = '';
+      req.on('data', (chunk) => { raw += chunk; });
+      req.on('end', () => {
+        handleMcpRequest(req, res, raw, {
+          conversationKey: url.searchParams.get('conversation') || 'default'
+        }).catch(() => {
+          if (!res.headersSent) {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'mcp failed' }));
+          }
+        });
+      });
       return;
     }
 

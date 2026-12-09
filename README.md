@@ -230,7 +230,7 @@ novagravity/
 │       ├── quota-refresh.mjs       # 配额自动刷新调度
 │       └── status.mjs              # 状态输出防泄露过滤器
 ├── scripts/                        # 运维脚本 (故障注入、模型冒烟、回归基线)
-└── tests/                          # 自动化测试套件 (629 项测试全覆盖)
+└── tests/                          # 自动化测试套件 (754 项测试全覆盖)
 ```
 
 ---
@@ -309,6 +309,37 @@ novagravity/
 
 ---
 
+## 🤖 Agent 通路 (Agent Path)
+
+有两种通路把请求送到模型：
+
+| 通路 | 走法 | 用途 |
+|---|---|---|
+| `print` | `agy -p --output-format stream-json` | 纯文本。已实测：流式、续接、模型 Claude Opus 5.5 |
+| `acp` | ACP 会话 + MCP 服务端 | 带调用方 function 的请求 |
+
+**为什么需要两条**：agent 只能调用它自己的工具，调用方的 function declarations 送不进去。ACP 这条路的做法是——客户端开一个 ACP 会话，把 MCP 服务端指给 agent，agent 通过 `call_mcp_tool` 回调**客户端的工具**。方向是关键：凭证留在 agent 手里，工具集留在调用方手里，工具由调用方执行。
+
+MCP 服务端在同一个进程（`127.0.0.1:7155/mcp`），它**不执行**调用方的工具，只记录调用并把它交回路由——因为工具归 OpenCode 进程所有。
+
+两处关键细节：
+
+- **MCP 的 schema 字段是 `inputSchema`，不是 `parameters`。** 发错的话 agent 拿到的 schema 是 `null`，工具永远不会被调用。
+- **agent 在进程之间是无状态的。** 所以工具调用的第二轮必须 `session/load` 续接第一轮的会话，否则 agent 会再要一次工具。novagravity 按会话记住 agent 的 conversation id。
+
+对话会被压平成 agent 接受的那一个 prompt，工具结果内联进去——没有它，agent 会重复调用。
+
+实测（经真实路由）：
+
+```
+第 1 轮 → HTTP 200  finish_reason=tool_calls  get_weather {"city":"Jakarta"}
+第 2 轮 → HTTP 200  finish_reason=stop       "The weather in Jakarta is currently sunny at 24°C."
+```
+
+开关：`NOVAGRAVITY_AGENT_PATH=1`。默认关闭，旧通路继续服务，直到 agent 通路在生产里被证明可靠。
+
+---
+
 ## 🛡️ 出站风控策略 (Outbound Safety)
 
 多账号池最容易被 Google 判为滥用。本项目把"请求形态"当成一等公民处理，以下机制全部生效：
@@ -336,7 +367,7 @@ novagravity/
 npm test
 ```
 
-预期输出：`629 tests, 629 pass, 0 fail`。
+预期输出：`754 tests, 754 pass, 0 fail`。
 
 ### 行为验证（真实模型）
 

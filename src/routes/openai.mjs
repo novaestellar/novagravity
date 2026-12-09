@@ -18,6 +18,9 @@ import {
 } from '../data/antigravity.mjs';
 import { appendActivity } from '../data/activity.mjs';
 import { readJsonFile } from '../data/json-io.mjs';
+import { agentRequest } from '../data/agent-runtime.mjs';
+import { agentResultToSseFrames } from '../data/agent-wire.mjs';
+import { selectTransport } from '../data/transport.mjs';
 import { proxyTargetForAccount } from '../data/proxy-plan.mjs';
 import {
   accountSessionScope,
@@ -74,6 +77,122 @@ const MAX_ACCOUNT_ROTATIONS = 7;
 // returns) both sit deep inside Google's structured error payload. Keeping the
 // full body (bounded) makes activity.json self-explanatory after the fact.
 const MAX_ERROR_BODY_CHARS = 4_000;
+
+// The agent path hands the response back through an exception, because the
+// request left through a different call than the gateway one. The route
+// catches it and continues as if the gateway had answered.
+class AgentResponse extends Error {
+  constructor(response) {
+    super('the agent produced a response');
+    this.name = 'AgentResponse';
+    this.response = response;
+  }
+}
+
+// Where the MCP server lives. The agent calls it to reach the caller's own
+// tools, and it only needs the address. It is mounted on the same server,
+// so it shares the port.
+function mcpServerUrl(conversationKey = '') {
+  const port = process.env.NOVAGRAVITY_PORT || '7155';
+  const key = encodeURIComponent(String(conversationKey || 'default'));
+  return `http://127.0.0.1:${port}/mcp?conversation=${key}`;
+}
+
+// The key that keeps one conversation's tools apart from another's.
+//
+// The caller sends its own conversation id when it has one. Otherwise the
+// tools themselves identify the conversation, because a request that
+// declares the same tools is the same conversation as far as the MCP server
+// is concerned.
+function mcpConversationKey(body) {
+  const sessionId = body?.user || body?.session_id || body?.conversation_id;
+  if (typeof sessionId === 'string' && sessionId.trim()) {
+    return sessionId.trim().slice(0, 120);
+  }
+
+  const tools = Array.isArray(body?.tools) ? body.tools : [];
+  const signature = tools
+    .map((tool) => `${tool?.function?.name || ''}`)
+    .sort()
+    .join(',');
+  return `tools:${signature || 'none'}`;
+}
+
+// The agent's own conversation id, kept per conversation.
+//
+// The agent is stateless between processes: each run starts a fresh
+// conversation. So the second turn of a tool call would not know what the
+// first turn asked, and it would ask for the tool again. Resuming the
+// agent's conversation is what lets the answer reach the agent.
+//
+// The id is per conversation, so two conversations never share one.
+const agentConversations = new Map();
+
+function agentConversationFor(key) {
+  const id = agentConversations.get(key);
+  if (id) return id;
+  return null;
+}
+
+function rememberAgentConversation(key, id) {
+  if (!key || !id) return;
+  // The map only holds the recent conversations: an old one is not worth
+  // remembering, and the agent's own storage grows either way.
+  if (agentConversations.size > 200) {
+    const oldest = agentConversations.keys().next().value;
+    agentConversations.delete(oldest);
+  }
+  agentConversations.set(key, id);
+}
+
+// The conversation, as the one prompt the agent takes.
+//
+// The agent takes a single prompt, so the conversation is flattened into
+// text. The tool results are inlined, because the agent has to know the
+// tool already answered: without that it asks for the tool again.
+function flattenForAgent(payloadReq, systemPrompt = null) {
+  const contents = Array.isArray(payloadReq?.contents) ? payloadReq.contents : [];
+  const lines = [];
+
+  if (systemPrompt) {
+    lines.push(`<instructions>\n${systemPrompt}\n</instructions>`);
+  }
+
+  for (const content of contents) {
+    const parts = Array.isArray(content?.parts) ? content.parts : [];
+    const text = parts
+      .map((part) => {
+        if (typeof part?.text === 'string' && part.text.trim()) return part.text.trim();
+        if (part?.functionCall?.name) {
+          const args = part.functionCall.args && typeof part.functionCall.args === 'object'
+            ? JSON.stringify(part.functionCall.args)
+            : '';
+          return `[tool call: ${part.functionCall.name} ${args}]`;
+        }
+        if (part?.functionResponse?.name) {
+          const response = part.functionResponse.response;
+          const value = typeof response === 'string' ? response : JSON.stringify(response);
+          return `[tool result: ${part.functionResponse.name} returned ${value}]`;
+        }
+        return '';
+      })
+      .filter(Boolean);
+
+    if (text.length) lines.push(text.join('\n'));
+  }
+
+  return lines.join('\n\n').trim();
+}
+
+// Whether the agent path serves the requests.
+//
+// It is off by default. The legacy path keeps serving until the agent path
+// has been proven in production, and the switch can be flipped without a
+// restart.
+function isAgentPathEnabled() {
+  const flag = String(process.env.NOVAGRAVITY_AGENT_PATH || '').trim().toLowerCase();
+  return flag === '1' || flag === 'true' || flag === 'yes' || flag === 'on';
+}
 
 // One conversation should stay on one Google account. Without this, the hybrid
 // picker can move the same thread to another account on the next turn, so each
@@ -583,6 +702,14 @@ export function createOpenAIChatHandler(dependencies = {}) {
       const model = converted.model;
       const requestPayload = converted.request;
       const isStream = Boolean(body.stream);
+      // The agent path carries the caller's own functions, so it needs the
+      // ACP transport: the print transport cannot call them.
+      const callerTools = Array.isArray(body?.tools) ? body.tools : null;
+      // The agent path is off until it is switched on, so the legacy path
+      // keeps serving and the switch can be made per request without
+      // restarting anything.
+      const agentPathEnabled = isAgentPathEnabled();
+      const useAgentPath = agentPathEnabled && selectTransport({ tools: callerTools }) !== 'legacy';
       // Tool calls are the slowest path already (11.7s to first byte in the baseline),
       // so they skip both the jitter and the account slot rather than risk the 20s
       // client timeout for nothing.
@@ -778,6 +905,60 @@ export function createOpenAIChatHandler(dependencies = {}) {
           armEarlyHeaders(creds.account);
           let response;
           try {
+            // The agent path: the official CLI makes the call, so the
+            // credential never leaves it. The result is turned into the
+            // frames the gateway would have sent, so the route, the rotation
+            // and the audit log keep working unchanged.
+            if (useAgentPath) {
+              // The converted request holds the conversation. The agent takes
+              // one prompt, so the conversation is flattened into text: the
+              // instructions, then each turn in order, with the tool results
+              // inlined so the agent knows the tool already answered.
+              const systemInstruction = payloadReq?.systemInstruction;
+              const systemPrompt = typeof systemInstruction === 'string'
+                ? systemInstruction
+                : Array.isArray(systemInstruction?.parts)
+                  ? systemInstruction.parts.map((part) => part.text || '').join('\n').trim()
+                  : null;
+              const prompt = flattenForAgent(payloadReq, systemPrompt);
+
+              const conversationKey = mcpConversationKey(body);
+              const agentResult = await agentRequest({
+                prompt,
+                model,
+                tools: callerTools,
+                cwd: process.cwd(),
+                // The MCP server keeps the tools of one conversation apart
+                // from another's, so the agent sees only the tools this
+                // request declared. The address carries the key, because the
+                // agent connects on its own.
+                mcpServerUrl: mcpServerUrl(conversationKey),
+                conversationKey,
+                // The agent is stateless between processes, so the second
+                // turn of a tool call has to resume the conversation the
+                // first turn started.
+                agentConversationId: agentConversationFor(conversationKey),
+                signal,
+                onSent: () => markAccountRequestSent(creds.account, { guard: rateGuard })
+              });
+
+              rememberAgentConversation(conversationKey, agentResult.conversationId);
+
+              const frames = agentResultToSseFrames(agentResult).join('');
+              // The route reads the upstream response as a stream, so the
+              // frames are handed over as one.
+              const frameStream = new Response(frames).body;
+              response = {
+                ok: agentResult.ok,
+                status: agentResult.ok ? 200 : agentResult.status,
+                headers: { get: (name) => (String(name).toLowerCase() === 'content-type' ? 'text/event-stream' : null) },
+                text: async () => frames,
+                body: frameStream
+              };
+              // The send already happened inside the agent request.
+              throw new AgentResponse(response);
+            }
+
             // The account that answers the request is the account whose proxy
             // the traffic must leave through, so the exit address Google sees
             // stays tied to that account.
@@ -802,10 +983,16 @@ export function createOpenAIChatHandler(dependencies = {}) {
             // front of it must not be able to shorten the limit.
             markAccountRequestSent(creds.account, { guard: rateGuard });
           } catch (err) {
-            // Nothing was streamed, so the account can be freed immediately.
-            activeLease?.release();
-            activeLease = null;
-            throw err;
+            // The agent path hands the response back through an exception,
+            // because the request left through a different call.
+            if (err instanceof AgentResponse) {
+              response = err.response;
+            } else {
+              // Nothing was streamed, so the account can be freed immediately.
+              activeLease?.release();
+              activeLease = null;
+              throw err;
+            }
           }
           if (signal.aborted || res.destroyed) {
             try { await response.body?.cancel(); } catch {}
