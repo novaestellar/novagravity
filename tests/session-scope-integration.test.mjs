@@ -22,6 +22,7 @@ async function runWithAccounts(t, accounts, { failFirst = false, turns = 1 } = {
   let index = 0;
 
   const handler = createOpenAIChatHandler({
+  agentPathEnabled: () => false,
     activeToken: async () => {
       calls.token += 1;
       const account = accounts[index % accounts.length];

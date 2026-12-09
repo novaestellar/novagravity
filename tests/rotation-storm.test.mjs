@@ -21,6 +21,7 @@ async function run(t, { accounts, poolRateGuard }) {
   let index = 0;
 
   const handler = createOpenAIChatHandler({
+  agentPathEnabled: () => false,
     activeToken: async () => {
       const account = accounts[index % accounts.length];
       index += 1;

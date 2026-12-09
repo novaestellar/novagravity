@@ -10,9 +10,12 @@ const swapSummary = await fs.readFile('src/data/swap-summary.mjs', 'utf-8');
 // credential never leaves it. It is off until it is switched on, because the
 // legacy path keeps serving until the agent path has been proven.
 
-test('the_agent_path_is_off_until_it_is_switched_on', () => {
-  assert.match(openai, /NOVAGRAVITY_AGENT_PATH/, 'the switch must be an environment flag');
-  assert.match(openai, /isAgentPathEnabled\(\)/, 'the route must consult the switch');
+test('the_agent_path_can_be_switched_off', () => {
+  // The terms allow the official CLI to hold the credential, so the agent
+  // path is the default. The legacy path stays reachable, so a problem in the
+  // agent path can be routed around without a code change.
+  assert.match(openai, /NOVAGRAVITY_AGENT_PATH/, 'the switch must exist');
+  assert.match(openai, /'0'.*'false'|'false'.*'0'/, 'the switch must be able to turn it off');
 });
 
 test('the_route_falls_back_to_the_legacy_path_when_the_agent_path_is_off', () => {
@@ -66,4 +69,31 @@ test('the_daemon_s_paid_accounts_are_told_apart_by_their_quota_pools', () => {
   // The daemon reports the same tier name for a paid account and for a
   // trial one. The Claude and GPT buckets are what tell them apart.
   assert.match(swapSummary, /claude\|gpt/i, 'the paid accounts must be found by their quota pools');
+});
+
+test('the_agent_path_never_asks_for_an_access_token', () => {
+  // The credential belongs to the official CLI. novagravity must not fetch
+  // one for it, or it would be holding the credential after all.
+  assert.match(
+    openai,
+    /if \(isAgentPathEnabled\(\)\) \{\s*return \{ vault, account, accessToken: null \};/,
+    'the agent path must not ask for an access token'
+  );
+});
+
+test('the_legacy_path_still_asks_for_an_access_token', () => {
+  // The legacy path is the fallback. It has to keep working, so it keeps
+  // its own credential.
+  assert.match(openai, /const token = await getAccessToken\(account\.refreshToken\)/, 'the legacy path must keep its credential');
+});
+
+test('the_agent_path_is_the_default', () => {
+  // The terms allow the official CLI to hold the credential. The legacy
+  // path is the fallback, so it is the one that has to be switched off.
+  assert.match(openai, /NOVAGRAVITY_AGENT_PATH/, 'the switch must exist');
+  assert.doesNotMatch(
+    openai,
+    /return flag === '1' \|\| flag === 'true'/,
+    'the agent path must not have to be switched on'
+  );
 });

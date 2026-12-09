@@ -183,7 +183,7 @@ test('ineligible accounts stay out of the latency ranking', () => {
 
 test('handler records time-to-first-byte for a served 200', async (t) => {
   const marks = [];
-  const handler = endpoint.createOpenAIChatHandler({
+  const handler = endpoint.createOpenAIChatHandler({ agentPathEnabled: () => false,
     activeToken: async () => ({ account: { id: 'acc', email: 'acc@example.com' }, accessToken: 'tok' }),
     gatewayPost: async () => {
       await new Promise((resolve) => setTimeout(resolve, 25));
@@ -203,7 +203,7 @@ test('handler records time-to-first-byte for a served 200', async (t) => {
 test('handler does not record latency for a failing upstream', async (t) => {
   const marks = [];
   let calls = 0;
-  const handler = endpoint.createOpenAIChatHandler({
+  const handler = endpoint.createOpenAIChatHandler({ agentPathEnabled: () => false,
     activeToken: async () => ({ account: { id: 'acc', email: 'acc@example.com' }, accessToken: 'tok' }),
     gatewayPost: async () => {
       calls++;

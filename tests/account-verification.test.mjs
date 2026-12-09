@@ -57,7 +57,7 @@ test('rotates on 403 VALIDATION_REQUIRED and persists the verification flag', as
     { id: 'acc-1', email: 'healthy@example.com', enabled: true, refreshToken: 'rt-1', projectId: 'p1' }
   ]);
   const marks = [];
-  const handler = endpoint.createOpenAIChatHandler({
+  const handler = endpoint.createOpenAIChatHandler({ agentPathEnabled: () => false,
     activeToken: pickFromVault(vault),
     markVerificationRequired: async (account, model, verificationUrl) => {
       marks.push({ email: account.email, model, verificationUrl });
@@ -94,7 +94,7 @@ test('returns the upstream 403 body when every account needs verification', asyn
   const vault = vaultWith([
     { id: 'acc-0', email: 'only@example.com', enabled: true, refreshToken: 'rt-0', projectId: 'p0' }
   ]);
-  const handler = endpoint.createOpenAIChatHandler({
+  const handler = endpoint.createOpenAIChatHandler({ agentPathEnabled: () => false,
     activeToken: pickFromVault(vault),
     markVerificationRequired: async (account, model, verificationUrl) => {
       markAccountVerificationRequired(vault, account, { model, verificationUrl });
@@ -120,7 +120,7 @@ test('does not flag a plain 403 that is not VALIDATION_REQUIRED', async (t) => {
     { id: 'acc-0', email: 'denied@example.com', enabled: true, refreshToken: 'rt-0', projectId: 'p0' }
   ]);
   let marks = 0;
-  const handler = endpoint.createOpenAIChatHandler({
+  const handler = endpoint.createOpenAIChatHandler({ agentPathEnabled: () => false,
     activeToken: pickFromVault(vault),
     markVerificationRequired: async () => { marks++; },
     gatewayPost: async () => new Response(

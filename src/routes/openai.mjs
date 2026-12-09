@@ -189,12 +189,14 @@ function flattenForAgent(payloadReq, systemPrompt = null) {
 
 // Whether the agent path serves the requests.
 //
-// It is off by default. The legacy path keeps serving until the agent path
-// has been proven in production, and the switch can be flipped without a
-// restart.
+// The agent path is the default: the credential stays with the official CLI,
+// which is what the terms allow. The legacy path - novagravity holding the
+// token and calling the gateway itself - stays reachable as a fallback, so a
+// problem in the agent path can be routed around without a code change.
 function isAgentPathEnabled() {
   const flag = String(process.env.NOVAGRAVITY_AGENT_PATH || '').trim().toLowerCase();
-  return flag === '1' || flag === 'true' || flag === 'yes' || flag === 'on';
+  if (flag === '0' || flag === 'false' || flag === 'no' || flag === 'off') return false;
+  return true;
 }
 
 // Make the daemon's active account the one that can serve this model.
@@ -438,7 +440,9 @@ function isTransientNetworkError(err) {
 }
 
 const CONFIG_DIR = path.join(process.env.USERPROFILE || process.env.HOME, '.config', 'opencode');
-const VAULT_FILE = path.join(CONFIG_DIR, 'antigravity-accounts.json');
+// The vault path can be pointed elsewhere, which is what lets the tests run
+// against a copy without touching the real one.
+const VAULT_FILE = process.env.NOVAGRAVITY_VAULT || path.join(CONFIG_DIR, 'antigravity-accounts.json');
 const SETTINGS_FILE = path.join(CONFIG_DIR, 'novagravity-settings.json');
 
 async function readVault() {
@@ -465,6 +469,14 @@ async function globalActiveToken(model = '', excludeIds = new Set(), preferId = 
   const selected = selectActiveAccount(vault, model, { excludeIds, preferId });
   const account = selected?.account || activeAccount(vault, model);
   if (!account?.refreshToken) throw new Error('No active account found in OpenCode vault.');
+
+  // In the agent path the credential lives with the official CLI, so novagravity
+  // never holds an access token for it. The account record is still needed:
+  // the rate budget, the cooldown and the audit log are all per account.
+  if (isAgentPathEnabled()) {
+    return { vault, account, accessToken: null };
+  }
+
   const token = await getAccessToken(account.refreshToken);
   return { vault, account, accessToken: token.access_token };
 }
@@ -649,6 +661,16 @@ export function createOpenAIChatHandler(dependencies = {}) {
     if (typeof dependencies[name] !== 'function') throw new TypeError(`Missing dependency: ${name}`);
   }
   const { activeToken, gatewayPost, appendActivity } = dependencies;
+  // The agent path runs the official CLI instead of calling the gateway. It is
+  // injected so the tests can drive it without spawning anything.
+  const runAgentRequest = typeof dependencies.agentRequest === 'function'
+    ? dependencies.agentRequest
+    : agentRequest;
+  // Whether this handler uses the agent path. The tests inject the legacy
+  // path, so they have to be able to say so.
+  const agentPathEnabled = typeof dependencies.agentPathEnabled === 'function'
+    ? dependencies.agentPathEnabled
+    : isAgentPathEnabled;
   const markRateLimited = typeof dependencies.markRateLimited === 'function'
     ? dependencies.markRateLimited
     : (activeToken === globalActiveToken ? persistRateLimit : async () => {});
@@ -750,11 +772,11 @@ export function createOpenAIChatHandler(dependencies = {}) {
       // The agent path carries the caller's own functions, so it needs the
       // ACP transport: the print transport cannot call them.
       const callerTools = Array.isArray(body?.tools) ? body.tools : null;
-      // The agent path is off until it is switched on, so the legacy path
-      // keeps serving and the switch can be made per request without
-      // restarting anything.
-      const agentPathEnabled = isAgentPathEnabled();
-      const useAgentPath = agentPathEnabled && selectTransport({ tools: callerTools }) !== 'legacy';
+      // The agent path is the default: the credential stays with the official
+      // CLI. The legacy path is the fallback, so it is the one that has to be
+      // switched off.
+      const agentPathOn = agentPathEnabled();
+      const useAgentPath = agentPathOn && selectTransport({ tools: callerTools }) !== 'legacy';
       // Tool calls are the slowest path already (11.7s to first byte in the baseline),
       // so they skip both the jitter and the account slot rather than risk the 20s
       // client timeout for nothing.
@@ -978,7 +1000,7 @@ export function createOpenAIChatHandler(dependencies = {}) {
 
               const conversationKey = mcpConversationKey(body);
 
-              const agentResult = await agentRequest({
+              const agentResult = await runAgentRequest({
                 prompt,
                 model,
                 tools: callerTools,

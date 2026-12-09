@@ -20,6 +20,11 @@ const frame = (parts, finishReason = 'STOP', usageMetadata) => ({ response: {
 const sse = (value) => `data: ${JSON.stringify(value)}\n\n`;
 const usage = { promptTokenCount: 2, candidatesTokenCount: 3, totalTokenCount: 7 };
 
+// These tests drive the gateway path, so the agent path has to stay out of the
+// way. The agent path is the default in production; here it is switched off
+// so the stubbed gateway is the one that answers.
+process.env.NOVAGRAVITY_AGENT_PATH = '0';
+
 async function exchange(t, upstream, body = {}, overrides = {}) {
   assert.equal(typeof endpoint.createOpenAIChatHandler, 'function', 'injected handler factory must exist');
   const calls = { token: 0, gateway: [], activity: [] };
@@ -27,6 +32,7 @@ async function exchange(t, upstream, body = {}, overrides = {}) {
     activeToken: async () => { calls.token++; return { account: { email: 'stub', projectId: 'stub-project' }, accessToken: 'stub-token' }; },
     gatewayPost: async (input) => { calls.gateway.push(input); return typeof upstream === 'function' ? upstream() : new Response(upstream); },
     appendActivity: async (entry) => { calls.activity.push(entry); },
+    agentRequest: async () => { throw new Error('the agent path must not run in this test'); },
     ...overrides
   });
   const server = http.createServer(handler);

@@ -230,7 +230,7 @@ novagravity/
 │       ├── quota-refresh.mjs       # 配额自动刷新调度
 │       └── status.mjs              # 状态输出防泄露过滤器
 ├── scripts/                        # 运维脚本 (故障注入、模型冒烟、回归基线)
-└── tests/                          # 自动化测试套件 (773 项测试全覆盖)
+└── tests/                          # 自动化测试套件 (766 项测试全覆盖)
 ```
 
 ---
@@ -349,6 +349,17 @@ Claude 模型 → daemon 切到付费账号，HTTP 200
 
 开关：`NOVAGRAVITY_AGENT_PATH=1`。默认关闭，旧通路继续服务，直到 agent 通路在生产里被证明可靠。
 
+**Agent 通路是默认路径。** 凭证留在官方 CLI 里是条款允许的，旧通路（novagravity 自己持有 token 直接打网关）才是需要被关掉的那个，所以它留作 fallback，可以用 `NOVAGRAVITY_AGENT_PATH=0` 切回去。
+
+**凭证不再由 novagravity 持有。** 这不是靠声明，而是实测过的：把 vault 里的 refresh token 全部换成无效值，再发请求——
+
+```
+旧通路 + 无效凭证 → HTTP 500（凭证真的被用到了）
+Agent 通路 + 无效凭证 → HTTP 200（凭证不在这条路上）
+```
+
+**Agent 通路从不取 access token。** 它只需要账号记录本身——每账号的限流、冷却、审计日志都是按账号算的。
+
 ---
 
 ## 🛡️ 出站风控策略 (Outbound Safety)
@@ -378,7 +389,7 @@ Claude 模型 → daemon 切到付费账号，HTTP 200
 npm test
 ```
 
-预期输出：`773 tests, 773 pass, 0 fail`。
+预期输出：`766 tests, 766 pass, 0 fail`。
 
 ### 行为验证（真实模型）
 

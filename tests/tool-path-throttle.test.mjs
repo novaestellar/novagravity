@@ -13,6 +13,7 @@ async function run(t, { accounts, requests = 1, tools = null, rateGuard, jitterM
   let index = 0;
 
   const handler = createOpenAIChatHandler({
+  agentPathEnabled: () => false,
     activeToken: async () => {
       const account = accounts[index % accounts.length];
       index += 1;
@@ -116,6 +117,7 @@ test('the concurrency slot is taken on the tool path too', async (t) => {
   let maxInFlight = 0;
 
   const handler = createOpenAIChatHandler({
+  agentPathEnabled: () => false,
     activeToken: async () => ({
       account: { id: 'account-one', email: 'one@example.test', projectId: 'proj-one' },
       accessToken: 'stub-token'

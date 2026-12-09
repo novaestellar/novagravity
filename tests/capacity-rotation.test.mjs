@@ -1,4 +1,4 @@
-﻿import test from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import * as endpoint from '../src/routes/openai.mjs';
@@ -46,7 +46,7 @@ test('rotates to the next account when Google answers 503 no-capacity', async (t
     { id: 'acc-1', email: 'free@example.com', enabled: true, refreshToken: 'rt-1', projectId: 'p1' }
   ]);
   const seen = [];
-  const handler = endpoint.createOpenAIChatHandler({
+  const handler = endpoint.createOpenAIChatHandler({ agentPathEnabled: () => false,
     activeToken: pickFromVault(vault),
     gatewayPost: async ({ accessToken }) => {
       seen.push(accessToken);
@@ -72,7 +72,7 @@ test('returns 503 when every account reports no capacity', async (t) => {
   const vault = vaultWith([
     { id: 'acc-0', email: 'only@example.com', enabled: true, refreshToken: 'rt-0', projectId: 'p0' }
   ]);
-  const handler = endpoint.createOpenAIChatHandler({
+  const handler = endpoint.createOpenAIChatHandler({ agentPathEnabled: () => false,
     activeToken: pickFromVault(vault),
     gatewayPost: async () => new Response(capacityBody(), { status: 503 }),
     appendActivity: async () => {}
@@ -96,7 +96,7 @@ test('does not flag or rate-limit an account on a 503', async (t) => {
   ]);
   let rateLimited = 0;
   let flagged = 0;
-  const handler = endpoint.createOpenAIChatHandler({
+  const handler = endpoint.createOpenAIChatHandler({ agentPathEnabled: () => false,
     activeToken: pickFromVault(vault),
     markRateLimited: async () => { rateLimited++; },
     markVerificationRequired: async () => { flagged++; },

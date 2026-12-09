@@ -13,6 +13,7 @@ async function run(t, { accounts, requests = 1, body = {}, rateGuard } = {}) {
   let index = 0;
 
   const handler = createOpenAIChatHandler({
+  agentPathEnabled: () => false,
     activeToken: async () => {
       calls.token += 1;
       const account = accounts[index % accounts.length];
