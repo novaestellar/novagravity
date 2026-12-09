@@ -931,8 +931,55 @@ function todayRequestCount(summary) {
   return row ? (row.ok || 0) + (row.fail || 0) : 0;
 }
 
+// The 5-hour window is reported once per model, but most models share one
+// window: the same remaining fraction with the same reset time. Listing the
+// same window twenty times made the section unreadable and pushed the chart's
+// axis labels off the canvas. Rows that describe one window become one row
+// that says how many models it covers.
+function groupQuotaWindows(groups) {
+  const buckets = new Map();
+  for (const group of groups || []) {
+    if (!Number.isFinite(group?.remainingFraction)) continue;
+    const family = group.family || 'other';
+    const reset = group.resetTime || '';
+    const key = `${family}|${group.remainingFraction}|${reset}`;
+    const current = buckets.get(key);
+    if (!current) {
+      buckets.set(key, {
+        family,
+        modelId: group.modelId || null,
+        displayName: group.displayName || group.modelId || rateGroupLabel(group),
+        remainingFraction: group.remainingFraction,
+        resetTime: group.resetTime || null,
+        modelCount: 1
+      });
+      continue;
+    }
+    current.modelCount += 1;
+  }
+
+  return [...buckets.values()]
+    .sort((a, b) => (a.remainingFraction ?? 1) - (b.remainingFraction ?? 1))
+    .map((entry) => {
+      if (entry.modelCount <= 1) return entry;
+      const familyLabel =
+        entry.family === 'claude'
+          ? t('family_claude')
+          : entry.family === 'gemini-pro'
+            ? t('family_gemini_pro')
+            : entry.family === 'gemini-flash'
+              ? t('family_gemini_flash')
+              : entry.family;
+      return {
+        ...entry,
+        modelId: null,
+        displayName: `${familyLabel} · ${entry.modelCount} ${t('models_count')}`
+      };
+    });
+}
+
 function renderQuotaCharts() {
-  const groups = [...(state.status?.quotaGroups || [])].sort((a, b) => (a.remainingFraction ?? 1) - (b.remainingFraction ?? 1));
+  const groups = groupQuotaWindows(state.status?.quotaGroups || []);
   const weekly = state.status?.weeklyQuota || {};
   const entries = [
     ['gemini_weekly', weekly.gemini_weekly],
@@ -2048,14 +2095,23 @@ function renderContent() {
     for (const key of ['rate', 'weekly', 'usage', 'mix', 'daily']) {
       if (state.charts[key]) { state.charts[key].destroy(); state.charts[key] = null; }
     }
-    renderQuotaCharts();
     renderUsageChart();
     renderMixChart();
     renderDailyChart();
     return;
   }
   if (state.page === 'accounts') { container.innerHTML = renderAccounts(); return; }
-  if (state.page === 'models') { container.innerHTML = renderModels(); return; }
+  if (state.page === 'models') {
+    container.innerHTML = renderModels();
+    // The quota panel lives here now, next to the catalog it describes. Its
+    // canvases are re-created by the innerHTML swap, so the old Chart
+    // instances point at detached nodes. Drop them and draw again.
+    for (const key of ['rate', 'weekly']) {
+      if (state.charts[key]) { state.charts[key].destroy(); state.charts[key] = null; }
+    }
+    renderQuotaCharts();
+    return;
+  }
   if (state.page === 'playground') {
     container.innerHTML = renderPlayground();
     // A silent refresh re-renders this page; restore the cards from state

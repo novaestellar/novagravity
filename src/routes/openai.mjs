@@ -19,7 +19,7 @@ import {
 import { appendActivity } from '../data/activity.mjs';
 import { readJsonFile } from '../data/json-io.mjs';
 import { agentRequest } from '../data/agent-runtime.mjs';
-import { agentResultToSseFrames } from '../data/agent-wire.mjs';
+import { agentDeltaToSseFrame, agentResultToSseFrames, agentUsageToSseFrame } from '../data/agent-wire.mjs';
 import { selectTransport } from '../data/transport.mjs';
 import { agentAccountPlan } from '../data/agent-rotation.mjs';
 import { fetchAccountSnapshot, switchAccount } from '../data/agy-swap-client.mjs';
@@ -992,7 +992,86 @@ export function createOpenAIChatHandler(dependencies = {}) {
 
               const conversationKey = mcpConversationKey(body);
 
-              const agentResult = await runAgentRequest({
+              // The streaming path: the agent produces its answer in
+              // chunks, and each chunk becomes a frame as it arrives. The
+              // whole answer in one frame would leave the client waiting
+              // for everything before it could start working, which is what
+              // an agent loop feels like.
+              const encoder = new TextEncoder();
+              let agentController = null;
+              let agentFailure = null;
+              let agentFinished = false;
+              let agentResult = null;
+
+              const agentStream = new ReadableStream({
+                start(controller) {
+                  agentController = controller;
+                },
+                cancel() {
+                  // The client went away. The agent keeps running until its
+                  // own timeout, but nothing more is written.
+                  agentController = null;
+                }
+              });
+
+              // What the agent streamed, so the answer is not written twice
+              // when it also arrives whole in the result.
+              let streamedText = '';
+              const pushDelta = (text) => {
+                if (!text) return;
+                streamedText += text;
+                if (!agentController) return;
+                const frame = agentDeltaToSseFrame(text);
+                if (frame) {
+                  try { agentController.enqueue(encoder.encode(frame)); } catch {}
+                }
+              };
+
+              const finishStream = (result) => {
+                if (!agentController || agentFinished) return;
+                agentFinished = true;
+                try {
+                  // A text answer that arrived without being streamed still
+                  // has to be written, or the client receives an empty answer
+                  // and waits forever for the content.
+                  const text = typeof result?.text === 'string' ? result.text : '';
+                  const rest = text.startsWith(streamedText) ? text.slice(streamedText.length) : text;
+                  if (rest) {
+                    const frame = agentDeltaToSseFrame(rest);
+                    if (frame) agentController.enqueue(encoder.encode(frame));
+                  }
+                  if (result?.toolCalls?.length) {
+                    const frame = agentDeltaToSseFrame('', {
+                      toolCalls: result.toolCalls.map((call, index) => ({
+                        id: `call_${index}`,
+                        name: call.name,
+                        arguments: call.arguments
+                      }))
+                    });
+                    if (frame) agentController.enqueue(encoder.encode(frame));
+                  }
+                  const usageFrame = agentUsageToSseFrame(result?.usage, result?.finishReason);
+                  if (usageFrame) agentController.enqueue(encoder.encode(usageFrame));
+                } catch {}
+                try { agentController.close(); } catch {}
+              };
+
+              const failStream = (error) => {
+                if (!agentController || agentFinished) return;
+                agentFinished = true;
+                agentFailure = error;
+                try {
+                  const frame = `data: ${JSON.stringify({
+                    error: { message: String(error?.message || error).slice(0, 300), type: 'api_error' }
+                  })}\n\n`;
+                  agentController.enqueue(encoder.encode(frame));
+                } catch {}
+                try { agentController.close(); } catch {}
+              };
+
+              // The agent runs while the stream is open, so its chunks reach
+              // the client as they arrive.
+              const agentPromise = runAgentRequest({
                 prompt,
                 model,
                 tools: callerTools,
@@ -1008,21 +1087,45 @@ export function createOpenAIChatHandler(dependencies = {}) {
                 // first turn started.
                 agentConversationId: agentConversationFor(conversationKey),
                 signal,
+                onText: pushDelta,
                 onSent: () => markAccountRequestSent(creds.account, { guard: rateGuard })
-              });
+              })
+                .then((result) => {
+                  agentResult = result;
+                  rememberAgentConversation(conversationKey, result.conversationId);
+                  // A text answer that arrived as one chunk still has to be
+                  // written, because the agent may not have streamed it.
+                  if (result.text && !isStream) return result;
+                  finishStream(result);
+                  return result;
+                })
+                .catch((error) => {
+                  failStream(error);
+                  throw error;
+                });
 
-              rememberAgentConversation(conversationKey, agentResult.conversationId);
+              if (!isStream) {
+                // The non-streaming path waits for the whole answer.
+                const result = await agentPromise;
+                const frames = agentResultToSseFrames(result).join('');
+                const frameStream = new Response(frames).body;
+                response = {
+                  ok: result.ok,
+                  status: result.ok ? 200 : result.status,
+                  headers: { get: (name) => (String(name).toLowerCase() === 'content-type' ? 'text/event-stream' : null) },
+                  text: async () => frames,
+                  body: frameStream
+                };
+                // The send already happened inside the agent request.
+                throw new AgentResponse(response);
+              }
 
-              const frames = agentResultToSseFrames(agentResult).join('');
-              // The route reads the upstream response as a stream, so the
-              // frames are handed over as one.
-              const frameStream = new Response(frames).body;
               response = {
-                ok: agentResult.ok,
-                status: agentResult.ok ? 200 : agentResult.status,
+                ok: true,
+                status: 200,
                 headers: { get: (name) => (String(name).toLowerCase() === 'content-type' ? 'text/event-stream' : null) },
-                text: async () => frames,
-                body: frameStream
+                text: async () => agentResultToSseFrames(agentResult || {}).join(''),
+                body: agentStream
               };
               // The send already happened inside the agent request.
               throw new AgentResponse(response);

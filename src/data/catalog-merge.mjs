@@ -38,35 +38,32 @@ export function toAgyModelName(id) {
 //   gateway  gemini-4-carbon-high        agent  gemini-4-carbon-high
 //
 // A trial account lists the first form, a paid one the second, and both
-// describe the same model. So the key drops the effort level for those
-// models, and the pair folds into one row.
+// describe the same model. The "-disabled" row folds into the row of the
+// same effort level, which is "high" - the agent's default.
+//
+// The effort level stays part of the key, because the effort levels are
+// different models with different quotas and the panel lists them separately.
+// Folding them would leave only one of them visible.
 //
 // The Gemini effort levels that are part of the model name - hydrogen-medium,
-// hydrogen-low - stay, because those really are different models with
-// different quotas.
+// hydrogen-low - are the same thing, so they fold with their effort.
 const EFFORT = /-(low|medium|high|xhigh|max)$/;
 
-// The models the two sides name differently.
-const RENAMED = /^(claude-(opus|sonnet)-\d+(?:-\d+)?|gemini-4-(carbon|neon))(-(low|medium|high|xhigh|max))?$/;
+// The models the two sides name differently, with the effort level outside.
+const RENAMED = /^(claude-(opus|sonnet)-\d+(?:-\d+)?|gemini-4-(carbon|neon))$/;
 
 function keyOf(id) {
   const name = String(id || '');
-  const plain = name.endsWith('-disabled') ? name.slice(0, -'-disabled'.length) : name;
-
-  const renamed = RENAMED.exec(plain);
-  if (renamed) {
-    // The key drops the effort level, so every effort level of one model
-    // folds into a single row.
-    return renamed[1];
+  if (!name.endsWith('-disabled')) {
+    // The effort level is part of the key: the effort levels are different
+    // models with different quotas and the panel lists them separately.
+    return name;
   }
 
-  // A paid account lists Carbon and Neon with their effort levels, a trial
-  // one lists a single row. They are the same model.
-  const effortModel = /^gemini-4-(carbon|neon)-/.exec(plain);
-  if (effortModel) {
-    return plain.replace(EFFORT, '');
-  }
-
+  // The disabled name: the same model, with the effort level the agent
+  // would use by default.
+  const plain = name.slice(0, -'-disabled'.length);
+  if (RENAMED.test(plain)) return `${plain}-high`;
   return name;
 }
 

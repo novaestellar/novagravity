@@ -21,20 +21,27 @@ test('a_request_with_tools_needs_the_acp_transport', () => {
   assert.equal(selectTransport({ tools: [{ type: 'function', function: { name: 'x' } }] }), 'acp');
 });
 
-test('a_request_without_tools_uses_the_print_transport', () => {
-  assert.equal(selectTransport({ tools: [] }), 'print');
-  assert.equal(selectTransport({ tools: null }), 'print');
-  assert.equal(selectTransport({}), 'print');
+test('a_request_without_tools_also_uses_the_acp_transport', () => {
+  // The print path starts a fresh agent process on every request, and
+  // resuming one from disk costs more than it saves. The ACP path keeps the
+  // process alive, so the second turn of a conversation is cheaper.
+  assert.equal(selectTransport({ tools: [] }), 'acp');
+  assert.equal(selectTransport({ tools: null }), 'acp');
+  assert.equal(selectTransport({}), 'acp');
 });
 
-test('a_tool_that_is_not_a_function_does_not_force_the_acp_transport', () => {
-  // Only the caller's own functions need the MCP bridge. The agent's own
-  // tools work in the print mode.
-  assert.equal(selectTransport({ tools: [{ type: 'web_search' }] }), 'print');
+test('a_tool_that_is_not_a_function_does_not_change_the_transport', () => {
+  assert.equal(selectTransport({ tools: [{ type: 'web_search' }] }), 'acp');
 });
 
-test('an_empty_function_is_not_a_reason_to_use_the_acp_transport', () => {
-  assert.equal(selectTransport({ tools: [{ type: 'function', function: {} }] }), 'print');
+test('an_empty_function_is_not_a_reason_to_use_another_transport', () => {
+  assert.equal(selectTransport({ tools: [{ type: 'function', function: {} }] }), 'acp');
+});
+
+test('the_print_transport_can_still_be_pinned', () => {
+  // It stays reachable, because it is the simpler path and useful for
+  // measuring what the session pool saves.
+  assert.equal(selectTransport({ tools: [], mode: 'print' }), 'print');
 });
 
 test('a_pinned_mode_overrides_the_choice', () => {
@@ -43,7 +50,7 @@ test('a_pinned_mode_overrides_the_choice', () => {
 });
 
 test('an_unknown_pinned_mode_is_ignored', () => {
-  assert.equal(selectTransport({ tools: [], mode: 'nonsense' }), 'print');
+  assert.equal(selectTransport({ tools: [], mode: 'nonsense' }), 'acp');
 });
 
 test('the_pinned_modes_are_the_known_ones', () => {
@@ -71,6 +78,6 @@ test('an_unknown_mode_falls_back_to_the_print_transport', () => {
 });
 
 test('the_mode_can_be_read_from_the_environment', () => {
-  assert.equal(selectTransport({ tools: [] }, { env: { NOVAGRAVITY_TRANSPORT: 'acp' } }), 'acp');
-  assert.equal(selectTransport({ tools: [] }, { env: {} }), 'print');
+  assert.equal(selectTransport({ tools: [] }, { env: { NOVAGRAVITY_TRANSPORT: 'print' } }), 'print');
+  assert.equal(selectTransport({ tools: [] }, { env: {} }), 'acp');
 });

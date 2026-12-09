@@ -14,13 +14,40 @@ import { agyStreamToChunks } from './agy-bridge.mjs';
 import { buildAgentRequest, normalizeAgentResult } from './agent-transport.mjs';
 import { runAgy } from './agy-runner.mjs';
 import { selectTransport } from './transport.mjs';
+import { SessionPool } from './session-pool.mjs';
 import { setSessionTools, takePendingToolCall } from '../routes/mcp.mjs';
+
+// The agent processes, one per live conversation.
+//
+// Starting the agent costs a couple of seconds, and an agent loop asks for
+// many turns in a row, so a conversation that is still alive keeps its
+// process. The pool drops a session that died, one whose tool list changed,
+// and one that has been idle for too long.
+const agentPool = new SessionPool({
+  maxIdleMs: Number(process.env.NOVAGRAVITY_AGENT_SESSION_IDLE_MS || 5 * 60_000),
+  maxSessions: Number(process.env.NOVAGRAVITY_AGENT_MAX_SESSIONS || 8)
+});
+
+/**
+ * What the pool holds, for the dashboard.
+ */
+export function describeAgentPool() {
+  return {
+    sessions: agentPool.size,
+    maxSessions: agentPool.maxSessions,
+    maxIdleMs: agentPool.maxIdleMs
+  };
+}
 
 /**
  * The print transport: one agy run, one response.
  *
  * The whole answer arrives as a string, so it cannot be streamed. The tool
  * calls it reports are the agent's own tools.
+ *
+ * The agent is stateless between processes, but it keeps its conversations on
+ * disk, so a conversation can be resumed. Resuming is what saves the start
+ * up: a second turn of the same conversation does not pay for it again.
  */
 async function runViaPrint({ prompt, model, systemPrompt, conversationId, effort, signal, onSent }) {
   const startedAt = Date.now();
@@ -47,6 +74,9 @@ async function runViaPrint({ prompt, model, systemPrompt, conversationId, effort
     status: parsed.status === 'ERROR' ? 502 : 200,
     ms: Date.now() - startedAt,
     text: parsed.text,
+    // The agent's conversation id, so the next turn of this conversation can
+    // resume it instead of paying for the start up again.
+    conversationId: parsed.conversationId || null,
     toolCalls: parsed.toolCalls.map((call) => ({
       name: call.name,
       arguments: call.arguments,
@@ -77,7 +107,8 @@ async function runViaAcp({
   agentConversationId,
   permissionHandler,
   signal,
-  onSent
+  onSent,
+  onText
 }) {
   const startedAt = Date.now();
 
@@ -88,30 +119,45 @@ async function runViaAcp({
     setSessionTools(conversationKey, tools || []);
   }
 
-  const transport = AcpProcessTransport.start({ cwd });
-  const session = new AcpSession({
-    transport,
-    timeoutMs: 600_000,
-    permissionHandler: permissionHandler || null,
-    // The tool itself is executed by the caller, so the session only has to
-    // notice the call.
-    executor: async () => null
+  // The agent process is the expensive part of a request: starting it costs
+  // a couple of seconds. A conversation that is still alive keeps its
+  // process, so the second turn of a tool call does not pay for the start.
+  const poolKey = conversationKey || `one-shot:${Math.random().toString(36).slice(2)}`;
+
+  if (process.env.NOVAGRAVITY_AGENT_DEBUG) {
+    console.log('[pool] key=' + poolKey + ' size=' + agentPool.size);
+  }
+
+  const session = await agentPool.acquire(poolKey, {
+    tools: tools || [],
+    create: async () => {
+      const transport = AcpProcessTransport.start({ cwd });
+      const created = new AcpSession({
+        transport,
+        timeoutMs: 600_000,
+        permissionHandler: permissionHandler || null,
+        // The tool itself is executed by the caller, so the session only has
+        // to notice the call.
+        executor: async () => null
+      });
+      created.close = () => transport.close();
+      await created.start({
+        cwd,
+        mcpServers: mcpServerUrl
+          ? [{ name: 'novagravity', type: 'http', url: mcpServerUrl, headers: [] }]
+          : [],
+        resumeConversationId: agentConversationId || null
+      });
+      return created;
+    }
   });
 
   try {
-    await session.start({
-      cwd,
-      mcpServers: mcpServerUrl
-        ? [{ name: 'novagravity', type: 'http', url: mcpServerUrl, headers: [] }]
-        : [],
-      resumeConversationId: agentConversationId || null
-    });
-
     if (typeof onSent === 'function') {
       try { onSent(); } catch { /* the send already happened */ }
     }
 
-    const result = await session.prompt(prompt);
+    const result = await session.prompt(prompt, { onText });
 
     // A tool the agent asked for comes back to the caller, which runs it and
     // sends the answer back. The server only recorded the call.
@@ -140,8 +186,12 @@ async function runViaAcp({
       usage: result.usage,
       finishReason: pending ? 'tool_calls' : result.finishReason
     });
-  } finally {
-    transport.close();
+  } catch (error) {
+    // A session that failed is not handed out again: the next request for
+    // this conversation gets a fresh one.
+    try { session.close?.(); } catch {}
+    agentPool.drop(poolKey);
+    throw error;
   }
 }
 
@@ -158,5 +208,12 @@ export async function agentRequest(options = {}) {
   if (mode === 'acp') {
     return runViaAcp({ ...request, ...options, mode });
   }
-  return runViaPrint({ ...request, ...options, mode });
+  // The print path resumes the conversation the last turn of this
+  // conversation started, so the agent does not start from nothing.
+  return runViaPrint({
+    ...request,
+    ...options,
+    mode,
+    conversationId: options.agentConversationId || request.conversationId || null
+  });
 }

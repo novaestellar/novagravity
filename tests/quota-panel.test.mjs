@@ -113,7 +113,10 @@ test('quota_chart_renderer_draws_both_canvases_and_ranks_by_remaining', () => {
   assert.match(appJs, /function renderQuotaCharts\(\)/);
   const body = appJs.slice(appJs.indexOf('function renderQuotaCharts()'), appJs.indexOf('function renderUsageChart()'));
   assert.match(body, /indexAxis: 'y'/, 'quota charts must be horizontal bars');
-  assert.match(body, /sort\(\(a, b\) => \(a\.remainingFraction \?\? 1\) - \(b\.remainingFraction \?\? 1\)\)/, 'lowest remaining must rank first');
+  // The ranking moved into the grouping step, which folds the rows that
+  // describe one window and sorts what is left.
+  const grouping = appJs.slice(appJs.indexOf('function groupQuotaWindows('), appJs.indexOf('function renderQuotaCharts('));
+  assert.match(grouping, /sort\(\(a, b\) => \(a\.remainingFraction \?\? 1\) - \(b\.remainingFraction \?\? 1\)\)/, 'lowest remaining must rank first');
   assert.match(body, /canvasId: 'rateChart'/);
   assert.match(body, /canvasId: 'weeklyChart'/);
   assert.match(body, /id="rateChart"|getElementById\(canvasId\)/);

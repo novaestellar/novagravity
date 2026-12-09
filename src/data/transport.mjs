@@ -38,12 +38,18 @@ function hasCallerFunctions(tools) {
  *
  * A pinned mode wins: the two transports have different latencies, and the
  * operator may want one for everything.
+ *
+ * The default is the ACP path for everything. The print path starts a fresh
+ * agent process on every request, and the agent keeps its conversations on
+ * disk, so resuming one costs more than it saves. The ACP path keeps the
+ * process alive, so the second turn of a conversation does not pay for the
+ * start up again.
  */
 export function selectTransport({ tools = null, mode = null } = {}, { env = process.env } = {}) {
   const pinned = String(mode || env?.NOVAGRAVITY_TRANSPORT || '').trim().toLowerCase();
   if (TRANSPORT_MODES.includes(pinned) && pinned !== 'legacy') return pinned;
 
-  return hasCallerFunctions(tools) ? 'acp' : 'print';
+  return 'acp';
 }
 
 /**
