@@ -1,0 +1,182 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+
+import { handleMcpRequest } from '../src/routes/mcp.mjs';
+
+// agy connects to the MCP server over Streamable HTTP. The exchange it
+// performs, observed during the probe:
+//
+//   POST /mcp  server/discover
+//   POST /mcp  initialize
+//   POST /mcp  notifications/initialized
+//   GET  /.well-known/oauth-protected-resource/mcp
+//   POST /mcp  tools/list
+//   POST /mcp  tools/call
+//
+// The server has to answer the OAuth discovery probes too, or agy treats the
+// endpoint as protected and never gets to the tools.
+
+function callServer(handler, { method = 'POST', path = '/mcp', body = null, headers = {} } = {}) {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', (chunk) => { raw += chunk; });
+      req.on('end', () => {
+        handler(req, res, raw).catch(reject);
+      });
+    });
+    server.listen(0, '127.0.0.1', async () => {
+      try {
+        const port = server.address().port;
+        const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+          method,
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: method === 'GET' ? undefined : (body ? JSON.stringify(body) : undefined)
+        });
+        const text = await response.text();
+        resolve({ status: response.status, headers: Object.fromEntries(response.headers), body: text });
+      } catch (error) {
+        reject(error);
+      } finally {
+        server.close();
+      }
+    });
+  });
+}
+
+test('the_oauth_discovery_probe_is_answered', async () => {
+  const handler = createHandler();
+
+  const response = await callServer(handler, {
+    method: 'GET',
+    path: '/.well-known/oauth-protected-resource/mcp'
+  });
+
+  assert.equal(response.status, 200);
+});
+
+test('the_initialize_request_is_answered_with_a_protocol_version', async () => {
+  const handler = createHandler();
+
+  const response = await callServer(handler, {
+    body: { jsonrpc: '2.0', id: 2, method: 'initialize', params: { protocolVersion: '2025-11-25' } }
+  });
+
+  const payload = JSON.parse(response.body);
+  assert.equal(payload.id, 2);
+  assert.ok(payload.result.protocolVersion);
+  assert.equal(payload.result.capabilities.tools.listChanged, false);
+  assert.ok(payload.result.serverInfo.name);
+});
+
+test('the_tools_list_holds_the_client_function_declarations', async () => {
+  const handler = createHandler({
+    tools: [
+      {
+        type: 'function',
+        function: {
+          name: 'get_weather',
+          description: 'Get the weather.',
+          parameters: { type: 'object', properties: { city: { type: 'string' } }, required: ['city'] }
+        }
+      }
+    ]
+  });
+
+  const response = await callServer(handler, {
+    body: { jsonrpc: '2.0', id: 3, method: 'tools/list', params: {} }
+  });
+
+  const payload = JSON.parse(response.body);
+  assert.equal(payload.result.tools.length, 1);
+  assert.equal(payload.result.tools[0].name, 'get_weather');
+  assert.deepEqual(payload.result.tools[0].inputSchema.required, ['city']);
+});
+
+test('a_tool_call_reaches_the_executor_and_its_result_comes_back', async () => {
+  const seen = [];
+  const handler = createHandler({
+    tools: [{ type: 'function', function: { name: 'get_weather', parameters: { type: 'object', properties: {} } } }],
+    executor: async (name, args) => {
+      seen.push({ name, args });
+      return 'sunny';
+    }
+  });
+
+  const response = await callServer(handler, {
+    body: {
+      jsonrpc: '2.0',
+      id: 4,
+      method: 'tools/call',
+      params: { name: 'get_weather', arguments: { city: 'Jakarta' } }
+    }
+  });
+
+  const payload = JSON.parse(response.body);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].name, 'get_weather');
+  assert.deepEqual(seen[0].args, { city: 'Jakarta' });
+  assert.equal(payload.result.content[0].text, 'sunny');
+});
+
+test('a_tool_call_for_an_unknown_tool_is_an_error_not_a_crash', async () => {
+  const handler = createHandler({
+    tools: [{ type: 'function', function: { name: 'get_weather', parameters: { type: 'object', properties: {} } } }],
+    executor: async () => 'should not run'
+  });
+
+  const response = await callServer(handler, {
+    body: { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'nope', arguments: {} } }
+  });
+
+  const payload = JSON.parse(response.body);
+  assert.equal(payload.result.isError, true);
+  assert.ok(payload.result.content[0].text.length > 0);
+});
+
+test('a_tool_call_that_throws_is_reported_as_an_error', async () => {
+  const handler = createHandler({
+    tools: [{ type: 'function', function: { name: 'boom', parameters: { type: 'object', properties: {} } } }],
+    executor: async () => {
+      throw new Error('the tool exploded');
+    }
+  });
+
+  const response = await callServer(handler, {
+    body: { jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'boom', arguments: {} } }
+  });
+
+  const payload = JSON.parse(response.body);
+  assert.equal(payload.result.isError, true);
+  assert.match(payload.result.content[0].text, /exploded/);
+});
+
+test('a_notification_gets_an_accepted_response_with_no_body', async () => {
+  const handler = createHandler();
+
+  const response = await callServer(handler, {
+    body: { jsonrpc: '2.0', method: 'notifications/initialized', params: {} }
+  });
+
+  assert.ok(response.status === 202 || response.status === 200);
+});
+
+test('an_unknown_method_gets_a_method_not_found_error', async () => {
+  const handler = createHandler();
+
+  const response = await callServer(handler, {
+    body: { jsonrpc: '2.0', id: 7, method: 'something/unknown', params: {} }
+  });
+
+  const payload = JSON.parse(response.body);
+  assert.equal(payload.error.code, -32601);
+});
+
+function createHandler(options = {}) {
+  const state = {
+    tools: options.tools || [],
+    executor: options.executor || null
+  };
+  return (req, res, raw) => handleMcpRequest(req, res, raw, state);
+}

@@ -1,0 +1,236 @@
+/**
+ * One ACP session against the Antigravity CLI.
+ *
+ * The agent and the client both send messages, so the session has to pair
+ * each request with its reply while routing the notifications that arrive in
+ * between. That pairing is what this class does.
+ *
+ * The transport is injected, so every rule here is provable without the CLI
+ * installed: the handshake, the session, the prompt, the tool calls and the
+ * permission requests.
+ */
+
+import {
+  acpPermissionOptions,
+  buildAcpInitialize,
+  buildAcpPrompt,
+  buildAcpSessionNew,
+  classifyAcpToolCall,
+  parseAcpMessage
+} from './acp-protocol.mjs';
+
+/**
+ * The agent's stop reason as an OpenAI finish reason.
+ */
+export function classifyStopReason(stopReason) {
+  switch (String(stopReason || '')) {
+    case 'max_tokens':
+      return 'length';
+    case 'refusal':
+      return 'content_filter';
+    default:
+      return 'stop';
+  }
+}
+
+export class AcpSession {
+  /**
+   * @param {object} options
+   * @param {object} options.transport - something with send(message) and
+   *   onMessage(listener). The listener receives a raw line.
+   * @param {Function} [options.executor] - runs a tool: (name, args) => value.
+   * @param {Function} [options.permissionHandler] - decides a permission:
+   *   (request) => { allowed, optionId }.
+   * @param {number} [options.timeoutMs] - how long a request may wait.
+   */
+  constructor({ transport, executor = null, permissionHandler = null, timeoutMs = 600_000 } = {}) {
+    this.transport = transport;
+    this.executor = executor;
+    this.permissionHandler = permissionHandler;
+    this.timeoutMs = timeoutMs;
+
+    this.sessionId = null;
+    this.nextId = 1;
+
+    // Requests waiting for their reply, keyed by id.
+    this.pending = new Map();
+    // Notifications that arrived while a prompt was running.
+    this.updates = [];
+    this.toolCalls = [];
+    this.text = '';
+    this.promptDone = null;
+
+    transport.onMessage((line) => this.handleLine(line));
+  }
+
+  handleLine(line) {
+    const message = parseAcpMessage(line);
+    if (!message) return;
+
+    if (message.kind === 'result' || message.kind === 'error') {
+      const waiter = message.id !== null ? this.pending.get(message.id) : null;
+      if (waiter) {
+        this.pending.delete(message.id);
+        if (message.kind === 'error') {
+          waiter.reject(new Error(message.message || 'the agent returned an error'));
+        } else {
+          waiter.resolve(message);
+        }
+        return;
+      }
+    }
+
+    if (message.kind === 'update') {
+      this.handleUpdate(message);
+      return;
+    }
+
+    if (message.kind === 'permission') {
+      void this.handlePermission(message);
+    }
+  }
+
+  handleUpdate(message) {
+    if (message.sessionUpdate === 'agent_message_chunk' && message.text) {
+      this.text += message.text;
+      if (this.promptDone) {
+        this.promptDone.onText?.(message.text);
+      }
+      return;
+    }
+
+    if (String(message.sessionUpdate || '').includes('tool')) {
+      const classified = classifyAcpToolCall({ toolName: message.toolName, args: message.args });
+
+      if (classified.kind === 'mcp-call' && message.status === 'in_progress' && this.executor) {
+        this.toolCalls.push({
+          toolCallId: message.toolCallId,
+          name: classified.tool,
+          arguments: classified.arguments,
+          status: message.status
+        });
+        // The agent called one of the caller's tools. The result goes back
+        // through the MCP server, not through this session.
+        void this.executor(classified.tool, classified.arguments);
+        return;
+      }
+
+      if (classified.kind === 'native') {
+        this.toolCalls.push({
+          toolCallId: message.toolCallId,
+          name: classified.tool,
+          arguments: classified.arguments,
+          status: message.status,
+          native: true
+        });
+      }
+      return;
+    }
+
+    this.updates.push(message);
+  }
+
+  async handlePermission(message) {
+    let decision = { allowed: false, optionId: null };
+    if (typeof this.permissionHandler === 'function') {
+      try {
+        decision = (await this.permissionHandler({
+          toolCallId: message.toolCallId,
+          toolName: message.toolName,
+          args: message.args,
+          options: message.options
+        })) || decision;
+      } catch {
+        decision = { allowed: false, optionId: null };
+      }
+    }
+    this.transport.send({ jsonrpc: '2.0', id: message.id, result: acpPermissionOptions(decision) });
+  }
+
+  request(message) {
+    // The id comes from the session, not from the caller: the agent answers
+    // by id, and a fixed id would collide with the permission requests the
+    // agent sends in the other direction.
+    const id = this.nextId++;
+    const payload = { ...message, id };
+
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`the agent did not answer request ${id} within ${this.timeoutMs}ms`));
+      }, this.timeoutMs);
+
+      this.pending.set(id, {
+        resolve: (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        reject: (error) => {
+          clearTimeout(timer);
+          reject(error);
+        }
+      });
+
+      this.transport.send(payload);
+    });
+  }
+
+  /**
+   * The handshake and the session.
+   */
+  async start({ cwd, mcpServers = [] } = {}) {
+    const handshake = await this.request(buildAcpInitialize());
+    const session = await this.request(buildAcpSessionNew({ cwd, mcpServers }));
+
+    this.sessionId = session.sessionId || null;
+    this.models = session.models || null;
+    this.agentCapabilities = handshake.agentCapabilities || null;
+
+    return { sessionId: this.sessionId, models: this.models, agentCapabilities: this.agentCapabilities };
+  }
+
+  /**
+   * One turn.
+   *
+   * `onText` receives each chunk as it arrives, so a caller can stream.
+   */
+  async prompt(text, { onText = null } = {}) {
+    this.text = '';
+    this.toolCalls = [];
+    this.promptDone = { onText };
+
+    let result;
+    try {
+      result = await this.request(buildAcpPrompt({ sessionId: this.sessionId, prompt: text }));
+    } finally {
+      this.promptDone = null;
+    }
+
+    const usage = result.usage || {};
+
+    return {
+      text: this.text,
+      finishReason: classifyStopReason(result.stopReason),
+      stopReason: result.stopReason || null,
+      toolCalls: this.toolCalls,
+      usage: {
+        prompt_tokens: usage.inputTokens ?? 0,
+        completion_tokens: usage.outputTokens ?? 0,
+        total_tokens: usage.totalTokens ?? 0,
+        cached_tokens: usage.cachedReadTokens ?? 0,
+        reasoning_tokens: usage.thoughtTokens ?? 0
+      }
+    };
+  }
+
+  /**
+   * Tell the agent the turn is over.
+   */
+  close() {
+    for (const [, waiter] of this.pending) {
+      waiter.reject(new Error('the session was closed'));
+    }
+    this.pending.clear();
+    this.transport.close?.();
+  }
+}

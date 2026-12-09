@@ -1,0 +1,304 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { AcpSession, classifyStopReason } from '../src/data/acp-session.mjs';
+
+// The ACP session drives the agent process: the handshake, the session, the
+// prompt, and the answers that come back.
+//
+// The agent and the client both send messages, so the session has to pair
+// requests with their replies and route the notifications that arrive in
+// between. The transport is injected, so the rules can be proved without the
+// CLI installed.
+
+class FakeTransport {
+  constructor() {
+    this.sent = [];
+    this.listeners = [];
+  }
+
+  send(message) {
+    this.sent.push(message);
+  }
+
+  onMessage(listener) {
+    this.listeners.push(listener);
+  }
+
+  deliver(message) {
+    for (const listener of this.listeners) listener(message);
+  }
+}
+
+// The session registers what it is waiting for inside a promise, so a reply
+// has to arrive after the current turn has finished. Delivering it too early
+// would find nothing waiting and be dropped.
+function flush() {
+  return new Promise((resolve) => setTimeout(resolve, 5));
+}
+
+async function startedSession(options = {}) {
+  const transport = new FakeTransport();
+  const session = new AcpSession({ transport, ...options });
+  const pending = session.start({ cwd: 'D:\\work', mcpServers: [] });
+  await flush();
+  transport.deliver(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: 1 } }));
+  await flush();
+  transport.deliver(JSON.stringify({ jsonrpc: '2.0', id: 2, result: { sessionId: 'sess-9' } }));
+  await pending;
+  return { transport, session };
+}
+
+test('the_stop_reason_is_mapped_to_the_openai_finish_reason', () => {
+  assert.equal(classifyStopReason('end_turn'), 'stop');
+  assert.equal(classifyStopReason('max_tokens'), 'length');
+  assert.equal(classifyStopReason('refusal'), 'content_filter');
+  assert.equal(classifyStopReason('cancelled'), 'stop');
+  assert.equal(classifyStopReason('unknown_reason'), 'stop');
+});
+
+test('the_session_answers_the_handshake_and_learns_the_session_id', async () => {
+  const { session } = await startedSession();
+  assert.equal(session.sessionId, 'sess-9');
+});
+
+test('a_session_error_is_reported_rather_than_hanging', async () => {
+  const transport = new FakeTransport();
+  const session = new AcpSession({ transport, timeoutMs: 500 });
+
+  const pending = session.start({ cwd: 'D:\\work', mcpServers: [] });
+  await flush();
+  transport.deliver(JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32000, message: 'no auth' } }));
+
+  await assert.rejects(pending, /no auth/);
+});
+
+test('a_timeout_is_reported_rather_than_hanging', async () => {
+  const transport = new FakeTransport();
+  const session = new AcpSession({ transport, timeoutMs: 120 });
+
+  await assert.rejects(session.start({ cwd: 'D:\\work', mcpServers: [] }), /within 120ms/);
+});
+
+test('the_prompt_collects_the_text_the_agent_produced', async () => {
+  const { transport, session } = await startedSession();
+
+  const prompting = session.prompt('hello');
+  await flush();
+  transport.deliver(JSON.stringify({
+    jsonrpc: '2.0',
+    method: 'session/update',
+    params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Hello ' } } }
+  }));
+  await flush();
+  transport.deliver(JSON.stringify({
+    jsonrpc: '2.0',
+    method: 'session/update',
+    params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'there' } } }
+  }));
+  await flush();
+  transport.deliver(JSON.stringify({
+    jsonrpc: '2.0',
+    id: 3,
+    result: { stopReason: 'end_turn', usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 } }
+  }));
+
+  const result = await prompting;
+  assert.equal(result.text, 'Hello there');
+  assert.equal(result.finishReason, 'stop');
+  assert.equal(result.usage.total_tokens, 15);
+});
+
+test('an_mcp_tool_call_reaches_the_executor_and_the_result_goes_back', async () => {
+  const seen = [];
+  const { transport, session } = await startedSession({
+    executor: async (name, args) => {
+      seen.push({ name, args });
+      return 'sunny';
+    }
+  });
+
+  const prompting = session.prompt('what is the weather');
+  await flush();
+  transport.deliver(JSON.stringify({
+    jsonrpc: '2.0',
+    method: 'session/update',
+    params: {
+      update: {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'call-1',
+        name: 'call_mcp_tool',
+        args: { ServerName: 'novagravity', ToolName: 'get_weather', Arguments: { city: 'Jakarta' } },
+        status: 'in_progress'
+      }
+    }
+  }));
+  await flush();
+  transport.deliver(JSON.stringify({
+    jsonrpc: '2.0',
+    id: 3,
+    result: { stopReason: 'end_turn', usage: {} }
+  }));
+
+  await prompting;
+
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].name, 'get_weather');
+  assert.deepEqual(seen[0].args, { city: 'Jakarta' });
+});
+
+test('a_permission_request_is_answered_with_the_caller_decision', async () => {
+  const decisions = [];
+  const { transport, session } = await startedSession({
+    permissionHandler: async (request) => {
+      decisions.push(request);
+      return { allowed: true, optionId: 'allow' };
+    }
+  });
+
+  const prompting = session.prompt('do it');
+  await flush();
+  transport.deliver(JSON.stringify({
+    jsonrpc: '2.0',
+    id: 50,
+    method: 'session/request_permission',
+    params: {
+      sessionId: 'sess-9',
+      toolCall: { toolCallId: 'call-1', name: 'call_mcp_tool', status: 'pending' },
+      options: [{ optionId: 'allow', kind: 'allow_once' }]
+    }
+  }));
+
+  await flush();
+  const reply = transport.sent.find((m) => m.id === 50);
+  assert.ok(reply, 'the permission must be answered');
+  assert.equal(reply.result.outcome.optionId, 'allow');
+  assert.equal(decisions.length, 1);
+
+  await flush();
+  transport.deliver(JSON.stringify({ jsonrpc: '2.0', id: 3, result: { stopReason: 'end_turn', usage: {} } }));
+  await prompting;
+});
+
+test('a_permission_the_caller_does_not_answer_is_refused', async () => {
+  const { transport, session } = await startedSession({ permissionHandler: null });
+
+  const prompting = session.prompt('do it');
+  await flush();
+  transport.deliver(JSON.stringify({
+    jsonrpc: '2.0',
+    id: 50,
+    method: 'session/request_permission',
+    params: {
+      sessionId: 'sess-9',
+      toolCall: { toolCallId: 'call-1', name: 'call_mcp_tool', status: 'pending' },
+      options: [{ optionId: 'allow', kind: 'allow_once' }]
+    }
+  }));
+
+  await flush();
+  const reply = transport.sent.find((m) => m.id === 50);
+  assert.ok(reply);
+  assert.equal(reply.result.outcome.optionId, 'reject');
+
+  await flush();
+  transport.deliver(JSON.stringify({ jsonrpc: '2.0', id: 3, result: { stopReason: 'end_turn', usage: {} } }));
+  await prompting;
+});
+
+test('the_tool_calls_are_reported_so_the_caller_can_show_them', async () => {
+  const { transport, session } = await startedSession({ executor: async () => 'ok' });
+
+  const prompting = session.prompt('do it');
+  await flush();
+  transport.deliver(JSON.stringify({
+    jsonrpc: '2.0',
+    method: 'session/update',
+    params: {
+      update: {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'call-1',
+        name: 'call_mcp_tool',
+        args: { ServerName: 'novagravity', ToolName: 'get_weather', Arguments: {} },
+        status: 'in_progress'
+      }
+    }
+  }));
+  await flush();
+  transport.deliver(JSON.stringify({ jsonrpc: '2.0', id: 3, result: { stopReason: 'end_turn', usage: {} } }));
+
+  const result = await prompting;
+  assert.equal(result.toolCalls.length, 1);
+  assert.equal(result.toolCalls[0].name, 'get_weather');
+});
+
+test('a_native_agy_tool_is_reported_as_native', async () => {
+  const { transport, session } = await startedSession();
+
+  const prompting = session.prompt('do it');
+  await flush();
+  transport.deliver(JSON.stringify({
+    jsonrpc: '2.0',
+    method: 'session/update',
+    params: {
+      update: {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'call-2',
+        name: 'read_file',
+        args: { Path: 'C:\\x.txt' },
+        status: 'in_progress'
+      }
+    }
+  }));
+  await flush();
+  transport.deliver(JSON.stringify({ jsonrpc: '2.0', id: 3, result: { stopReason: 'end_turn', usage: {} } }));
+
+  const result = await prompting;
+  assert.equal(result.toolCalls.length, 1);
+  assert.equal(result.toolCalls[0].native, true);
+});
+
+test('the_usage_is_mapped_to_the_openai_shape', async () => {
+  const { transport, session } = await startedSession();
+
+  const prompting = session.prompt('hi');
+  await flush();
+  transport.deliver(JSON.stringify({
+    jsonrpc: '2.0',
+    id: 3,
+    result: {
+      stopReason: 'end_turn',
+      usage: { inputTokens: 100, outputTokens: 20, cachedReadTokens: 50, totalTokens: 120 }
+    }
+  }));
+
+  const result = await prompting;
+  assert.equal(result.usage.prompt_tokens, 100);
+  assert.equal(result.usage.completion_tokens, 20);
+  assert.equal(result.usage.total_tokens, 120);
+  assert.equal(result.usage.cached_tokens, 50);
+});
+
+test('the_text_chunks_are_handed_to_the_caller_as_they_arrive', async () => {
+  const { transport, session } = await startedSession();
+  const chunks = [];
+
+  const prompting = session.prompt('hello', { onText: (text) => chunks.push(text) });
+  await flush();
+  transport.deliver(JSON.stringify({
+    jsonrpc: '2.0',
+    method: 'session/update',
+    params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'one' } } }
+  }));
+  await flush();
+  transport.deliver(JSON.stringify({
+    jsonrpc: '2.0',
+    method: 'session/update',
+    params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'two' } } }
+  }));
+  await flush();
+  transport.deliver(JSON.stringify({ jsonrpc: '2.0', id: 3, result: { stopReason: 'end_turn', usage: {} } }));
+
+  await prompting;
+  assert.deepEqual(chunks, ['one', 'two']);
+});
