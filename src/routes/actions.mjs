@@ -58,6 +58,7 @@ import { checkAccountStatuses, summarizeStatusCheck } from '../data/status-check
 import { statusCheckIntervalMs } from '../data/status-scheduler.mjs';
 import { callAgySwap, fetchAccountSnapshot } from '../data/agy-swap-client.mjs';
 import { summarizeSwapAccounts } from '../data/swap-summary.mjs';
+import { mergeCatalogs } from '../data/catalog-merge.mjs';
 
 const CONFIG_DIR = path.join(os.homedir(), '.config', 'opencode');
 const VAULT_FILE = path.join(CONFIG_DIR, 'antigravity-accounts.json');
@@ -439,8 +440,25 @@ async function measureEgressIps() {
   };
 }
 
+/**
+ * The catalog, as the union of what the accounts can serve.
+ *
+ * The catalog used to come from the active account alone. When that account
+ * is a trial one, the models a paid account can serve - Claude Opus 5.5,
+ * Claude Sonnet 5.5, Gemini 4 Carbon, Gemini 4 Neon - showed up as
+ * disabled, and the Overview never listed them. The panel then looked like
+ * the paid entitlements did not exist.
+ *
+ * So the catalog is collected from more than one account: the active one
+ * first, then the paid ones, because they have the wider entitlements. A
+ * model is selectable when any of them can serve it.
+ *
+ * The quota numbers still come from the active account: the quota is
+ * per-account, and the panel shows one account's consumption.
+ */
 async function buildQuotaSnapshot() {
   const { account, accessToken } = await activeToken();
+
   const [catalogResponse, cliQuota, weeklyQuota] = await Promise.all([
     fetchAvailableModels(accessToken, account.projectId),
     fetchRateLimitBuckets(accessToken, account.projectId).catch((error) => ({
@@ -456,19 +474,81 @@ async function buildQuotaSnapshot() {
   }
 
   const models = mergeRateLimitBuckets(buildCatalog(catalogResponse.payload), cliQuota.payload?.buckets || []);
+
+  // The other accounts contribute the models the active one cannot serve.
+  // The paid accounts come first: they have the wider entitlements, so a
+  // model they can serve is listed as selectable rather than as the active
+  // account's disabled row.
+  const extraCatalogs = await collectExtraCatalogs(account);
+  const merged = mergeCatalogs([
+    ...extraCatalogs,
+    { account: account.email || null, models }
+  ]);
+
   const snapshot = {
     generatedAt: new Date().toISOString(),
     account: account.email || null,
     projectId: account.projectId || null,
     quotaSource: 'fetchAvailableModels + retrieveUserQuota',
     quotaWarnings: cliQuota.ok ? [] : [`retrieveUserQuota: ${cliQuota.status || 'network error'}`],
-    quotaGroups: buildQuotaGroups(models),
+    quotaGroups: buildQuotaGroups(merged),
     weeklyQuota,
-    notices: collectNotices(models),
-    models
+    notices: collectNotices(merged),
+    models: merged
   };
   await fs.writeFile(MODELS_CACHE, JSON.stringify(snapshot, null, 2), 'utf-8');
   return snapshot;
+}
+
+/**
+ * The catalogs of the other accounts, most entitled first.
+ *
+ * Only the accounts that are enabled and not blocked are asked, and only a
+ * few of them: each one costs a metadata call, and the goal is to learn
+ * which models exist, not to measure every quota.
+ */
+async function collectExtraCatalogs(activeAccount, { limit = 3 } = {}) {
+  let vault;
+  try {
+    vault = await readVault();
+  } catch {
+    return [];
+  }
+
+  const accounts = Array.isArray(vault.accounts) ? vault.accounts : [];
+  const candidates = accounts
+    .filter((candidate) => {
+      if (!candidate?.refreshToken) return false;
+      if (candidate.enabled === false) return false;
+      if (candidate.blockedReason) return false;
+      if ((candidate.email || candidate.id) === (activeAccount.email || activeAccount.id)) return false;
+      return true;
+    })
+    // The paid accounts come first: they carry the wider entitlements, so a
+    // model they can serve is listed as selectable.
+    .sort((a, b) => {
+      const paid = (account) =>
+        String(account.paidTier || '').includes('Pro') && !/trial|non-?paid/i.test(account.paidTier || '') ? 0 : 1;
+      return paid(a) - paid(b);
+    })
+    .slice(0, limit);
+
+  const catalogs = [];
+  for (const candidate of candidates) {
+    try {
+      const token = await getAccessToken(candidate.refreshToken);
+      const response = await fetchAvailableModels(token.access_token, candidate.projectId);
+      if (!response.ok || !response.payload) continue;
+      catalogs.push({
+        account: candidate.email || candidate.id,
+        models: buildCatalog(response.payload)
+      });
+    } catch {
+      // One account failing must not cost the others their catalog.
+    }
+  }
+
+  return catalogs;
 }
 
 async function refreshModelsCache() {

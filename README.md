@@ -216,9 +216,15 @@ novagravity/
 │   │   ├── agy-bridge.mjs           # 解析 agy 的 NDJSON 流
 │   │   ├── agy-swap-client.mjs      # 切换守护进程客户端（账号选择与轮换）
 │   │   ├── swap-summary.mjs         # 守护进程状态整形（面板展示用）
+│   │   ├── catalog-merge.mjs        # 多账号模型目录合并（付费账号优先）
+│   │   ├── acp-protocol.mjs         # ACP 协议消息构造与解析
+│   │   ├── acp-session.mjs          # ACP 会话（请求配对、工具与权限）
+│   │   ├── acp-transport.mjs        # ACP 进程传输层
+│   │   ├── mcp-tools.mjs            # 函数声明 → MCP 工具定义
 │   │   └── json-io.mjs             # 带 BOM 容错的 JSON 读写
 │   └── routes/
 │       ├── actions.mjs             # 账号管理、OAuth、设置与测试接口
+│       ├── mcp.mjs                 # MCP HTTP 服务端（把调用方的工具交给 agent）
 │       ├── openai.mjs              # OpenAI /v1 路由与流式分发
 │       ├── openai-conversion.mjs   # OpenAI <-> Gemini 工具调用与签名转换器
 │       ├── quota-refresh.mjs       # 配额自动刷新调度
@@ -276,6 +282,30 @@ novagravity/
 区分付费与试用的依据是**配额分组数量**，不是 tier 名称：守护进程对两者都报 `Google AI Pro`，但付费账号多带 Claude 与 GPT 的分组（非付费账号只有 2 组，付费账号 3–4 组），被限流待验证的账号则一组都没有。
 
 接口：`GET /api/action/swap-status`。
+
+---
+
+## 🗂️ 多账号模型目录合并 (Merged Model Catalog)
+
+模型目录以前只取自**当前活跃账号**。当那个账号是试用账号时，付费账号才能提供的模型——Claude Opus 5.5、Claude Sonnet 5.5、Gemini 4 Carbon、Gemini 4 Neon——全部显示为 `disabled`，Overview 里根本看不到，界面看上去像是付费权益不存在。
+
+现在目录取自**所有账号的并集**：
+
+- 先问付费账号（它们有更宽的权益），再问其他账号。
+- 某个模型只要**任何**账号能提供，就是可选的。
+- 目录里记录了**由哪个账号提供**，面板可以显示出来。
+
+命名需要折叠，因为网关和 agent 对同一模型的写法不同：
+
+| 网关 | agent |
+|---|---|
+| `claude-opus-5-5-disabled` | `claude-opus-5-5-high` |
+| `gemini-4-carbon-disabled` | `gemini-4-carbon-high` |
+| `gemini-4-carbon-high` | `gemini-4-carbon-high` |
+
+同一模型的这些名字折叠成一行，行里保留 agent 认识的那个名字（请求路径直接发送它）。而 `gemini-4-hydrogen-medium` 与 `gemini-4-hydrogen-low` **不折叠**——它们是配额不同的不同模型。
+
+实测：19 个模型，全部可选，其中 Claude Opus/Sonnet 5.5 与 Carbon/Neon 由付费账号提供。
 
 ---
 
