@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 
 const openai = await fs.readFile('src/routes/openai.mjs', 'utf-8');
 const agentWire = await fs.readFile('src/data/agent-wire.mjs', 'utf-8');
+const swapSummary = await fs.readFile('src/data/swap-summary.mjs', 'utf-8');
 
 // The agent path is the one where the official CLI makes the call, so the
 // credential never leaves it. It is off until it is switched on, because the
@@ -51,4 +52,18 @@ test('the_finish_reason_of_a_tool_call_is_the_stop_the_route_expects', () => {
   // The route reads a finished answer as a stop. A tool call is not the end
   // of the conversation, but it is the end of this turn.
   assert.match(agentWire, /tool_calls: 'STOP'/, 'a tool call must map to a stop');
+});
+
+test('the_route_moves_the_daemon_onto_an_account_that_can_serve_the_model', () => {
+  // The agent refuses a model the active account cannot serve, and the
+  // refusal reads as a broken model rather than as a wrong account. So the
+  // move has to happen before the request goes out.
+  assert.match(openai, /alignAgentAccount/, 'the route must align the account');
+  assert.match(openai, /await alignAgentAccount\(model\)/, 'the alignment must happen for the model');
+});
+
+test('the_daemon_s_paid_accounts_are_told_apart_by_their_quota_pools', () => {
+  // The daemon reports the same tier name for a paid account and for a
+  // trial one. The Claude and GPT buckets are what tell them apart.
+  assert.match(swapSummary, /claude\|gpt/i, 'the paid accounts must be found by their quota pools');
 });

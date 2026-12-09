@@ -1,0 +1,162 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { agentAccountPlan, pickAgentAccount } from '../src/data/agent-rotation.mjs';
+
+// In the agent path the credential lives with the official CLI, and the swap
+// daemon decides which account is active. So the route's own account
+// selection has to agree with the daemon, or the dashboard would show one
+// account while the request went out on another.
+//
+// The daemon's snapshot says which account is active and which ones can
+// serve a model. The route asks it, and it asks the daemon to move when the
+// active account cannot serve the model.
+
+test('the_daemon_s_active_account_is_the_one_the_route_uses', () => {
+  const plan = agentAccountPlan({
+    snapshot: {
+      provider: 'agy',
+      active: 'paid@example.test',
+      accounts: [
+        { email: 'paid@example.test', eligible: true, remainingPct: 100, paid: true },
+        { email: 'trial@example.test', eligible: true, remainingPct: 99, paid: false }
+      ]
+    },
+    model: 'gemini-4-hydrogen-low'
+  });
+
+  assert.equal(plan.account, 'paid@example.test');
+  assert.equal(plan.needsSwap, false);
+});
+
+test('a_model_only_the_paid_accounts_serve_moves_to_one_of_them', () => {
+  // The daemon says the trial account is active, but the Claude and GPT
+  // models exist only on the paid accounts. The route has to move to one.
+  const plan = agentAccountPlan({
+    snapshot: {
+      provider: 'agy',
+      active: 'trial@example.test',
+      accounts: [
+        { email: 'paid@example.test', eligible: true, remainingPct: 100, paid: true },
+        { email: 'trial@example.test', eligible: true, remainingPct: 99, paid: false }
+      ]
+    },
+    model: 'claude-opus-5-5-high',
+    catalog: [
+      { id: 'claude-opus-5-5-high', family: 'claude', disabled: false, servedBy: 'paid@example.test' }
+    ]
+  });
+
+  assert.equal(plan.account, 'paid@example.test');
+  assert.equal(plan.needsSwap, true);
+});
+
+test('a_model_nobody_can_serve_leaves_the_active_account_alone', () => {
+  // Moving would not help, and asking the daemon to move would burn a swap
+  // from its budget for nothing.
+  const plan = agentAccountPlan({
+    snapshot: {
+      provider: 'agy',
+      active: 'trial@example.test',
+      accounts: [{ email: 'trial@example.test', eligible: true, remainingPct: 99, paid: false }]
+    },
+    model: 'claude-opus-5-5-high'
+  });
+
+  assert.equal(plan.needsSwap, false);
+  assert.equal(plan.account, 'trial@example.test');
+});
+
+test('a_model_the_paid_accounts_carry_moves_off_a_trial_account', () => {
+  // The Claude, GPT, Carbon and Neon models exist only on the paid
+  // accounts. The agent refuses one of them on a trial account, and the
+  // refusal reads as a broken model rather than as a wrong account, so the
+  // move has to happen before the request.
+  const plan = agentAccountPlan({
+    snapshot: {
+      provider: 'agy',
+      active: 'trial@example.test',
+      accounts: [
+        { email: 'paid@example.test', eligible: true, remainingPct: 100, paid: true },
+        { email: 'trial@example.test', eligible: true, remainingPct: 99, paid: false }
+      ]
+    },
+    model: 'claude-opus-5-5-high'
+  });
+
+  assert.equal(plan.account, 'paid@example.test');
+  assert.equal(plan.needsSwap, true);
+});
+
+test('a_gemini_model_leaves_a_paid_account_in_charge', () => {
+  const plan = agentAccountPlan({
+    snapshot: {
+      provider: 'agy',
+      active: 'paid@example.test',
+      accounts: [
+        { email: 'paid@example.test', eligible: true, remainingPct: 100, paid: true },
+        { email: 'trial@example.test', eligible: true, remainingPct: 99, paid: false }
+      ]
+    },
+    model: 'gemini-4-hydrogen-low'
+  });
+
+  assert.equal(plan.account, 'paid@example.test');
+  assert.equal(plan.needsSwap, false);
+});
+
+test('no_snapshot_leaves_the_route_to_the_legacy_selection', () => {
+  const plan = agentAccountPlan({ snapshot: null, model: 'gemini-4-hydrogen-low' });
+
+  assert.equal(plan.account, null);
+  assert.equal(plan.needsSwap, false);
+  assert.equal(plan.useSnapshot, false);
+});
+
+test('an_ineligible_active_account_is_not_used', () => {
+  const plan = agentAccountPlan({
+    snapshot: {
+      provider: 'agy',
+      active: 'gated@example.test',
+      accounts: [
+        { email: 'gated@example.test', eligible: false, remainingPct: null, paid: false },
+        { email: 'paid@example.test', eligible: true, remainingPct: 100, paid: true }
+      ]
+    },
+    model: 'gemini-4-hydrogen-low'
+  });
+
+  assert.equal(plan.account, 'paid@example.test');
+  assert.equal(plan.needsSwap, true);
+});
+
+test('the_pick_prefers_the_account_that_can_serve_the_model', () => {
+  const accounts = [
+    { email: 'trial@example.test', enabled: true },
+    { email: 'paid@example.test', enabled: true }
+  ];
+
+  const picked = pickAgentAccount({
+    accounts,
+    catalog: [
+      { id: 'claude-opus-5-5-high', family: 'claude', disabled: false, servedBy: 'paid@example.test' }
+    ],
+    model: 'claude-opus-5-5-high',
+    activeEmail: 'trial@example.test'
+  });
+
+  assert.equal(picked.email, 'paid@example.test');
+});
+
+test('the_pick_returns_nothing_when_no_account_can_serve_the_model', () => {
+  const picked = pickAgentAccount({
+    accounts: [{ email: 'trial@example.test', enabled: true }],
+    catalog: [
+      { id: 'claude-opus-5-5-high', family: 'claude', disabled: false, servedBy: 'paid@example.test' }
+    ],
+    model: 'claude-opus-5-5-high',
+    activeEmail: 'trial@example.test'
+  });
+
+  assert.equal(picked, null);
+});

@@ -230,7 +230,7 @@ novagravity/
 │       ├── quota-refresh.mjs       # 配额自动刷新调度
 │       └── status.mjs              # 状态输出防泄露过滤器
 ├── scripts/                        # 运维脚本 (故障注入、模型冒烟、回归基线)
-└── tests/                          # 自动化测试套件 (754 项测试全覆盖)
+└── tests/                          # 自动化测试套件 (773 项测试全覆盖)
 ```
 
 ---
@@ -336,6 +336,17 @@ MCP 服务端在同一个进程（`127.0.0.1:7155/mcp`），它**不执行**调�
 第 2 轮 → HTTP 200  finish_reason=stop       "The weather in Jakarta is currently sunny at 24°C."
 ```
 
+**账号轮换是 daemon 的职责**：daemon 持有凭证，所以也持有「哪个账号在服务」。Claude / GPT / Carbon / Neon 这些模型只有付费账号有，agent 在试用账号上会直接拒绝这个模型（错误读起来像模型坏了，而不是账号不对），所以移动必须在请求发出之前发生。
+
+付费账号和试用账号的区分依据是**配额分组**：daemon 对两者都报 `Google AI Pro`，但付费账号多带 "Claude and GPT models" 的分组。
+
+实测（经真实路由，强制把试用账号设为 active）：
+
+```
+Gemini 模型 → 试用账号服务，active 不变
+Claude 模型 → daemon 切到付费账号，HTTP 200
+```
+
 开关：`NOVAGRAVITY_AGENT_PATH=1`。默认关闭，旧通路继续服务，直到 agent 通路在生产里被证明可靠。
 
 ---
@@ -367,7 +378,7 @@ MCP 服务端在同一个进程（`127.0.0.1:7155/mcp`），它**不执行**调�
 npm test
 ```
 
-预期输出：`754 tests, 754 pass, 0 fail`。
+预期输出：`773 tests, 773 pass, 0 fail`。
 
 ### 行为验证（真实模型）
 

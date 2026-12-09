@@ -67,10 +67,9 @@ test('an_empty_payload_is_reported_as_unavailable', () => {
 });
 
 test('the_paid_accounts_are_counted_separately_from_the_others', () => {
-  // A paid account and a trial one look alike in the tier name: the daemon
-  // reports "Google AI Pro" for both. The pools are what tell them apart. A
-  // paid account carries the extra buckets for the Claude and GPT models, so
-  // it has more pools than a trial one.
+  // The daemon reports "Google AI Pro" for a paid account and for a trial
+  // one. The quota pools are what tell them apart: a paid account carries
+  // the buckets for the Claude and GPT models, a trial one does not.
   const summary = summarizeSwapAccounts({
     providers: [
       {
@@ -82,10 +81,10 @@ test('the_paid_accounts_are_counted_separately_from_the_others', () => {
             eligible: true,
             remaining_pct: 100,
             pools: [
-              { id: 'gemini', label: 'Gemini', remaining_pct: 100 },
-              { id: 'claude', label: 'Claude', remaining_pct: 100 },
-              { id: 'gpt', label: 'GPT', remaining_pct: 100 },
-              { id: 'extra', label: 'Extra', remaining_pct: 100 }
+              { id: 'gemini', label: 'Gemini Models Weekly Limit Remaining', remaining_pct: 100 },
+              { id: 'gemini5h', label: 'Gemini Models Five Hour Limit Remaining', remaining_pct: 100 },
+              { id: 'claude', label: 'Claude and GPT models Weekly Limit Remaining', remaining_pct: 100 },
+              { id: 'claude5h', label: 'Claude and GPT models Five Hour Limit Remaining', remaining_pct: 100 }
             ]
           },
           {
@@ -94,8 +93,8 @@ test('the_paid_accounts_are_counted_separately_from_the_others', () => {
             eligible: true,
             remaining_pct: 99,
             pools: [
-              { id: 'gemini', label: 'Gemini', remaining_pct: 99 },
-              { id: 'claude', label: 'Claude', remaining_pct: 99 }
+              { id: 'gemini', label: 'Gemini Models Weekly Limit Remaining', remaining_pct: 99 },
+              { id: 'gemini5h', label: 'Gemini Models Five Hour Limit Remaining', remaining_pct: 100 }
             ]
           }
         ]

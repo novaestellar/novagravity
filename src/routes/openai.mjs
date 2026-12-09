@@ -21,6 +21,9 @@ import { readJsonFile } from '../data/json-io.mjs';
 import { agentRequest } from '../data/agent-runtime.mjs';
 import { agentResultToSseFrames } from '../data/agent-wire.mjs';
 import { selectTransport } from '../data/transport.mjs';
+import { agentAccountPlan } from '../data/agent-rotation.mjs';
+import { fetchAccountSnapshot, switchAccount } from '../data/agy-swap-client.mjs';
+import { summarizeSwapAccounts } from '../data/swap-summary.mjs';
 import { proxyTargetForAccount } from '../data/proxy-plan.mjs';
 import {
   accountSessionScope,
@@ -192,6 +195,48 @@ function flattenForAgent(payloadReq, systemPrompt = null) {
 function isAgentPathEnabled() {
   const flag = String(process.env.NOVAGRAVITY_AGENT_PATH || '').trim().toLowerCase();
   return flag === '1' || flag === 'true' || flag === 'yes' || flag === 'on';
+}
+
+// Make the daemon's active account the one that can serve this model.
+//
+// The daemon owns the credential in the agent path, so moving an account is
+// the daemon's job. The route only decides whether a move is needed.
+//
+// A move that cannot help is not made: the daemon's swap budget is small,
+// and burning it on a model nobody can serve would cost the pool its
+// headroom.
+async function alignAgentAccount(model) {
+  const debug = Boolean(process.env.NOVAGRAVITY_AGENT_DEBUG);
+  try {
+    const raw = await fetchAccountSnapshot().catch((error) => {
+      if (debug) console.log('[align] snapshot failed: ' + error?.message);
+      return null;
+    });
+    // The daemon answers with the raw provider list; the summary is what
+    // says which account is active and which ones can serve a model.
+    const snapshot = summarizeSwapAccounts(raw);
+    if (!snapshot?.available) {
+      if (debug) console.log('[align] no snapshot');
+      return null;
+    }
+
+    const plan = agentAccountPlan({ snapshot, model });
+    if (process.env.NOVAGRAVITY_AGENT_DEBUG) {
+      console.log('[align] model=' + model + ' active=' + snapshot.active + ' plan=' + JSON.stringify(plan));
+    }
+    if (!plan.needsSwap || !plan.account) return plan;
+
+    const result = await switchAccount(plan.account).catch(() => null);
+    if (process.env.NOVAGRAVITY_AGENT_DEBUG) {
+      console.log('[align] swap to ' + plan.account + ' -> ' + JSON.stringify(result));
+    }
+    return { ...plan, swapped: Boolean(result?.switched) };
+  } catch (error) {
+    if (process.env.NOVAGRAVITY_AGENT_DEBUG) console.log('[align] failed: ' + error?.message);
+    // The daemon being unreachable must not take the request down: the
+    // agent runs on whatever account is active.
+    return null;
+  }
 }
 
 // One conversation should stay on one Google account. Without this, the hybrid
@@ -832,6 +877,15 @@ export function createOpenAIChatHandler(dependencies = {}) {
           return picked;
         };
 
+        // In the agent path the daemon owns the credential, so the daemon also
+        // owns which account is active. The move has to happen before the
+        // request goes out: the agent refuses a model the active account
+        // cannot serve, and the refusal reads as a broken model rather than
+        // as a wrong account.
+        if (useAgentPath) {
+          await alignAgentAccount(model);
+        }
+
         let activeCreds = await pickAccount();
         currentAccount = activeCreds.account;
         rememberAffinity(conversationKey, activeCreds.account);
@@ -923,6 +977,7 @@ export function createOpenAIChatHandler(dependencies = {}) {
               const prompt = flattenForAgent(payloadReq, systemPrompt);
 
               const conversationKey = mcpConversationKey(body);
+
               const agentResult = await agentRequest({
                 prompt,
                 model,

@@ -13,17 +13,17 @@
 /**
  * Is this account a paid one?
  *
- * The daemon reports the same tier name, "Google AI Pro", for a paid
- * account and for a trial one, so the name cannot tell them apart. The pools
- * can: a paid account carries the extra buckets for the Claude and GPT
- * models, so it has more of them than a trial account.
+ * The daemon reports the same tier name, "Google AI Pro", for a paid account
+ * and for a trial one. The quota pools are what tell them apart: a paid
+ * account carries the buckets for the Claude and GPT models, a trial one
+ * does not.
  *
  * An account with no pools at all is gated, so it is counted as neither.
  */
 function isPaidAccount(account) {
   const pools = Array.isArray(account?.pools) ? account.pools : [];
   if (!pools.length) return false;
-  return pools.length > 2;
+  return pools.some((pool) => /claude|gpt/i.test(String(pool?.label || '')));
 }
 
 /**
