@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 
 const openai = await fs.readFile('src/routes/openai.mjs', 'utf-8');
+const serverAddress = await fs.readFile('src/data/server-address.mjs', 'utf-8');
 const agentWire = await fs.readFile('src/data/agent-wire.mjs', 'utf-8');
 const swapSummary = await fs.readFile('src/data/swap-summary.mjs', 'utf-8');
 const acpSession = await fs.readFile('src/data/acp-session.mjs', 'utf-8');
@@ -45,7 +46,12 @@ test('the_agent_conversation_is_kept_per_conversation', () => {
 test('the_mcp_server_is_addressed_with_the_conversation', () => {
   // The agent connects on its own, so the address has to carry the key that
   // tells the server which tools this conversation declared.
-  assert.match(openai, /conversation=/, 'the mcp address must carry the conversation');
+  //
+  // The address itself lives in one place, so the route and the address
+  // builder have to agree on it.
+  assert.match(openai, /mcpServerUrl/, 'the route must use the shared address');
+  assert.match(serverAddress, /conversation=/, 'the mcp address must carry the conversation');
+  assert.match(serverAddress, /\/mcp/, 'the address must point at the mcp server');
 });
 
 test('a_tool_call_is_turned_into_a_function_call_part', () => {

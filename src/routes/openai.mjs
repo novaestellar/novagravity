@@ -25,6 +25,7 @@ import { agentAccountPlan } from '../data/agent-rotation.mjs';
 import { fetchAccountSnapshot, switchAccount } from '../data/agy-swap-client.mjs';
 import { summarizeSwapAccounts } from '../data/swap-summary.mjs';
 import { proxyTargetForAccount } from '../data/proxy-plan.mjs';
+import { mcpServerUrl } from '../data/server-address.mjs';
 import {
   accountSessionScope,
   newSessionScopeSalt,
@@ -95,11 +96,10 @@ class AgentResponse extends Error {
 // Where the MCP server lives. The agent calls it to reach the caller's own
 // tools, and it only needs the address. It is mounted on the same server,
 // so it shares the port.
-function mcpServerUrl(conversationKey = '') {
-  const port = process.env.NOVAGRAVITY_PORT || '7155';
-  const key = encodeURIComponent(String(conversationKey || 'default'));
-  return `http://127.0.0.1:${port}/mcp?conversation=${key}`;
-}
+//
+// The port is fixed in server.mjs, so this is the same address the server
+// listens on. There is no variable here on purpose: an override that the
+// server does not honour would point the agent at a port nobody is on.
 
 // The key that keeps one conversation's tools apart from another's.
 //

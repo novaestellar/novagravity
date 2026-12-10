@@ -2,9 +2,10 @@ import http from 'node:http';
 import path from 'node:path';
 import os from 'node:os';
 import { loadEnvFile } from './src/data/env-file.mjs';
+import { SERVER_PORT, SERVER_HOST } from './src/data/server-address.mjs';
 
-const PORT = 7155;
-const HOST = '127.0.0.1';
+const PORT = SERVER_PORT;
+const HOST = SERVER_HOST;
 
 // The README documents `cp .env.example .env`; load the optional file before
 // importing modules that read process.env. Shell environment values win.

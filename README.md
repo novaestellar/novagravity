@@ -43,6 +43,15 @@
 
 - **Node.js 22+** (推荐 v24+)
 - 已安装 OpenCode 且已加载 `opencode-antigravity-auth` 插件
+- **Antigravity CLI (`agy`)** — 默认的 Agent 通路靠它跑，凭证也留在它手里。找不到它，网关会直接报 `the Antigravity CLI (agy) was not found on this machine`
+
+  | 平台 | 路径 | 自动探测 |
+  |---|---|---|
+  | Windows | `%LOCALAPPDATA%\agy\bin\agy.exe` | ✅ |
+  | macOS | `/opt/homebrew/bin/agy` | ✅ |
+  | Linux | `/usr/local/bin/agy` | ✅ |
+
+  装在别处就用 `NOVAGRAVITY_AGY_PATH` 指过去。
 
 ### 方式一：本地运行（标准终端）
 
@@ -57,6 +66,8 @@ npm test
 npm start
 ```
 
+启动后自检：面板首页右上角的徽章应显示 `plugin connected`。若显示 `plugin stale`，说明 `opencode-antigravity-auth` 插件没被找到，用 `NOVAGRAVITY_PLUGIN_DIR` 指到它的目录。
+
 ### 方式二：Windows 无窗口静默启动（推荐日常使用）
 
 ```powershell
@@ -65,6 +76,44 @@ Start-Process wscript.exe "novagravity.vbs" -WorkingDirectory "D:\Labs\novagravi
 ```
 
 启动后在浏览器访问：👉 **`http://127.0.0.1:7155`**
+
+### 三分钟跑通（OpenCode → 9Router → antigravity）
+
+```
+OpenCode  ──►  9Router  ──►  novagravity  ──►  agy  ──►  Google
+   grav/*                grav/*              凭证在这里
+```
+
+1. **注册本地上游** — 面板 → Settings → `9Router Provider Integration` → `Inject into 9Router`。前缀是 `grav`，地址是 `http://127.0.0.1:7155/v1`。
+2. **在 OpenCode 里选模型** — 选 `9router/grav/<model>`，例如 `9router/grav/claude-opus-5-5-high`。模型清单看面板的 `Models & Quotas` 页。
+3. **建组合（可选）** — 9Router 的 combo 就是一串 fallback 顺序：
+
+   ```
+   code  : grav/claude-opus-5-5-high → grav/gemini-4-hydrogen-low → nova/MiniMax-M3.1-Flash
+   think : grav/claude-sonnet-5-5-high → grav/gemini-4-hydrogen-medium
+   ```
+
+   改 combo 用 `PUT /api/combos/:id`（`PATCH` 不支持）。注意 `grav/*` **不出现在** 9Router 的 `/api/models` 里——那份清单只有外部 provider——所以 `grav/...` 得手打。
+
+4. **确认凭证没被网关拿走** — 这条路径是条款安全的核心：凭证留在 `agy` 里，不在 novagravity 里。实测方法见下文「凭证到底在哪条路上」。
+
+### 多账号轮换（agy-swap 守护进程）
+
+默认的 Agent 通路里，**哪个账号在服务由守护进程决定**，网关不持有凭证，所以也就没有凭证可换。多账号轮换靠 `agy-swap` 守护进程完成：它持有各账号的配额状态，在模型要求付费账号时自动切过去。
+
+```
+127.0.0.1:37919   agy-swap   →  账号快照 / 实时配额 / 切换
+```
+
+| 项目 | 值 |
+|---|---|
+| 可执行文件 | `~/.config/opencode/bin/agy-swap.exe` |
+| 启动脚本 | `~/.config/opencode/scripts/agy-swap-serve.cmd` |
+| 开机自启 | 启动文件夹里的 `agy-swap.vbs`（登录时静默拉起） |
+| 每次启动的令牌 | `~/.gemini/agy-swap/swapd.token` |
+| 日志 | `~/.gemini/agy-swap/swapd.log` 与 `swapd.err` |
+
+守护进程不在时网关照常服务，只是账号切换不发生——面板 Accounts 页的 Swap log 会显示它不可用。
 
 ### 环境变量配置（可选）
 
@@ -78,11 +127,17 @@ cp .env.example .env
 
 | 变量 | 作用 | 默认值 |
 |---|---|---|
+| `NOVAGRAVITY_AGY_PATH` | Antigravity CLI 的绝对路径 | 自动探测 |
+| `NOVAGRAVITY_AGENT_PATH` | `1`=Agent 通路（默认，凭证留在 CLI）；`0`=旧通路（凭证在网关） | `1` |
+| `NOVAGRAVITY_AGENT_MAX_SESSIONS` | 会话池同时保留的 agent 数 | `8` |
+| `NOVAGRAVITY_AGENT_SESSION_IDLE_MS` | 空闲多久丢弃会话（毫秒） | `300000` |
 | `NOVAGRAVITY_PLUGIN_DIR` | 指定 `opencode-antigravity-auth` 插件目录 | 自动扫描 `~/.cache/opencode/npm` |
 | `NOVAGRAVITY_9ROUTER_BASE` | 9Router 管理接口地址 | `http://127.0.0.1:20128` |
 | `NOVAGRAVITY_LOCAL_V1_BASE` | 注入给 9Router 的本地上游地址 | `http://127.0.0.1:7155/v1` |
 | `NINEROUTER_NODE_API_KEY` | 注册到 9Router 的节点密钥（本网关不校验） | `sk-novagravity-local` |
+| `NOVAGRAVITY_VAULT` | 账号 vault 路径（含 refresh token，必须在仓库外） | `~/.config/opencode/antigravity-accounts.json` |
 | `NOVAGRAVITY_ACTIVITY_FILE` | 审计日志文件路径 | `src/data/activity.json` |
+| `NOVAGRAVITY_EGRESS_IP_URL` | 出口地址探测用的地址 | `https://api.ipify.org` |
 
 面板自身的设置（默认模型、温度、出口代理来源与地址）保存在 `~/.config/opencode/novagravity-settings.json`，**不在仓库内**——出口代理地址可能带有账号密码。`/api/action/settings` 返回的代理地址始终是脱敏形式（`http://***@host:port`）；在设置页原样保存不会覆盖掉真实地址。
 
@@ -230,7 +285,7 @@ novagravity/
 │       ├── quota-refresh.mjs       # 配额自动刷新调度
 │       └── status.mjs              # 状态输出防泄露过滤器
 ├── scripts/                        # 运维脚本 (故障注入、模型冒烟、回归基线)
-└── tests/                          # 自动化测试套件 (823 项测试全覆盖)
+└── tests/                          # 自动化测试套件 (828 项测试全覆盖)
 ```
 
 ---
@@ -398,7 +453,7 @@ Agent 通路 + 无效凭证 → HTTP 200（凭证不在这条路上）
 
 最后一条是时区 bug：桶按 UTC 日期切，卡片问本地日，两者差一天，所以卡片永远读到空桶。
 
-**823 tests, 823 pass, 0 fail。** `impeccable detect` → `[]`。
+**828 tests, 828 pass, 0 fail。** `impeccable detect` → `[]`。
 
 ### 🎯 模型终于真的是被请求的那个
 
@@ -509,7 +564,7 @@ Playground 的发送按钮此前是个陷阱：勾选框没勾时它照样是实
 npm test
 ```
 
-预期输出：`823 tests, 823 pass, 0 fail`。
+预期输出：`828 tests, 828 pass, 0 fail`。
 
 ### 行为验证（真实模型）
 
@@ -524,6 +579,30 @@ npm test
 | **工具调用** | ✅ 完整闭环 | 第一轮返回 `finish_reason: tool_calls` 并携带真实 396 字符 `thought_signature`；第二轮回填工具结果后，终答引用了工具返回值。签名是真实往返，不是哨兵值替换 |
 
 > 验证过程刻意控制预算：15 次客户端请求、17 次上游调用、分散在 3 个账号，被封禁的两个账号全程未被触碰。
+
+---
+
+## 🔒 仓库里没有什么
+
+这是个本地网关，仓库里**不该出现也不出现**这些东西。`.gitignore` 挡住了它们，`scripts/secret-audit.mjs` 会把整段历史也扫一遍。
+
+| 东西 | 放在哪 | 为什么不在仓库里 |
+|---|---|---|
+| refresh token / access token | `~/.config/opencode/antigravity-accounts.json` | 就是凭证本身 |
+| 账号清单、限流状态 | 同上 | 含邮箱 |
+| 面板设置（含代理地址） | `~/.config/opencode/novagravity-settings.json` | 代理地址可能带账号密码 |
+| 审计日志 | `src/data/activity.json` | 含账号邮箱 |
+| 模型目录缓存 | `src/data/models-cache.json` | 含账号与配额数据 |
+
+自检：
+
+```bash
+node scripts/secret-audit.mjs
+```
+
+它扫两遍——当前跟踪的文件，以及全部 87 个提交的完整历史——匹配的是各工具真实签发的凭证格式（Google API key、OAuth refresh token、`ya29.` access token、9Router live key、私钥块、JWT、AWS key），不是通用正则。占位符（`ya29.SECRET-TOKEN-VALUE-...` 这类测试桩）会被排除。
+
+**曾经误提交过的**：`src/data/settings.json` 与 `src/data/models-cache.json` 早期版本进过历史，commit `cf18dc1` 与 `b7ee77d`。两者都已被移除，且都不含凭证——settings 里只有一个本地代理地址，cache 里只有配额百分比。但仓库是公开的，如果要更彻底，可以改写这两段历史（`git filter-repo`）。
 
 ---
 
