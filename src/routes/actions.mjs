@@ -59,6 +59,7 @@ import { statusCheckIntervalMs } from '../data/status-scheduler.mjs';
 import { callAgySwap, fetchAccountSnapshot } from '../data/agy-swap-client.mjs';
 import { summarizeSwapAccounts } from '../data/swap-summary.mjs';
 import { mergeCatalogs } from '../data/catalog-merge.mjs';
+import { describeAgentPool } from '../data/agent-runtime.mjs';
 
 const CONFIG_DIR = path.join(os.homedir(), '.config', 'opencode');
 const VAULT_FILE = path.join(CONFIG_DIR, 'antigravity-accounts.json');
@@ -1116,6 +1117,13 @@ export async function handleAction(req, res) {
         // an error to hide.
         json(res, 200, { ok: false, ...summarizeSwapAccounts(null), error: String(error?.message || error).slice(0, 240) });
       }
+      return;
+    }
+
+    // 3c. The agent session pool. A warm session is what makes the second
+    // turn of a conversation fast, so its size is worth showing.
+    if (url.pathname === '/api/action/agent-pool' && req.method === 'GET') {
+      json(res, 200, { ok: true, ...describeAgentPool() });
       return;
     }
 

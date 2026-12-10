@@ -192,8 +192,8 @@ export async function getAccessToken(refreshToken) {
     const payload = await response.json().catch(() => ({}));
     if (!response.ok || !payload.access_token) {
       throw new Error(
-        `Google token refresh gagal (${response.status}): ${
-          payload.error_description || payload.error || 'tanpa keterangan'
+        `Google token refresh failed (${response.status}): ${
+          payload.error_description || payload.error || 'no reason given'
         }`
       );
     }

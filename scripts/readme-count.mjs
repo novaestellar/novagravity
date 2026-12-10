@@ -14,5 +14,7 @@ readme = readme.replace(/tests\/[^\n]*# [^\n]*?\(\d+\) 项测试全覆盖/, (mat
 fs.writeFileSync('README.md', readme, 'utf8');
 
 const claimed = /`(\d+) tests, \d+ pass, 0 fail`/.exec(readme);
-const tree = /项测试全覆盖/.test(readme) ? /tests\/[^\n]*\((\d+)\)/.exec(readme) : null;
+// The tree line reads "(809 项测试全覆盖)", so the number is followed by a
+// space and the Chinese text. Matching the parentheses alone finds nothing.
+const tree = /项测试全覆盖/.test(readme) ? /tests\/[^\n]*\((\d+)\s*项/.exec(readme) : null;
 console.log('claimed: ' + (claimed ? claimed[1] : 'NOT FOUND') + '   tree: ' + (tree ? tree[1] : 'NOT FOUND'));

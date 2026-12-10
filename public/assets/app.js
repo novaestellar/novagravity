@@ -11,6 +11,8 @@ const state = {
   // The swap daemon's state: which account is active, how much quota each
   // has left, and when it last moved.
   swapStatus: null,
+  // The agent session pool: how many conversations keep a live agent.
+  agentPool: null,
   charts: { rate: null, usage: null, weekly: null, mix: null, daily: null }
 };
 
@@ -106,7 +108,7 @@ const UI_TEXT = {
     status_check_result: 'Checked {n} accounts: {ok} ok, {verify} need verification, {suspended} suspended.',
     status_suspended_badge: 'Suspended', status_verify_badge: 'Needs Verification',
     swap_title: 'Account Pool (live)', swap_refresh: 'Refresh', swap_note: 'Live quota and eligibility, read from the swap daemon that owns the rotation. It is the same state the request path uses.',
-    swap_active_label: 'Active account', swap_active: 'Active', swap_eligible: 'Eligible',
+    swap_active_label: 'Daemon account', swap_active: 'Active', swap_eligible: 'Eligible',
     swap_quota: 'Quota left', swap_quota_unknown: 'unknown', swap_paid_accounts: 'paid accounts', swap_trial_accounts: 'trial accounts',
     swap_no_accounts: 'The daemon knows no accounts.', swap_unavailable: 'The swap daemon is not running, so the live quota is unavailable. The accounts above still work.',
     swap_log_title: 'Swap log', swap_log_time: 'When', swap_log_kind: 'Action', swap_no_events: 'No swap has been recorded yet.',
@@ -118,6 +120,7 @@ const UI_TEXT = {
     account: 'account', attempts: 'attempts',
     activity_upstream_total: 'upstream calls', activity_accounts_used: 'accounts used', activity_rotated: 'rotated',
     settings_title: 'Runtime Configuration & Preferences', app_name: 'App Name', local_binding: 'Local Binding', integration: 'Integration', plugin: 'Plugin Package', gateway: 'Gateway Host',
+    agent_pool_title: 'Agent Session Pool', agent_pool_note: 'A live conversation keeps its agent process, so the next turn does not pay for the start-up again.', agent_pool_sessions: 'live sessions', agent_pool_max: 'session limit', agent_pool_idle: 'idle drop',
     settings_primary_acc: 'Primary Active Account', settings_default_model: 'Default Playground Model', settings_temp: 'Generation Temperature', settings_max_tokens: 'Max Output Tokens',
     settings_budget_title: 'Outbound Request Budget',
     settings_budget_note: 'Every route that talks to Google spends this budget. A request over budget waits instead of being dropped, so a tight limit shows up as latency, not as a failure.',
@@ -229,7 +232,7 @@ const UI_TEXT = {
     status_check_result: '已检查 {n} 个账号：{ok} 个正常，{verify} 个待验证，{suspended} 个已封禁。',
     status_suspended_badge: '已封禁', status_verify_badge: '待验证',
     swap_title: '账户池（实时）', swap_refresh: '刷新', swap_note: '配额与可用状态直接读自负责轮换的切换守护进程，与请求路径使用的是同一份状态。',
-    swap_active_label: '当前账号', swap_active: '使用中', swap_eligible: '可用',
+    swap_active_label: '守护进程账号', swap_active: '使用中', swap_eligible: '可用',
     swap_quota: '剩余配额', swap_quota_unknown: '未知', swap_paid_accounts: '付费账号', swap_trial_accounts: '试用账号',
     swap_no_accounts: '守护进程没有登记任何账号。', swap_unavailable: '切换守护进程未运行，因此无法显示实时配额。上面的账号仍然可用。',
     swap_log_title: '切换日志', swap_log_time: '时间', swap_log_kind: '操作', swap_no_events: '还没有记录任何切换。',
@@ -241,6 +244,7 @@ const UI_TEXT = {
     account: '账号', attempts: '尝试次数',
     activity_upstream_total: '上游调用', activity_accounts_used: '使用账号数', activity_rotated: '已轮换',
     settings_title: '运行时配置与偏好设置', app_name: '应用名称', local_binding: '本地监听', integration: '集成方式', plugin: '插件包', gateway: '网关地址',
+    agent_pool_title: 'Agent 会话池', agent_pool_note: '活跃的对话会保留其 agent 进程，下一轮无需再次付出启动开销。', agent_pool_sessions: '活跃会话', agent_pool_max: '会话上限', agent_pool_idle: '空闲丢弃',
     settings_primary_acc: '当前主用账号', settings_default_model: '默认测试模型', settings_temp: '采样温度 (Temperature)', settings_max_tokens: '最大输出令牌',
     settings_budget_title: '出站请求预算',
     settings_budget_note: '所有通往 Google 的路径都共用这份预算。超出预算的请求会被延后而不是丢弃，因此限制过紧表现为延迟，而不是失败。',
@@ -343,7 +347,7 @@ async function getJson(url, options) {
 
 async function loadAll({ silent = false } = {}) {
   if (!silent) state.loading = true;
-  const [status, activity, settings, nineRouter, userAgent, swapStatus] = await Promise.all([
+  const [status, activity, settings, nineRouter, userAgent, swapStatus, agentPool] = await Promise.all([
     getJson('/api/status').catch((err) => ({ error: err.message })),
     getJson('/api/action/activity').catch(() => ({ entries: [], summary: null })),
     getJson('/api/action/settings').catch(() => null),
@@ -351,7 +355,9 @@ async function loadAll({ silent = false } = {}) {
     getJson('/api/action/user-agent').catch(() => null),
     // The swap daemon may not be running. That is a state to show, not an
     // error to hide, so a failure resolves to an unavailable marker.
-    getJson('/api/action/swap-status').catch(() => ({ ok: false, available: false }))
+    getJson('/api/action/swap-status').catch(() => ({ ok: false, available: false })),
+    // The agent pool is a counter. Its absence is not a failure.
+    getJson('/api/action/agent-pool').catch(() => null)
   ]);
   state.status = status;
   state.activity = activity;
@@ -359,6 +365,7 @@ async function loadAll({ silent = false } = {}) {
   state.nineRouter = nineRouter;
   state.userAgent = userAgent;
   state.swapStatus = swapStatus;
+  state.agentPool = agentPool;
   state.verification = await getJson('/api/action/verify-status').catch((err) => ({ error: err.message }));
   state.loading = false;
   updateKpis();
@@ -1731,8 +1738,10 @@ function renderAccounts() {
           <button class="btn small-btn" onclick="startAddAccount()">${t('add_account')}</button>
         </div>
       </h2>
-      <div class="notice-panel-inline">Accounts registered in the OpenCode Antigravity Vault. The active primary account is used for outbound generation. Multi-account requests rotate automatically via the hybrid algorithm.</div>
-      <p class="muted small" style="margin-bottom:12px;">${escapeHtml(t('status_check_note'))}</p>
+      <div class="notice-panel-inline">
+        <div>Accounts registered in the OpenCode Antigravity Vault. The active primary account is used for outbound generation. Multi-account requests rotate automatically via the hybrid algorithm.</div>
+        <div class="muted small" style="margin-top:4px;">${escapeHtml(t('status_check_note'))}</div>
+      </div>
       ${clientIdentityPanel()}
       <div class="table-scroll"><table>
         <thead><tr><th>${t('email')}</th><th>${t('status')}</th><th>${t('tier')}</th><th>${t('subscription')}</th><th>${t('swap_quota')}</th><th>${t('project')}</th><th>${t('action')}</th></tr></thead>
@@ -1860,8 +1869,8 @@ function renderActivity() {
       ? `<span class="small">${escapeHtml(e.account)}</span>${rotated ? `<br><span class="badge badge-warn tiny">${escapeHtml(t('activity_rotated'))}</span>` : ''}`
       : '<span class="muted small">—</span>';
     return `<tr>
-    <td class="small">${escapeHtml(new Date(e.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }))}</td>
-    <td>${escapeHtml(e.kind)}${e.model ? ` · <code class="tiny">${escapeHtml(e.model)}</code>` : ''}</td>
+    <td class="small nowrap">${escapeHtml(new Date(e.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }))}</td>
+    <td class="nowrap">${escapeHtml(e.kind)}${e.model ? ` · <code class="tiny nowrap">${escapeHtml(e.model)}</code>` : ''}</td>
     <td>${accountCell}</td>
     <td class="small">${attempts}${rotated ? ` <span class="muted tiny">${escapeHtml(t('attempts'))}</span>` : ''}</td>
     <td><span class="badge ${e.ok ? 'badge-ok' : 'badge-fail'}">${e.ok ? t('ok') : t('fail')}</span>${e.status ? ` <span class="muted small">${e.status}</span>` : ''}${kindBadge}</td>
@@ -1955,6 +1964,16 @@ function renderSettings() {
       </div>
 
       <div style="border-top:1px solid var(--border); padding-top:20px;">
+        <h3 style="font-family:var(--display); font-size:16px; margin-bottom:12px; color:var(--primary);">${t('agent_pool_title')}</h3>
+        <p class="muted small" style="margin:0 0 14px;">${t('agent_pool_note')}</p>
+        <div class="kv">
+          <div><span class="muted">${t('agent_pool_sessions')}</span><b>${escapeHtml(String(state.agentPool?.sessions ?? 0))}</b></div>
+          <div><span class="muted">${t('agent_pool_max')}</span><b>${escapeHtml(String(state.agentPool?.maxSessions ?? '—'))}</b></div>
+          <div><span class="muted">${t('agent_pool_idle')}</span><b>${escapeHtml(state.agentPool?.maxIdleMs ? Math.round(state.agentPool.maxIdleMs / 60000) + ' min' : '—')}</b></div>
+        </div>
+      </div>
+
+      <div style="border-top:1px solid var(--border); padding-top:20px;">
         <h3 style="font-family:var(--display); font-size:16px; margin-bottom:16px; color:var(--primary);">${t('settings_budget_title')}</h3>
         <p class="muted small" style="margin:0 0 14px;">${t('settings_budget_note')}</p>
         <div class="form-col">
@@ -2016,9 +2035,9 @@ function renderSettings() {
           <p class="muted small" id="egressProxyHint" style="margin-top:-6px;">${egressProxyHint(egressProxySource())}</p>
 
           <label>${t('egress_proxy_url')}</label>
-          <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+          <div class="form-row">
             <input type="text" id="setEgressProxyUrl" value="${escapeHtml(state.settings?.egressProxyUrl || 'http://127.0.0.1:8128')}" spellcheck="false" style="flex:1 1 260px;">
-            <button class="btn btn-muted small-btn" onclick="checkEgressProxy(this)">${t('egress_check_proxy')}</button>
+            <button class="btn btn-muted" onclick="checkEgressProxy(this)">${t('egress_check_proxy')}</button>
             <span id="egressProxyStatus"></span>
           </div>
 
@@ -2052,7 +2071,7 @@ function renderSettings() {
 
           <div style="display:flex; gap:10px; margin-top:12px;">
             <button class="btn" id="saveSettingsBtn" onclick="saveSettings()">${t('settings_save_btn')}</button>
-            <button class="btn btn-muted" onclick="handleClearLogs()">${t('settings_clear_logs')}</button>
+            <button class="btn btn-danger" onclick="handleClearLogs()">${t('settings_clear_logs')}</button>
           </div>
         </div>
       </div>
@@ -2073,7 +2092,7 @@ function renderSettings() {
         <div style="display:flex; gap:10px; flex-wrap:wrap;">
           ${!state.nineRouter?.injected
             ? `<button class="btn" onclick="handle9RouterInject(this)">${t('nine_router_btn_inject')}</button>`
-            : `<button class="btn btn-muted" onclick="handle9RouterRemove(this)">${t('nine_router_btn_remove')}</button>`
+            : `<button class="btn btn-danger" onclick="handle9RouterRemove(this)">${t('nine_router_btn_remove')}</button>`
           }
           <button class="btn btn-muted" onclick="handle9RouterTest(this)">${t('nine_router_btn_test')}</button>
         </div>

@@ -128,6 +128,24 @@ export function countUpstreamCalls(entry) {
   return 1 + retryCount;
 }
 
+/**
+ * The local day of a timestamp, as YYYY-MM-DD.
+ *
+ * The dashboard asks for the local day, so the bucket has to be the local
+ * day too. Cutting the UTC part off the timestamp names a different day for
+ * most of the day west of Greenwich, and the "today" card then reads a
+ * bucket nobody wrote to.
+ */
+function localDayKey(at) {
+  const stamp = at ? new Date(at) : null;
+  if (!stamp || Number.isNaN(stamp.getTime())) return null;
+  return [
+    stamp.getFullYear(),
+    String(stamp.getMonth() + 1).padStart(2, '0'),
+    String(stamp.getDate()).padStart(2, '0')
+  ].join('-');
+}
+
 export function summarizeActivity(entries) {
   const byModel = new Map();
   const byDay = new Map();
@@ -164,7 +182,13 @@ export function summarizeActivity(entries) {
     const model = entry.model || 'unknown';
     byModel.set(model, (byModel.get(model) || 0) + 1);
 
-    const day = String(entry.at || '').slice(0, 10);
+    // The day bucket follows the local day, not the UTC one.
+    //
+    // The dashboard's "model checks today" card asks for the local day, and
+    // the card read zero while the log held a day's worth of requests: the
+    // bucket was cut from the UTC part of the timestamp, so west of Greenwich
+    // the two names for the same day did not match.
+    const day = localDayKey(entry.at);
     if (day) {
       const bucket = byDay.get(day) || { day, ok: 0, fail: 0 };
       if (entry.ok) bucket.ok += 1;

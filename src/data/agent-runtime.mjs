@@ -124,10 +124,6 @@ async function runViaAcp({
   // process, so the second turn of a tool call does not pay for the start.
   const poolKey = conversationKey || `one-shot:${Math.random().toString(36).slice(2)}`;
 
-  if (process.env.NOVAGRAVITY_AGENT_DEBUG) {
-    console.log('[pool] key=' + poolKey + ' size=' + agentPool.size);
-  }
-
   const session = await agentPool.acquire(poolKey, {
     tools: tools || [],
     create: async () => {
