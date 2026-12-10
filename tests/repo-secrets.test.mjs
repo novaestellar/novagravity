@@ -111,12 +111,42 @@ test('the_env_example_covers_every_variable_the_code_reads', async () => {
   }
 });
 
+test('no_tracked_file_carries_a_personal_email_address', async () => {
+  // A personal address is not a credential, but a repository should not
+  // carry the accounts of the person who runs it.
+  //
+  // The files are read from disk, not from the index: the index holds the
+  // last commit, and the point of the check is what the next commit would
+  // carry.
+  const pattern = /[a-zA-Z0-9._%+-]+@(gmail|outlook|hotmail|yahoo|proton|icloud)\.[a-zA-Z]{2,}/g;
+
+  for (const file of tracked) {
+    let text;
+    try {
+      text = await fs.readFile(file, 'utf8');
+    } catch {
+      continue;
+    }
+    const matches = text.match(pattern);
+    assert.equal(
+      matches,
+      null,
+      `${file} carries a personal address: ${matches ? matches.join(', ') : ''}`
+    );
+  }
+});
+
 test('the_secret_audit_runs_and_finds_nothing', () => {
-  // The audit is the check, so it has to keep passing.
+  // The audit is the check, so it has to keep passing on the tracked files.
+  //
+  // The history is reported but not failed: a file that was committed once
+  // and removed later stays in the history, and taking it out means
+  // rewriting every commit hash. That is the owner's call, not the test's.
   const output = execFileSync('node', ['scripts/secret-audit.mjs'], {
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024
   });
 
-  assert.match(output, /PASS\s+no credential shape/, 'the secret audit must pass');
+  assert.match(output, /PASS\s+no credential shape/, 'the tracked files must carry nothing');
+  assert.match(output, /none in the tracked files/, 'the tracked files must carry nothing');
 });

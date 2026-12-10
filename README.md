@@ -285,7 +285,7 @@ novagravity/
 │       ├── quota-refresh.mjs       # 配额自动刷新调度
 │       └── status.mjs              # 状态输出防泄露过滤器
 ├── scripts/                        # 运维脚本 (故障注入、模型冒烟、回归基线)
-└── tests/                          # 自动化测试套件 (828 项测试全覆盖)
+└── tests/                          # 自动化测试套件 (829 项测试全覆盖)
 ```
 
 ---
@@ -453,7 +453,7 @@ Agent 通路 + 无效凭证 → HTTP 200（凭证不在这条路上）
 
 最后一条是时区 bug：桶按 UTC 日期切，卡片问本地日，两者差一天，所以卡片永远读到空桶。
 
-**828 tests, 828 pass, 0 fail。** `impeccable detect` → `[]`。
+**829 tests, 829 pass, 0 fail。** `impeccable detect` → `[]`。
 
 ### 🎯 模型终于真的是被请求的那个
 
@@ -564,7 +564,7 @@ Playground 的发送按钮此前是个陷阱：勾选框没勾时它照样是实
 npm test
 ```
 
-预期输出：`828 tests, 828 pass, 0 fail`。
+预期输出：`829 tests, 829 pass, 0 fail`。
 
 ### 行为验证（真实模型）
 
@@ -600,9 +600,18 @@ npm test
 node scripts/secret-audit.mjs
 ```
 
-它扫两遍——当前跟踪的文件，以及全部 87 个提交的完整历史——匹配的是各工具真实签发的凭证格式（Google API key、OAuth refresh token、`ya29.` access token、9Router live key、私钥块、JWT、AWS key），不是通用正则。占位符（`ya29.SECRET-TOKEN-VALUE-...` 这类测试桩）会被排除。
+它扫两遍——当前跟踪的文件（从磁盘读，即下一个 commit 会带的东西），以及全部 88 个提交的完整历史——匹配的是各工具真实签发的凭证格式（Google API key、OAuth refresh token、`ya29.` access token、9Router live key、私钥块、JWT、AWS key），外加个人邮箱地址。不是通用正则，是按各工具实际签发的格式来的。占位符（`ya29.SECRET-TOKEN-VALUE-...` 这类测试桩）会被排除。
 
-**曾经误提交过的**：`src/data/settings.json` 与 `src/data/models-cache.json` 早期版本进过历史，commit `cf18dc1` 与 `b7ee77d`。两者都已被移除，且都不含凭证——settings 里只有一个本地代理地址，cache 里只有配额百分比。但仓库是公开的，如果要更彻底，可以改写这两段历史（`git filter-repo`）。
+审计发现的、以及处理结果：
+
+| 发现 | 处理 |
+|---|---|
+| `src/data/settings.json` 曾被提交（`cf18dc1`） | 内容只有一个本地代理地址，无凭证；已移除 |
+| `src/data/models-cache.json` 曾被提交（`b7ee77d`） | 内容只有配额百分比，无凭证；已移除 |
+| `scripts/agent-rotation-forced.mjs` 写死了账号邮箱 | 改为从守护进程快照里找试用账号，不再硬编码 |
+| `NOVAGRAVITY_PORT` 被代码读取但没有任何地方认它 | 删掉；端口固定在 `src/data/server-address.mjs` 一处 |
+
+**历史里还剩 4 处**：那个邮箱地址曾出现在 `scripts/agent-rotation-forced.mjs` 和旧的 `models-cache.json` 里。仓库当前是私有的（GitHub API 返回 404），所以暴露面只有你自己。要彻底清掉需要改写历史（`git filter-repo`），那会改掉每个 commit 的 hash 并要 force-push——**这一步等你决定再做**，审计脚本会一直把它报出来。
 
 ---
 

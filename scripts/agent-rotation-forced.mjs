@@ -35,6 +35,47 @@ async function swapTo(email) {
   return response.json();
 }
 
+/**
+ * A trial account from the pool.
+ *
+ * The daemon knows which accounts are paid and which are on trial, and it
+ * knows the addresses. A script that writes an address down puts it in the
+ * repository, and the repository is public.
+ *
+ * The tier name does not tell the two apart - the daemon reports "Google
+ * AI Pro" for both. The quota pools do: a paid account carries the pool
+ * that Claude and GPT share, and a trial account does not.
+ */
+async function findTrialAccount() {
+  const snapshot = await daemonSnapshot();
+  const providers = snapshot?.providers || [];
+  const accounts = [];
+  for (const provider of providers) {
+    for (const account of provider.accounts || []) {
+      if (account.email) accounts.push(account);
+    }
+  }
+
+  for (const account of accounts) {
+    const pools = (account.pools || []).map((pool) => pool.id);
+    // The third-party pool is the Claude and GPT one. No pool, no paid.
+    if (!pools.some((id) => id.startsWith('3p-'))) return account.email;
+  }
+  return null;
+}
+
+async function daemonSnapshot() {
+  const token = fs.readFileSync(
+    path.join(os.homedir(), '.gemini', 'agy-swap', 'swapd.token'),
+    'utf8'
+  ).trim();
+  const response = await fetch('http://127.0.0.1:37919/v1/snapshot', {
+    headers: { 'X-Swap-Token': token }
+  });
+  const body = await response.json();
+  return body?.data || body;
+}
+
 async function ask(model, label) {
   say('');
   say('--- ' + label + ' ---');
@@ -60,10 +101,22 @@ async function ask(model, label) {
 }
 
 // Put a trial account in charge. It cannot serve the Claude models.
+//
+// The trial account is found rather than written down: a hardcoded address
+// in a public repository is the account's address in everyone's clone.
 const original = await daemonActive();
 say('original active: ' + original);
 
-await swapTo('account-email-placeholder');
+const trial = await findTrialAccount();
+if (!trial) {
+  say('no trial account in the pool, so nothing can be forced');
+  say('');
+  say('DONE');
+  process.exit(0);
+}
+say('trial account  : ' + trial);
+
+await swapTo(trial);
 say('forced active  : ' + (await daemonActive()));
 
 // A Gemini model: the trial account serves it, so nothing moves.

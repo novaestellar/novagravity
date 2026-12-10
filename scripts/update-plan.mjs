@@ -25,7 +25,7 @@ const rest = `## Sisa
 ## Temuan dari audit dashboard (9 Des)
 
 **a. Model yang bisa dilayani Pro tidak terlihat.**
-Catalog diambil dari **akun aktif saja** — kebetulan \`babangbebengbobong\` (Trial). Akibatnya \`claude-opus-5-5\` & \`claude-sonnet-5-5\` berstatus \`disabled\`, dan \`gemini-4-carbon\`/\`gemini-4-neon\` juga. Yang Pro punya tak terlihat di Overview.
+Catalog diambil dari **akun aktif saja** — kebetulan akun trial yang sedang aktif. Akibatnya \`claude-opus-5-5\` & \`claude-sonnet-5-5\` berstatus \`disabled\`, dan \`gemini-4-carbon\`/\`gemini-4-neon\` juga. Yang Pro punya tak terlihat di Overview.
 
 Perbaikan: katalog **gabungan** — flagship dari akun Pro, sisanya dari akun biasa. Alias \`*-disabled\` → nama asli (\`claude-opus-5-5-disabled\` → \`claude-opus-5-5-high\`), karena \`agy\` memakai nama tanpa suffix.
 
