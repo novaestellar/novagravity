@@ -230,7 +230,7 @@ novagravity/
 │       ├── quota-refresh.mjs       # 配额自动刷新调度
 │       └── status.mjs              # 状态输出防泄露过滤器
 ├── scripts/                        # 运维脚本 (故障注入、模型冒烟、回归基线)
-└── tests/                          # 自动化测试套件 (812 项测试全覆盖)
+└── tests/                          # 自动化测试套件 (817 项测试全覆盖)
 ```
 
 ---
@@ -398,7 +398,35 @@ Agent 通路 + 无效凭证 → HTTP 200（凭证不在这条路上）
 
 最后一条是时区 bug：桶按 UTC 日期切，卡片问本地日，两者差一天，所以卡片永远读到空桶。
 
-**812 tests, 812 pass, 0 fail。** `impeccable detect` → `[]`。
+**817 tests, 817 pass, 0 fail。** `impeccable detect` → `[]`。
+
+### 🔐 凭证到底在哪条路上
+
+这是 TOS 合规的核心问题，所以用实验回答，不是用声明回答。
+
+做法：把 vault 里 6 个账号的 refresh token 全部换成垃圾值，然后分别打两条路。
+
+```
+同一个垃圾 vault，两条路：
+  legacy : 500   "Google token refresh failed (400): Bad Request"
+  agent  : 200   "OK"
+```
+
+legacy 挂在 token 上，agent 不挂——这就是全部的证明。凭证在 `agy`（官方 CLI）手里，novagravity 不碰它。
+
+vault 恢复后逐字节一致（`byte-identical: true`），垃圾 token 残留 0 个。
+
+两个存储是分开的：
+
+| 文件 | 谁写 | 用途 |
+|---|---|---|
+| `~/.config/opencode/antigravity-accounts.json` | novagravity | 账号清单、限流、冷却、审计（**不含** agent 路的凭证） |
+| `~/.gemini/antigravity/antigravity-oauth-token` | 官方 CLI (`agy`) | OAuth 凭证 |
+| `~/.gemini/agy-swap/swapd.token` | agy-swap daemon | daemon 与 novagravity 之间的本地令牌 |
+
+跑法：`scripts/legacy-path-proof.mjs`（会重启服务，结束时恢复 vault 并把服务放回 agent 路）。
+
+单元测试守着不变式（`tests/agent-credential-path.test.mjs`）：agent 分支不得出现 `getAccessToken` / `refreshToken`，账号轮换必须发生在请求发出之前，legacy 路必须仍能用 token。
 
 除了外观，面板的动作也要真的能用。`scripts/dashboard-actions.mjs` 把面板提供的每个按钮都调一遍（只调不会破坏东西的），16 个全部通过：
 
@@ -440,7 +468,7 @@ Playground 的发送按钮此前是个陷阱：勾选框没勾时它照样是实
 npm test
 ```
 
-预期输出：`812 tests, 812 pass, 0 fail`。
+预期输出：`817 tests, 817 pass, 0 fail`。
 
 ### 行为验证（真实模型）
 
