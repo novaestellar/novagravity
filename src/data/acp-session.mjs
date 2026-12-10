@@ -15,6 +15,7 @@ import {
   buildAcpInitialize,
   buildAcpPrompt,
   buildAcpSessionNew,
+  buildAcpSetModel,
   classifyAcpToolCall,
   parseAcpMessage
 } from './acp-protocol.mjs';
@@ -194,7 +195,7 @@ export class AcpSession {
    * second turn has to resume the conversation the first turn started -
    * otherwise the agent would ask for the tool again.
    */
-  async start({ cwd, mcpServers = [], resumeConversationId = null } = {}) {
+  async start({ cwd, mcpServers = [], resumeConversationId = null, model = null } = {}) {
     const handshake = await this.request(buildAcpInitialize());
 
     let session = null;
@@ -221,7 +222,34 @@ export class AcpSession {
     this.models = session.models || null;
     this.agentCapabilities = handshake.agentCapabilities || null;
 
+    // The session has to be told which model to answer with. Without it the
+    // agent uses its own default, so a caller asking for one model would be
+    // answered by another - and a caller asking for a model the agent does
+    // not know would get a successful answer from the wrong model instead
+    // of a failure.
+    if (model) {
+      await this.setModel(model);
+    }
+
     return { sessionId: this.sessionId, models: this.models, agentCapabilities: this.agentCapabilities };
+  }
+
+  /**
+   * Tell the session which model to use.
+   *
+   * A model the agent does not know is an error. It has to be: a silent
+   * fallback to the default model would answer the wrong question and look
+   * like a success, and a caller that routes through a list of models
+   * would never move on to the next one.
+   */
+  async setModel(modelId) {
+    const name = String(modelId || '').trim();
+    if (!name) return null;
+
+    const request = buildAcpSetModel({ sessionId: this.sessionId, modelId: name });
+    await this.request(request);
+    this.model = name;
+    return name;
   }
 
   /**

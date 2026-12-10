@@ -230,7 +230,7 @@ novagravity/
 │       ├── quota-refresh.mjs       # 配额自动刷新调度
 │       └── status.mjs              # 状态输出防泄露过滤器
 ├── scripts/                        # 运维脚本 (故障注入、模型冒烟、回归基线)
-└── tests/                          # 自动化测试套件 (817 项测试全覆盖)
+└── tests/                          # 自动化测试套件 (823 项测试全覆盖)
 ```
 
 ---
@@ -398,7 +398,48 @@ Agent 通路 + 无效凭证 → HTTP 200（凭证不在这条路上）
 
 最后一条是时区 bug：桶按 UTC 日期切，卡片问本地日，两者差一天，所以卡片永远读到空桶。
 
-**817 tests, 817 pass, 0 fail。** `impeccable detect` → `[]`。
+**823 tests, 823 pass, 0 fail。** `impeccable detect` → `[]`。
+
+### 🎯 模型终于真的是被请求的那个
+
+这是个大 bug，之前一直没人发现：**请求里写的模型名根本没被用过。**
+
+ACP session 启动时没有告诉 agent 用哪个模型，于是 agent 每次都用自己的默认模型回答。表现是：
+
+```
+请求 claude-opus-5-5-high  ->  回答的是默认模型
+请求 no-such-model-xyz      ->  回答 "OK"，HTTP 200
+```
+
+第二个更致命：模型名拼错也照样成功，所以 9Router 的 combo **永远不会触发 fallback**——它看到的是成功，不会走到下一个成员。combo 实际上只有一个模型加几步多余动作。
+
+修法：session 启动后发 `session/set_model`，agent 认得的模型才接。model 也是 pool signature 的一部分（session 是按模型建的，不能跨模型复用）。
+
+改完之后，实测每个模型回答的确实是自己：
+
+```
+claude-opus-5-5-high     "Anthropic made the underlying model, Claude Opus 5.5..."
+claude-sonnet-5-5-high   "Anthropic made me."
+gemini-4-hydrogen-low    "Google made me."
+gemini-4-hydrogen-medium "Google made me."
+```
+
+model 不认识时不再静默降级，而是直接报错：
+
+```
+no-such-model-xyz  ->  {"error":{"message":"Unknown model ID: no-such-model-xyz"}}
+```
+
+这正是 combo fallback 能工作的前提。实测：combo 第一成员是坏模型、第二成员是 `grav/gemini-4-hydrogen-low` 时，router 确实落到第二成员（`served by: gemini-4-hydrogen-low`，HTTP 200）。
+
+**combo 配置（9Router，`PUT /api/combos/:id` 改，PATCH 不支持）：**
+
+```
+code  : grav/claude-opus-5-5-high → grav/gemini-4-hydrogen-low → nova/MiniMax-M3.1-Flash
+think : grav/claude-sonnet-5-5-high → grav/gemini-4-hydrogen-medium
+```
+
+`grav/*` 不出现在 9Router 的 `/api/models`（那里面只有外部 provider），所以在 UI 里建 combo 时要手打 `grav/...`。顺序即 fallback 顺序。
 
 ### 🔐 凭证到底在哪条路上
 
@@ -468,7 +509,7 @@ Playground 的发送按钮此前是个陷阱：勾选框没勾时它照样是实
 npm test
 ```
 
-预期输出：`817 tests, 817 pass, 0 fail`。
+预期输出：`823 tests, 823 pass, 0 fail`。
 
 ### 行为验证（真实模型）
 

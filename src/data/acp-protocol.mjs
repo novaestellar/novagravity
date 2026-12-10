@@ -140,6 +140,29 @@ export function buildAcpSessionNew({ cwd, mcpServers = [], id = 2 } = {}) {
 }
 
 /**
+ * The model request.
+ *
+ * The session has to be told which model to use. Without it the agent
+ * answers with its own default, whatever the caller asked for - and a
+ * caller that asked for a model the agent does not know gets a successful
+ * answer from the wrong model instead of a failure.
+ */
+export function buildAcpSetModel({ sessionId, modelId, id = 4 } = {}) {
+  const name = String(modelId || '').trim();
+  if (!name) return null;
+
+  return {
+    jsonrpc: '2.0',
+    id,
+    method: 'session/set_model',
+    params: {
+      sessionId,
+      modelId: name
+    }
+  };
+}
+
+/**
  * The prompt request.
  */
 export function buildAcpPrompt({ sessionId, prompt, id = 3 } = {}) {

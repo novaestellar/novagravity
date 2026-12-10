@@ -20,14 +20,20 @@
  * The tools are part of it: the agent reads the tool list when the session
  * starts, so a session started with a different list would call a tool the
  * caller no longer has.
+ *
+ * The model is part of it for the same reason. A session answers with the
+ * model it was told to use, so a session started for one model cannot serve
+ * a request for another - and it cannot be told to change afterwards
+ * without losing the conversation it holds.
  */
-function signatureOf(tools) {
+function signatureOf(tools, model) {
   const names = Array.isArray(tools) ? tools : [];
-  return names
+  const toolNames = names
     .map((tool) => (typeof tool === 'string' ? tool : tool?.function?.name || ''))
     .filter(Boolean)
     .sort()
     .join(',');
+  return `${String(model || '')}|${toolNames}`;
 }
 
 export class SessionPool {
@@ -48,8 +54,8 @@ export class SessionPool {
   /**
    * The session for this key, created if there is none to reuse.
    */
-  async acquire(key, { tools = [], create = null } = {}) {
-    const signature = signatureOf(tools);
+  async acquire(key, { tools = [], model = null, create = null } = {}) {
+    const signature = signatureOf(tools, model);
     const existing = this.entries.get(key);
 
     if (existing) {

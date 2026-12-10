@@ -48,6 +48,37 @@ test('a_session_whose_tools_changed_is_not_reused', async () => {
   assert.equal(created, 2);
 });
 
+test('a_session_whose_model_changed_is_not_reused', async () => {
+  // The session answers with the model it was told to use. A session started
+  // for one model cannot serve a request for another, and it cannot be told
+  // to change afterwards without losing the conversation it holds.
+  let created = 0;
+  const pool = new SessionPool({
+    create: async () => ({ id: `s${++created}` }),
+    maxIdleMs: 60_000
+  });
+
+  const first = await pool.acquire('a', { tools: ['x'], model: 'claude-opus-5-5-high' });
+  const second = await pool.acquire('a', { tools: ['x'], model: 'gemini-4-hydrogen-low' });
+
+  assert.notEqual(second, first, 'the session with the old model must not be reused');
+  assert.equal(created, 2);
+});
+
+test('the_same_model_and_tools_reuses_the_session', async () => {
+  let created = 0;
+  const pool = new SessionPool({
+    create: async () => ({ id: `s${++created}` }),
+    maxIdleMs: 60_000
+  });
+
+  const first = await pool.acquire('a', { tools: ['x'], model: 'gemini-4-hydrogen-low' });
+  const second = await pool.acquire('a', { tools: ['x'], model: 'gemini-4-hydrogen-low' });
+
+  assert.equal(second, first, 'the same model must reuse the session');
+  assert.equal(created, 1);
+});
+
 test('a_dead_session_is_replaced', async () => {
   let created = 0;
   const pool = new SessionPool({

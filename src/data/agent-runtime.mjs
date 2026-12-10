@@ -15,6 +15,7 @@ import { buildAgentRequest, normalizeAgentResult } from './agent-transport.mjs';
 import { runAgy } from './agy-runner.mjs';
 import { selectTransport } from './transport.mjs';
 import { SessionPool } from './session-pool.mjs';
+import { toAgyModelName } from './catalog-merge.mjs';
 import { setSessionTools, takePendingToolCall } from '../routes/mcp.mjs';
 
 // The agent processes, one per live conversation.
@@ -126,6 +127,10 @@ async function runViaAcp({
 
   const session = await agentPool.acquire(poolKey, {
     tools: tools || [],
+    // The model is part of the session's identity: a session answers with
+    // the model it was told to use, so one started for another model cannot
+    // serve this request.
+    model: toAgyModelName(model),
     create: async () => {
       const transport = AcpProcessTransport.start({ cwd });
       const created = new AcpSession({
@@ -142,7 +147,13 @@ async function runViaAcp({
         mcpServers: mcpServerUrl
           ? [{ name: 'novagravity', type: 'http', url: mcpServerUrl, headers: [] }]
           : [],
-        resumeConversationId: agentConversationId || null
+        resumeConversationId: agentConversationId || null,
+        // The session has to be told which model to answer with. Without it
+        // the agent uses its own default, so a caller asking for one model
+        // would be answered by another, and a caller asking for a model the
+        // agent does not know would get a successful answer from the wrong
+        // model instead of a failure.
+        model: toAgyModelName(model)
       });
       return created;
     }
