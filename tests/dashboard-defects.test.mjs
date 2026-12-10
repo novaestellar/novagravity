@@ -97,3 +97,35 @@ test('a_button_in_a_form_row_is_as_tall_as_the_field_it_belongs_to', () => {
   assert.ok(row, 'the proxy row must use the form row');
   assert.doesNotMatch(row[0], /small-btn/, 'the row button must not shrink the type');
 });
+
+// --- 8. the playground button waits for the consent ------------------------
+
+test('the_playground_button_waits_for_the_consent', () => {
+  // The button was a filled violet pill that did nothing when the consent
+  // box was empty. It looked ready and was not.
+  const button = appJs.match(/<button class="btn" id="pgRun"[^>]*>/);
+
+  assert.ok(button, 'the run button must exist');
+  assert.match(button[0], /disabled/, 'the run button must start disabled');
+  assert.match(appJs, /id="pgConsent"[^>]*onchange="syncConsentButton\(\)"/, 'the consent must drive the button');
+  assert.match(appJs, /function syncConsentButton\(\)/, 'the button must follow the consent');
+});
+
+// --- 9. the checkbox is painted, not native --------------------------------
+
+test('the_checkbox_is_painted_in_the_product_colours', () => {
+  // It was a native white square - the one bright control on a dark card.
+  assert.match(appCss, /input\[type='checkbox'\]/, 'the checkbox must be styled');
+  assert.match(appCss, /accent-color|background:\s*var\(--primary\)/, 'the checkbox must use the token');
+});
+
+// --- 10. a destructive button wears the danger colour ----------------------
+
+test('a_destructive_button_wears_the_danger_colour', () => {
+  // "Clear Activity Logs" and "Remove from 9Router" looked like the
+  // ordinary buttons next to them.
+  assert.match(appCss, /\.btn\.btn-danger/, 'the danger button must exist');
+  assert.match(appCss, /\.btn\.btn-danger\s*\{[\s\S]{0,200}?color:\s*var\(--fail\)/, 'it must use the danger colour');
+
+  assert.match(appJs, /btn-danger[^>]*onclick="handleClearLogs\(\)"/, 'clearing the logs must be a danger button');
+});

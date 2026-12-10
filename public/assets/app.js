@@ -732,9 +732,20 @@ function clearChat() {
   renderChatColumn();
 }
 
+// The request spends real quota, so the button stays disabled until the
+// consent is ticked. A filled button that does nothing when clicked reads
+// as a broken control.
+function syncConsentButton() {
+  const consent = document.getElementById('pgConsent');
+  const button = document.getElementById('pgRun');
+  if (button) button.disabled = !consent?.checked;
+}
+
 async function runCheck() {
   const consent = document.getElementById('pgConsent');
   if (!consent?.checked) {
+    // The consent is there for a reason: the request spends real quota. The
+    // button says it is ready, so the box has to be ticked first.
     consent?.focus();
     return;
   }
@@ -1824,9 +1835,9 @@ function renderPlayground() {
         <select id="pgModel">${modelOptions}</select>
         <label for="pgPrompt">${t('prompt')}</label>
         <textarea id="pgPrompt" rows="3">Reply with one word: OK</textarea>
-        <label class="check"><input type="checkbox" id="pgConsent"> ${t('consent')}</label>
+        <label class="check"><input type="checkbox" id="pgConsent" onchange="syncConsentButton()"> ${t('consent')}</label>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <button class="btn" id="pgRun" onclick="runCheck()">${t('send_test')}</button>
+          <button class="btn" id="pgRun" onclick="runCheck()" disabled>${t('send_test')}</button>
           <button class="btn btn-muted" onclick="clearChat()">${t('chat_clear')}</button>
         </div>
       </div>
@@ -2136,6 +2147,9 @@ function renderContent() {
     // A silent refresh re-renders this page; restore the cards from state
     // instead of wiping the conversation the user just ran.
     renderChatColumn();
+    // The consent box starts empty every time the page is drawn, so the
+    // button has to be told it is not ready yet.
+    syncConsentButton();
     return;
   }
   if (state.page === 'activity') { container.innerHTML = renderActivity(); return; }

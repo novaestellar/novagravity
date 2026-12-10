@@ -230,7 +230,7 @@ novagravity/
 │       ├── quota-refresh.mjs       # 配额自动刷新调度
 │       └── status.mjs              # 状态输出防泄露过滤器
 ├── scripts/                        # 运维脚本 (故障注入、模型冒烟、回归基线)
-└── tests/                          # 自动化测试套件 (809 项测试全覆盖)
+└── tests/                          # 自动化测试套件 (812 项测试全覆盖)
 ```
 
 ---
@@ -398,7 +398,18 @@ Agent 通路 + 无效凭证 → HTTP 200（凭证不在这条路上）
 
 最后一条是时区 bug：桶按 UTC 日期切，卡片问本地日，两者差一天，所以卡片永远读到空桶。
 
-**809 tests, 809 pass, 0 fail。** `impeccable detect` → `[]`。
+**812 tests, 812 pass, 0 fail。** `impeccable detect` → `[]`。
+
+除了外观，面板的动作也要真的能用。`scripts/dashboard-actions.mjs` 把面板提供的每个按钮都调一遍（只调不会破坏东西的），16 个全部通过：
+
+```
+读取：状态 / 日志 / 设置 / 9Router / 客户端身份 / swap 状态 / 会话池 / 验证状态   8/8
+写入：刷新目录 / 刷新配额 / 探测账号 / 检查账号状态 / 代理检查 / 9Router 路由测试  6/6
+请求：Playground 的模型测试（2.7s，回答 "OK"）                                    PASS
+工具：带 function declarations 的请求 → tool_call `get_weather {"city":"Jakarta"}`  PASS
+```
+
+Playground 的发送按钮此前是个陷阱：勾选框没勾时它照样是实心紫色按钮，点下去毫无反应。现在按钮在勾选之前保持 disabled，勾上才可用。
 
 ---
 
@@ -429,7 +440,7 @@ Agent 通路 + 无效凭证 → HTTP 200（凭证不在这条路上）
 npm test
 ```
 
-预期输出：`809 tests, 809 pass, 0 fail`。
+预期输出：`812 tests, 812 pass, 0 fail`。
 
 ### 行为验证（真实模型）
 
