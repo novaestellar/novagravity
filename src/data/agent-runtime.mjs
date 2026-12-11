@@ -18,6 +18,41 @@ import { SessionPool } from './session-pool.mjs';
 import { toAgyModelName } from './catalog-merge.mjs';
 import { setSessionTools, takePendingToolCall } from '../routes/mcp.mjs';
 
+/**
+ * The permission decision for a tool the agent wants to use.
+ *
+ * The agent asks before it uses a tool, and the CLI's default is to ask
+ * ("request-review"). There is nobody at the keyboard to answer, so the
+ * gateway answers for itself.
+ *
+ * The caller's own tools are allowed. The caller asked for them, the
+ * gateway passed them to the agent, and the caller runs them - refusing
+ * would break the tool call and produce an answer that says the permission
+ * was denied instead of the tool's result.
+ *
+ * Everything else is refused. The agent's own tools and tools on other
+ * servers are not what the caller asked for, and a tool that nobody
+ * approved should not run because a request went unanswered.
+ *
+ * The option the agent offers is picked by id, so the answer names a real
+ * option rather than a made-up one.
+ */
+export function allowCallerTools({ toolName, options = [] } = {}) {
+  // The caller's tools travel through the MCP server under one name. The
+  // agent calls that one tool with the server and the tool in its
+  // arguments.
+  const isCallerTool = toolName === 'call_mcp_tool';
+
+  if (!isCallerTool) {
+    return { allowed: false, optionId: null };
+  }
+
+  const allow = options.find((option) => /allow|approve|accept|yes/i.test(String(option?.optionId || option?.name || '')));
+  const optionId = allow?.optionId || allow?.name || null;
+
+  return { allowed: Boolean(optionId), optionId };
+}
+
 // The agent processes, one per live conversation.
 //
 // Starting the agent costs a couple of seconds, and an agent loop asks for
@@ -120,6 +155,20 @@ async function runViaAcp({
     setSessionTools(conversationKey, tools || []);
   }
 
+  // The agent asks for permission before it uses a tool, and the CLI's
+  // default is to ask ("request-review"). Nobody is there to answer, so an
+  // unanswered request is a refusal - and a refused tool call comes back as
+  // an answer saying the permission was denied.
+  //
+  // The tools that need no answer are the caller's own: the caller asked
+  // for them, the gateway passes them to the agent, and the caller runs
+  // them. Refusing those would break the tool call for no reason.
+  //
+  // Anything else - the agent's own tools, a tool on another server - is
+  // refused. The gateway is not the one to grant that, and a tool the
+  // caller did not ask for should not run because a request went unanswered.
+  const decide = permissionHandler || allowCallerTools;
+
   // The agent process is the expensive part of a request: starting it costs
   // a couple of seconds. A conversation that is still alive keeps its
   // process, so the second turn of a tool call does not pay for the start.
@@ -136,7 +185,7 @@ async function runViaAcp({
       const created = new AcpSession({
         transport,
         timeoutMs: 600_000,
-        permissionHandler: permissionHandler || null,
+        permissionHandler: decide,
         // The tool itself is executed by the caller, so the session only has
         // to notice the call.
         executor: async () => null

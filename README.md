@@ -271,6 +271,7 @@ novagravity/
 │   │   ├── agy-bridge.mjs           # 解析 agy 的 NDJSON 流
 │   │   ├── agy-swap-client.mjs      # 切换守护进程客户端（账号选择与轮换）
 │   │   ├── agy-cli-settings.mjs     # AI credits 与自动切换开关（改的是 CLI 与守护进程自己的文件）
+│   │   ├── router-key.mjs           # 从 9Router 读活跃 API key（不硬编码）
 │   │   ├── swap-summary.mjs         # 守护进程状态整形（面板展示用）
 │   │   ├── catalog-merge.mjs        # 多账号模型目录合并（付费账号优先）
 │   │   ├── acp-protocol.mjs         # ACP 协议消息构造与解析
@@ -293,7 +294,7 @@ novagravity/
 │       ├── quota-refresh.mjs       # 配额自动刷新调度
 │       └── status.mjs              # 状态输出防泄露过滤器
 ├── scripts/                        # 运维脚本 (故障注入、模型冒烟、回归基线)
-└── tests/                          # 自动化测试套件 (838 项测试全覆盖)
+└── tests/                          # 自动化测试套件 (843 项测试全覆盖)
 ```
 
 ---
@@ -500,7 +501,7 @@ Agent 通路 + 无效凭证 → HTTP 200（凭证不在这条路上）
 
 最后一条是时区 bug：桶按 UTC 日期切，卡片问本地日，两者差一天，所以卡片永远读到空桶。
 
-**838 tests, 838 pass, 0 fail。** `impeccable detect` → `[]`。
+**843 tests, 843 pass, 0 fail。** `impeccable detect` → `[]`。
 
 ### 🎯 模型终于真的是被请求的那个
 
@@ -611,7 +612,7 @@ Playground 的发送按钮此前是个陷阱：勾选框没勾时它照样是实
 npm test
 ```
 
-预期输出：`838 tests, 838 pass, 0 fail`。
+预期输出：`843 tests, 843 pass, 0 fail`。
 
 ### 行为验证（真实模型）
 
