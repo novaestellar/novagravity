@@ -13,6 +13,9 @@ const state = {
   swapStatus: null,
   // The agent session pool: how many conversations keep a live agent.
   agentPool: null,
+  // How a quota runs out: the AI credits, and the daemon's account
+  // switching. Both are files the official tooling owns.
+  quotaPolicy: null,
   charts: { rate: null, usage: null, weekly: null, mix: null, daily: null }
 };
 
@@ -112,6 +115,23 @@ const UI_TEXT = {
     swap_quota: 'Quota left', swap_quota_unknown: 'unknown', swap_paid_accounts: 'paid accounts', swap_trial_accounts: 'trial accounts',
     swap_no_accounts: 'The daemon knows no accounts.', swap_unavailable: 'The swap daemon is not running, so the live quota is unavailable. The accounts above still work.',
     swap_log_title: 'Swap log', swap_log_time: 'When', swap_log_kind: 'Action', swap_no_events: 'No swap has been recorded yet.',
+    quota_policy_title: 'When a quota runs out',
+    quota_policy_note: 'Two ways to handle it. Spending the AI credits keeps the request on the same account, which is the supported way to get more capacity out of one plan. Moving to another account cycles your accounts to expand a usage limit, which the Antigravity terms do not allow, so it is off.',
+    quota_policy_credits: 'Use AI credits when the quota runs out',
+    quota_policy_credits_note: 'The credits are bought on the account itself. The flag only tells the official CLI to spend them once the plan quota is used up.',
+    quota_policy_autoswap: 'Let the daemon switch accounts when the quota runs out',
+    quota_policy_autoswap_note: 'Automatic switching moves to another account to keep working. Off, the request stays on the account and the credits cover the gap.',
+    quota_policy_enabled: 'on', quota_policy_disabled: 'off',
+    quota_policy_save: 'Save', quota_policy_saved: 'Policy saved.',
+    quota_policy_pending: 'The daemon reads its policy at start up. Restart it to apply the change.',
+    quota_policy_file: 'Settings file',
+    account_quota_title: 'Quota per account',
+    account_quota_note: 'Read from the swap daemon, which polls every account. No request is sent to refresh this.',
+    account_quota_refresh: 'Refresh every account',
+    account_quota_refreshed: 'Quota refreshed for every account',
+    account_quota_refresh_failed: 'The refresh was refused',
+    account_quota_window: 'Window', account_quota_remaining: 'Left', account_quota_reset: 'Resets',
+    account_quota_no_pools: 'no quota reported',
     served_by: 'Served by',
     remove: 'Remove', remove_confirm: 'Remove this account from the OpenCode vault? A backup of the vault file is written first.',
     model_catalog: 'Antigravity Model Catalog', model_id: 'model', family: 'family', max_tokens: 'max tokens', output_tokens: 'max output', quota: 'remaining quota', reset: 'reset', note: 'note', disabled_tag: 'unavailable',
@@ -236,6 +256,23 @@ const UI_TEXT = {
     swap_quota: '剩余配额', swap_quota_unknown: '未知', swap_paid_accounts: '付费账号', swap_trial_accounts: '试用账号',
     swap_no_accounts: '守护进程没有登记任何账号。', swap_unavailable: '切换守护进程未运行，因此无法显示实时配额。上面的账号仍然可用。',
     swap_log_title: '切换日志', swap_log_time: '时间', swap_log_kind: '操作', swap_no_events: '还没有记录任何切换。',
+    quota_policy_title: '配额用尽时',
+    quota_policy_note: '有两种处理方式。消耗 AI 额度（credits）会让请求留在同一个账号上，这是靠单个订阅获得更多容量的官方方式。切换到另一个账号属于用多个账号循环扩大用量上限，Antigravity 条款不允许，因此默认关闭。',
+    quota_policy_credits: '配额用尽时使用 AI credits',
+    quota_policy_credits_note: 'credits 需要在账号上单独购买。这个开关只是告诉官方 CLI：套餐配额用完后改用 credits。',
+    quota_policy_autoswap: '配额用尽时让守护进程切换账号',
+    quota_policy_autoswap_note: '自动切换会换到另一个账号继续工作。关闭后请求留在当前账号，缺口由 credits 补上。',
+    quota_policy_enabled: '开启', quota_policy_disabled: '关闭',
+    quota_policy_save: '保存', quota_policy_saved: '策略已保存。',
+    quota_policy_pending: '守护进程在启动时读取策略。重启后生效。',
+    quota_policy_file: '设置文件',
+    account_quota_title: '各账号配额',
+    account_quota_note: '读自负责轮换的守护进程，它会轮询每个账号。刷新这个不会向 Google 发请求。',
+    account_quota_refresh: '刷新全部账号',
+    account_quota_refreshed: '所有账号的配额已刷新',
+    account_quota_refresh_failed: '刷新被拒绝',
+    account_quota_window: '窗口', account_quota_remaining: '剩余', account_quota_reset: '重置',
+    account_quota_no_pools: '没有配额数据',
     served_by: '由哪个账号提供',
     remove: '移除', remove_confirm: '确定从 OpenCode 账户库移除此账号？操作前会先备份账户库文件。',
     model_catalog: 'Antigravity 模型目录', model_id: '模型', family: '系列', max_tokens: '最大令牌', output_tokens: '最大输出', quota: '剩余配额', reset: '重置时间', note: '提示', disabled_tag: '不可用',
@@ -347,7 +384,7 @@ async function getJson(url, options) {
 
 async function loadAll({ silent = false } = {}) {
   if (!silent) state.loading = true;
-  const [status, activity, settings, nineRouter, userAgent, swapStatus, agentPool] = await Promise.all([
+  const [status, activity, settings, nineRouter, userAgent, swapStatus, agentPool, quotaPolicy] = await Promise.all([
     getJson('/api/status').catch((err) => ({ error: err.message })),
     getJson('/api/action/activity').catch(() => ({ entries: [], summary: null })),
     getJson('/api/action/settings').catch(() => null),
@@ -357,7 +394,10 @@ async function loadAll({ silent = false } = {}) {
     // error to hide, so a failure resolves to an unavailable marker.
     getJson('/api/action/swap-status').catch(() => ({ ok: false, available: false })),
     // The agent pool is a counter. Its absence is not a failure.
-    getJson('/api/action/agent-pool').catch(() => null)
+    getJson('/api/action/agent-pool').catch(() => null),
+    // How a quota runs out. The files belong to the official tooling, so
+    // this can be missing without anything being broken.
+    getJson('/api/action/quota-policy').catch(() => null)
   ]);
   state.status = status;
   state.activity = activity;
@@ -366,6 +406,7 @@ async function loadAll({ silent = false } = {}) {
   state.userAgent = userAgent;
   state.swapStatus = swapStatus;
   state.agentPool = agentPool;
+  state.quotaPolicy = quotaPolicy;
   state.verification = await getJson('/api/action/verify-status').catch((err) => ({ error: err.message }));
   state.loading = false;
   updateKpis();
@@ -643,7 +684,7 @@ async function checkAccountStatuses(btn) {
     const result = await getJson('/api/action/check-statuses?force=1', { method: 'POST' });
     const summary = result?.summary || {};
     if (summary.total) {
-      showToast(t('status_check_result')
+      alert(t('status_check_result')
         .replace('{n}', summary.total)
         .replace('{ok}', summary.ok || 0)
         .replace('{verify}', summary.verify || 0)
@@ -1726,8 +1767,191 @@ function renderSwapPanel() {
         <thead><tr><th>${t('swap_log_time')}</th><th>${t('swap_log_kind')}</th><th>${t('email')}</th></tr></thead>
         <tbody>${events || `<tr><td colspan="3" class="muted small">${t('swap_no_events')}</td></tr>`}</tbody>
       </table></div>
+      ${renderQuotaPolicy()}
+      ${renderAccountQuota()}
     </div>
   `;
+}
+
+/**
+ * The quota policy panel.
+ *
+ * Two switches, and the point of the panel is the difference between them:
+ * spending the AI credits stays on one account, switching accounts does
+ * not. The panel says that in words rather than leaving it to be inferred.
+ */
+function renderQuotaPolicy() {
+  const policy = state.quotaPolicy;
+  if (!policy) return '';
+
+  const credits = policy.aiCredits || {};
+  const swap = policy.autoSwap || {};
+  const live = policy.live || {};
+
+  return `
+    <div class="panel" id="quotaPolicyPanel">
+      <h2 class="with-sub"><span>${t('quota_policy_title')}</span></h2>
+      <p class="muted small">${escapeHtml(t('quota_policy_note'))}</p>
+
+      <div class="form-col" style="margin-top:12px; gap:14px;">
+        <label class="check" style="align-items:flex-start;">
+          <input type="checkbox" id="quotaPolicyCredits" ${credits.enabled ? 'checked' : ''}>
+          <span>
+            <b style="color:var(--text);">${escapeHtml(t('quota_policy_credits'))}</b>
+            <span class="muted small" style="display:block;">${escapeHtml(t('quota_policy_credits_note'))}</span>
+          </span>
+        </label>
+
+        <label class="check" style="align-items:flex-start;">
+          <input type="checkbox" id="quotaPolicyAutoSwap" ${swap.enabled ? 'checked' : ''}>
+          <span>
+            <b style="color:var(--text);">${escapeHtml(t('quota_policy_autoswap'))}</b>
+            <span class="muted small" style="display:block;">${escapeHtml(t('quota_policy_autoswap_note'))}</span>
+          </span>
+        </label>
+      </div>
+
+      <div class="panel-actions" style="margin-top:12px;">
+        <button class="btn" id="quotaPolicySave" onclick="saveQuotaPolicy(this)">${t('quota_policy_save')}</button>
+        <span class="muted small">${escapeHtml(t('quota_policy_file'))}: <code>${escapeHtml(credits.path || '')}</code></span>
+      </div>
+      <div class="muted small" style="margin-top:6px;">
+        ${swap.enabled
+          ? `<span class="badge badge-soft">${escapeHtml(t('quota_policy_enabled'))}</span>`
+          : `<span class="badge badge-soft">${escapeHtml(t('quota_policy_disabled'))}</span>`}
+        ${live.autoSwapEnabled === true && !swap.enabled
+          ? `<span class="muted small"> &middot; ${escapeHtml(t('quota_policy_pending'))}</span>`
+          : ''}
+      </div>
+    </div>
+  `;
+}
+
+/**
+ * The quota of every account, as the daemon reports it.
+ *
+ * The daemon polls each account, so this needs no request to Google and no
+ * manual refresh per account. That was the complaint: six accounts, six
+ * refreshes, every time.
+ */
+function renderAccountQuota() {
+  const swap = state.swapStatus;
+  const accounts = (swap?.accounts || []).filter((account) => account?.email);
+  if (!accounts.length) return '';
+
+  const rows = accounts.map((account) => {
+    const pools = Array.isArray(account.pools) ? account.pools : [];
+    if (!pools.length) {
+      return `
+        <tr>
+          <td>${escapeHtml(account.email)}</td>
+          <td colspan="4" class="muted small">${escapeHtml(t('account_quota_no_pools'))}</td>
+        </tr>
+      `;
+    }
+
+    const cells = pools.map((pool) => {
+      const remaining = typeof pool.remaining_pct === 'number' ? pool.remaining_pct : null;
+      const label = pool.label || pool.id || '';
+      const reset = pool.reset_at ? String(pool.reset_at).slice(0, 16).replace('T', ' ') : '';
+      const low = remaining !== null && remaining <= 20;
+      return `
+        <td>
+          <div>${escapeHtml(label)}</div>
+          <div class="${low ? '' : 'muted'} small" ${low ? 'style="color:var(--destructive);"' : ''}>
+            ${escapeHtml(t('account_quota_remaining'))}: ${remaining === null ? '-' : remaining + '%'}
+            ${reset ? ` &middot; ${escapeHtml(t('account_quota_reset'))} ${escapeHtml(reset)}` : ''}
+          </div>
+        </td>
+      `;
+    }).join('');
+
+    return `
+      <tr>
+        <td>${escapeHtml(account.email)}${account.active ? ' <span class="badge badge-soft">Active</span>' : ''}</td>
+        ${cells}
+      </tr>
+    `;
+  }).join('');
+
+  const columns = Math.max(
+    4,
+    ...accounts.map((account) => (Array.isArray(account.pools) ? account.pools.length : 0))
+  );
+
+  return `
+    <div class="panel" id="accountQuotaPanel">
+      <h2 class="with-sub"><span>${t('account_quota_title')}</span></h2>
+      <p class="muted small">${escapeHtml(t('account_quota_note'))}</p>
+      <div class="panel-actions" style="margin-top:10px;">
+        <button class="btn small-btn" id="refreshAllQuotaBtn" onclick="refreshAllAccountQuota(this)">${escapeHtml(t('account_quota_refresh'))}</button>
+      </div>
+      <div class="table-scroll"><table>
+        <thead><tr><th>${t('email')}</th><th colspan="${columns}">${t('account_quota_window')}</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table></div>
+    </div>
+  `;
+}
+
+async function refreshAllAccountQuota(btn) {
+  if (btn) btn.disabled = true;
+
+  const res = await fetch('/api/action/refresh-all-quota', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}'
+  });
+
+  const data = await res.json().catch(() => ({}));
+
+  if (btn) btn.disabled = false;
+
+  if (!res.ok) {
+    alert(`${t('account_quota_refresh_failed')}: ${data.error || `HTTP ${res.status}`}`);
+    return;
+  }
+
+  // The daemon's answer carries the fresh pools, so the table updates from
+  // it rather than from a second read of the daemon.
+  if (state.swapStatus) {
+    const accounts = data.accounts || [];
+    if (accounts.length) {
+      const map = new Map(accounts.map((account) => [account.email, account]));
+      state.swapStatus.accounts = (state.swapStatus.accounts || []).map((account) =>
+        map.get(account.email) ? { ...account, ...map.get(account.email) } : account
+      );
+    }
+  }
+
+  renderContent();
+  alert(t('account_quota_refreshed'));
+}
+
+async function saveQuotaPolicy(btn) {
+  if (btn) btn.disabled = true;
+
+  const credits = document.getElementById('quotaPolicyCredits')?.checked === true;
+  const autoSwap = document.getElementById('quotaPolicyAutoSwap')?.checked === true;
+
+  const res = await fetch('/api/action/quota-policy', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ aiCredits: credits, autoSwap })
+  });
+
+  const data = await res.json().catch(() => ({}));
+
+  if (btn) btn.disabled = false;
+
+  if (!res.ok) {
+    alert(`HTTP ${res.status}`);
+    return;
+  }
+
+  state.quotaPolicy = data;
+  renderContent();
+  alert(t('quota_policy_saved'));
 }
 
 async function refreshSwapStatus(btn) {

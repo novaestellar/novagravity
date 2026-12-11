@@ -56,10 +56,15 @@ import {
 } from '../data/nine-router.mjs';
 import { checkAccountStatuses, summarizeStatusCheck } from '../data/status-checker.mjs';
 import { statusCheckIntervalMs } from '../data/status-scheduler.mjs';
-import { callAgySwap, fetchAccountSnapshot } from '../data/agy-swap-client.mjs';
+import { callAgySwap, fetchAccountSnapshot, refreshAllQuota } from '../data/agy-swap-client.mjs';
 import { summarizeSwapAccounts } from '../data/swap-summary.mjs';
 import { mergeCatalogs } from '../data/catalog-merge.mjs';
 import { describeAgentPool } from '../data/agent-runtime.mjs';
+import {
+  describeQuotaPolicy,
+  setAiCreditsEnabled,
+  setAutoSwapEnabled
+} from '../data/agy-cli-settings.mjs';
 
 const CONFIG_DIR = path.join(os.homedir(), '.config', 'opencode');
 const VAULT_FILE = path.join(CONFIG_DIR, 'antigravity-accounts.json');
@@ -1124,6 +1129,89 @@ export async function handleAction(req, res) {
     // turn of a conversation fast, so its size is worth showing.
     if (url.pathname === '/api/action/agent-pool' && req.method === 'GET') {
       json(res, 200, { ok: true, ...describeAgentPool() });
+      return;
+    }
+
+    // 3c-bis. How a quota runs out.
+    //
+    // Two ways to handle it: spend the AI credits on the account that ran
+    // out, or move to another account. The credits are the supported way,
+    // so the dashboard shows whether they are on and lets the owner turn
+    // them on. Moving to another account is the one the terms do not
+    // allow, so the daemon's automatic switching is reported here too, and
+    // can be turned off.
+    if (url.pathname === '/api/action/quota-policy' && req.method === 'GET') {
+      const policy = await describeQuotaPolicy().catch(() => null);
+
+      // The daemon knows whether it is actually switching right now. The
+      // file says what it will do next time it reads its policy.
+      let live = { autoSwapEnabled: null, supervisorActive: false };
+      try {
+        const snapshot = await fetchAccountSnapshot();
+        const data = snapshot?.data || snapshot || {};
+        live = {
+          autoSwapEnabled: data.auto_swap?.global_agy_enabled === true,
+          supervisorActive: data.auto_swap?.supervisor_active === true
+        };
+      } catch {
+        // The daemon may not be running. The file state is still worth
+        // showing.
+      }
+
+      json(res, 200, { ok: true, ...policy, live });
+      return;
+    }
+
+    if (url.pathname === '/api/action/quota-policy' && req.method === 'POST') {
+      const raw = await readBody(req);
+      const body = JSON.parse(raw || '{}');
+
+      const result = {};
+
+      if (body.aiCredits !== undefined) {
+        result.aiCredits = await setAiCreditsEnabled(Boolean(body.aiCredits));
+      }
+
+      if (body.autoSwap !== undefined) {
+        result.autoSwap = await setAutoSwapEnabled(Boolean(body.autoSwap));
+      }
+
+      // The daemon reads its policy at start up, so a change to the file
+      // lands the next time it starts. Saying so is better than letting
+      // the owner think it took effect immediately.
+      json(res, 200, {
+        ok: true,
+        ...result,
+        note: 'the daemon reads its policy at start up; restart it to apply the change',
+        ...(await describeQuotaPolicy())
+      });
+      return;
+    }
+
+    // 3c-bis. Refresh the quota of every account at once.
+    //
+    // The daemon polls the accounts itself, so this is rarely needed. It
+    // is here for the case where the panel shows numbers that have gone
+    // stale, and it replaces the old way of refreshing one account at a
+    // time. The daemon rate-limits the call, and its answer is passed
+    // through as it is: a refusal with a retry time is more useful than a
+    // generic failure.
+    if (url.pathname === '/api/action/refresh-all-quota' && req.method === 'POST') {
+      const result = await refreshAllQuota().catch((error) => ({
+        ok: false,
+        error: String(error?.message || error).slice(0, 300)
+      }));
+
+      if (result?.ok === false) {
+        json(res, 429, result);
+        return;
+      }
+
+      json(res, 200, {
+        ok: true,
+        generatedAt: result?.generated_at || null,
+        accounts: summarizeSwapAccounts(result).accounts
+      });
       return;
     }
 

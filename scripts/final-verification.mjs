@@ -15,6 +15,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { routerApiKey } from '../src/data/router-key.mjs';
+
 const OUT = path.join(os.tmpdir(), 'opencode', 'final-verification.txt');
 const lines = [];
 const say = (line) => {
@@ -24,7 +26,10 @@ const say = (line) => {
 
 const NOVAGRAVITY = 'http://127.0.0.1:7155';
 const ROUTER = 'http://127.0.0.1:20128';
-const KEY = process.env.NINE_ROUTER_API_KEY || 'sk-novagravity-local';
+// The router's key is read from the router. A hardcoded key goes stale when
+// the owner regenerates it, and a stale key answers 401, which reads like
+// the gateway is broken when it is not.
+const KEY = await routerApiKey();
 
 say('FINAL VERIFICATION - ' + new Date().toISOString());
 say('='.repeat(70));

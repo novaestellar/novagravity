@@ -196,3 +196,19 @@ export async function autoSwap(options = {}) {
 export async function fetchDoctor(options = {}) {
   return callAgySwap({ path: '/v1/doctor', ...options });
 }
+
+/**
+ * Ask the daemon to refresh the quota of every account.
+ *
+ * The daemon polls the accounts itself, so this is normally not needed. It
+ * matters when the panel shows numbers that have gone stale, or right after
+ * an account was added.
+ *
+ * The daemon rate-limits this itself, so a second call right after the
+ * first is refused with 429 and a message saying when to retry. That limit
+ * is the daemon's protection against a loop of refreshes, so it is left
+ * alone.
+ */
+export async function refreshAllQuota(options = {}) {
+  return callAgySwap({ path: '/v1/refresh', method: 'POST', body: { provider: 'agy' }, ...options });
+}

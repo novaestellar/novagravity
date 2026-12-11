@@ -270,6 +270,7 @@ novagravity/
 │   │   ├── agy-runner.mjs           # 调用官方 Antigravity CLI (agy)
 │   │   ├── agy-bridge.mjs           # 解析 agy 的 NDJSON 流
 │   │   ├── agy-swap-client.mjs      # 切换守护进程客户端（账号选择与轮换）
+│   │   ├── agy-cli-settings.mjs     # AI credits 与自动切换开关（改的是 CLI 与守护进程自己的文件）
 │   │   ├── swap-summary.mjs         # 守护进程状态整形（面板展示用）
 │   │   ├── catalog-merge.mjs        # 多账号模型目录合并（付费账号优先）
 │   │   ├── acp-protocol.mjs         # ACP 协议消息构造与解析
@@ -292,7 +293,7 @@ novagravity/
 │       ├── quota-refresh.mjs       # 配额自动刷新调度
 │       └── status.mjs              # 状态输出防泄露过滤器
 ├── scripts/                        # 运维脚本 (故障注入、模型冒烟、回归基线)
-└── tests/                          # 自动化测试套件 (830 项测试全覆盖)
+└── tests/                          # 自动化测试套件 (838 项测试全覆盖)
 ```
 
 ---
@@ -344,6 +345,45 @@ novagravity/
 区分付费与试用的依据是**配额分组数量**，不是 tier 名称：守护进程对两者都报 `Google AI Pro`，但付费账号多带 Claude 与 GPT 的分组（非付费账号只有 2 组，付费账号 3–4 组），被限流待验证的账号则一组都没有。
 
 接口：`GET /api/action/swap-status`。
+
+### 配额用尽时怎么办 (When a Quota Runs Out)
+
+面板上多了一个「配额用尽时」区块，因为它决定了一件容易被忽略的事：**配额耗尽之后，请求去哪里**。
+
+有两种处理方式，只有一种是被官方支持的：
+
+| 方式 | 做法 | 状态 |
+|---|---|---|
+| **消耗 AI credits** | 留在同一个账号，用账号上的 AI credits 继续跑 | ✅ 官方支持 |
+| **切换到另一个账号** | 换账号，把额度拼起来用 | ⚠️ 条款不允许 |
+
+Antigravity 条款第 6 条禁止「pooling or cycling multiple accounts to bypass or expand Antigravity usage limits」。Google 官方论坛的答复说得很直接：即使**手动**切换，也可能被判定为 quota circumvention。所以自动化切换是风险最高的那种。
+
+**AI credits 是官方给的出路。** 它在 CLI 里叫 `useAiCredits`，对应 App 里的 `AI Credit Overages: Always`。credits 在账号上单独购买（`one.google.com/ai/credits`），按 Gemini Enterprise 的消费价计费；套餐配额用完后，CLI 会自动改用 credits，等配额刷新再切回去。
+
+novagravity 只做一件事：把 `userSettings.useAiCredits: true` 写进 **CLI 自己的** 共享配置：
+
+```
+~/.gemini/config/config.json
+```
+
+那是 `agy` 读账号级开关的地方（`userSettings` 块里还有主题、遥测选择、权限授予、sidecar 项目）。写的时候是**合并**，不是覆盖——那里面其它字段一个都不动。凭证不在这个文件里，它在 CLI 的 keychain。
+
+> ⚠️ 注意别写错地方：还有一个 `~/.gemini/antigravity-cli/settings.json`，那是**会话**偏好（配色、权限预设、模型）。credit flag 放那儿**不起作用**——CLI 读了那个文件，没找到 credit flag，就继续用默认值。之前把 flag 写错文件的结果是工具调用开始返回 `Permission denied`，因为该文件的出现改变了 CLI 的权限读取路径。
+
+**自动切换**的开关也在同一个面板上，写的是守护进程的策略文件 `~/.gemini/agy-swap/config.json`。改的是 `auto_swap.enabled` 一个字段，阈值、计数器、其它策略一律不动。守护进程在启动时读策略，所以改完要重启守护进程才生效——面板会提示这一点。
+
+> ⚠️ 注意：自动切换**目前是开着的**（`switch_out_pct: 5`，即剩余额度低于 5% 时切换）。它只影响配额耗尽时的行为，不影响按模型路由——Claude 请求落到有 Claude 配额的账号是 entitlement routing，不是 quota cycling。
+
+**刷新全部账号的配额**：守护进程本来就在轮询每个账号，所以面板上的「各账号配额」表不需要手动刷新。真要强制刷新一次，`POST /api/action/refresh-all-quota` 会让守护进程重新拉一遍全部账号——一次调用覆盖所有账号，不需要一个一个点。守护进程自己有频率限制，连续点会被拒（返回 429 和重试秒数），那是它的自我保护，不要绕。
+
+接口：
+
+| 接口 | 作用 |
+|---|---|
+| `GET /api/action/quota-policy` | 两个开关的当前状态（文件状态 + 守护进程实时状态） |
+| `POST /api/action/quota-policy` | 改开关：`{"aiCredits": true, "autoSwap": false}` |
+| `POST /api/action/refresh-all-quota` | 强制刷新所有账号的配额 |
 
 ---
 
@@ -460,7 +500,7 @@ Agent 通路 + 无效凭证 → HTTP 200（凭证不在这条路上）
 
 最后一条是时区 bug：桶按 UTC 日期切，卡片问本地日，两者差一天，所以卡片永远读到空桶。
 
-**830 tests, 830 pass, 0 fail。** `impeccable detect` → `[]`。
+**838 tests, 838 pass, 0 fail。** `impeccable detect` → `[]`。
 
 ### 🎯 模型终于真的是被请求的那个
 
@@ -571,7 +611,7 @@ Playground 的发送按钮此前是个陷阱：勾选框没勾时它照样是实
 npm test
 ```
 
-预期输出：`830 tests, 830 pass, 0 fail`。
+预期输出：`838 tests, 838 pass, 0 fail`。
 
 ### 行为验证（真实模型）
 
