@@ -185,3 +185,40 @@ test('the_route_answers_the_policy_endpoint', async () => {
   assert.match(source, /\/api\/action\/refresh-all-quota/, 'the refresh endpoint exists');
   assert.match(source, /refreshAllQuota/, 'the refresh goes through the daemon client');
 });
+
+test('the_credit_balance_is_read_through_the_cli', () => {
+  // The daemon knows every account's quota but not the credit balance, and
+  // it has no endpoint for that. The official CLI knows the balance of the
+  // account it is signed in to, and reads it as metadata.
+  const source = fs.readFileSync(
+    path.resolve(import.meta.dirname, '..', 'src', 'data', 'credit-balance.mjs'),
+    'utf8'
+  );
+
+  assert.match(source, /\/credits/, 'the CLI is asked for the balance');
+  assert.match(source, /remaining_credits/, 'the balance is read from the answer');
+  assert.match(source, /'--output-format', 'json'/, 'the answer is read as JSON');
+});
+
+test('the_dashboard_shows_the_credit_balance', () => {
+  const app = fs.readFileSync(
+    path.resolve(import.meta.dirname, '..', 'public', 'assets', 'app.js'),
+    'utf8'
+  );
+
+  assert.match(app, /\/api\/action\/credit-balance/, 'the panel reads the balance');
+  assert.match(app, /quota_policy_balance/, 'the panel labels it');
+  // A balance of zero has to be said in words, not shown as a number: the
+  // switch is on and there is nothing behind it.
+  assert.match(app, /no credits on this account/, 'a zero balance is stated');
+});
+
+test('the_route_answers_the_balance_endpoint', () => {
+  const source = fs.readFileSync(
+    path.resolve(import.meta.dirname, '..', 'src', 'routes', 'actions.mjs'),
+    'utf8'
+  );
+
+  assert.match(source, /\/api\/action\/credit-balance/, 'the balance endpoint exists');
+  assert.match(source, /readCreditBalance/, 'the balance goes through the CLI');
+});

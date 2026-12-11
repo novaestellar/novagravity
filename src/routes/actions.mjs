@@ -57,6 +57,7 @@ import {
 import { checkAccountStatuses, summarizeStatusCheck } from '../data/status-checker.mjs';
 import { statusCheckIntervalMs } from '../data/status-scheduler.mjs';
 import { callAgySwap, fetchAccountSnapshot, refreshAllQuota } from '../data/agy-swap-client.mjs';
+import { readCreditBalance } from '../data/credit-balance.mjs';
 import { summarizeSwapAccounts } from '../data/swap-summary.mjs';
 import { mergeCatalogs } from '../data/catalog-merge.mjs';
 import { describeAgentPool } from '../data/agent-runtime.mjs';
@@ -1185,6 +1186,30 @@ export async function handleAction(req, res) {
         note: 'the daemon reads its policy at start up; restart it to apply the change',
         ...(await describeQuotaPolicy())
       });
+      return;
+    }
+
+    // 3c-bis. The AI credit balance.
+    //
+    // The credits are what cover a plan's quota once it runs out. The
+    // daemon reports the quota of every account but not the credit balance,
+    // and there is no endpoint on it for that. The official CLI knows the
+    // balance of the account it is signed in to, and reads it as metadata,
+    // so nothing is spent asking.
+    if (url.pathname === '/api/action/credit-balance' && req.method === 'GET') {
+      const balance = await readCreditBalance();
+
+      // The balance belongs to the account the CLI is signed in to, which
+      // is the account the daemon has active.
+      let active = null;
+      try {
+        const snapshot = await fetchAccountSnapshot();
+        const data = snapshot?.data || snapshot || {};
+        const provider = (data.providers || []).find((entry) => entry.id === 'agy');
+        active = provider?.active_account || data.active_account || null;
+      } catch {}
+
+      json(res, 200, { ok: true, ...balance, account: active });
       return;
     }
 

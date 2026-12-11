@@ -271,6 +271,7 @@ novagravity/
 │   │   ├── agy-bridge.mjs           # 解析 agy 的 NDJSON 流
 │   │   ├── agy-swap-client.mjs      # 切换守护进程客户端（账号选择与轮换）
 │   │   ├── agy-cli-settings.mjs     # AI credits 与自动切换开关（改的是 CLI 与守护进程自己的文件）
+│   │   ├── credit-balance.mjs       # 读 AI credits 余额（经 CLI 的 /credits，账号级）
 │   │   ├── router-key.mjs           # 从 9Router 读活跃 API key（不硬编码）
 │   │   ├── swap-summary.mjs         # 守护进程状态整形（面板展示用）
 │   │   ├── catalog-merge.mjs        # 多账号模型目录合并（付费账号优先）
@@ -294,7 +295,7 @@ novagravity/
 │       ├── quota-refresh.mjs       # 配额自动刷新调度
 │       └── status.mjs              # 状态输出防泄露过滤器
 ├── scripts/                        # 运维脚本 (故障注入、模型冒烟、回归基线)
-└── tests/                          # 自动化测试套件 (843 项测试全覆盖)
+└── tests/                          # 自动化测试套件 (846 项测试全覆盖)
 ```
 
 ---
@@ -369,6 +370,15 @@ novagravity 只做一件事：把 `userSettings.useAiCredits: true` 写进 **CLI
 ```
 
 那是 `agy` 读账号级开关的地方（`userSettings` 块里还有主题、遥测选择、权限授予、sidecar 项目）。写的时候是**合并**，不是覆盖——那里面其它字段一个都不动。凭证不在这个文件里，它在 CLI 的 keychain。
+
+**开关打开 ≠ 有 credit 可以烧。** credit 是账号上的独立余额，要单独买（`one.google.com/ai/credits`），按 Gemini Enterprise 的消费价计费。查余额用 CLI 自己的命令：
+
+```bash
+agy --print "/credits" --output-format json
+# -> {"remaining_credits": 0, "upgrade_uri": "https://antigravity.google/g1-upgrade"}
+```
+
+`remaining_credits: 0` 说明这个开关现在不会改变任何行为——套餐配额用完后没有东西接手。这不是 novagravity 能买的，它只是个开关。
 
 > ⚠️ 注意别写错地方：还有一个 `~/.gemini/antigravity-cli/settings.json`，那是**会话**偏好（配色、权限预设、模型）。credit flag 放那儿**不起作用**——CLI 读了那个文件，没找到 credit flag，就继续用默认值。之前把 flag 写错文件的结果是工具调用开始返回 `Permission denied`，因为该文件的出现改变了 CLI 的权限读取路径。
 
@@ -501,7 +511,7 @@ Agent 通路 + 无效凭证 → HTTP 200（凭证不在这条路上）
 
 最后一条是时区 bug：桶按 UTC 日期切，卡片问本地日，两者差一天，所以卡片永远读到空桶。
 
-**843 tests, 843 pass, 0 fail。** `impeccable detect` → `[]`。
+**846 tests, 846 pass, 0 fail。** `impeccable detect` → `[]`。
 
 ### 🎯 模型终于真的是被请求的那个
 
@@ -612,7 +622,7 @@ Playground 的发送按钮此前是个陷阱：勾选框没勾时它照样是实
 npm test
 ```
 
-预期输出：`843 tests, 843 pass, 0 fail`。
+预期输出：`846 tests, 846 pass, 0 fail`。
 
 ### 行为验证（真实模型）
 

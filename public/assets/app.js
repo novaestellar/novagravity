@@ -16,6 +16,10 @@ const state = {
   // How a quota runs out: the AI credits, and the daemon's account
   // switching. Both are files the official tooling owns.
   quotaPolicy: null,
+  // The credit balance of the account the CLI is signed in to. It is read
+  // through the CLI, so it is fetched on its own rather than with the
+  // rest: it takes a couple of seconds and the rest does not.
+  creditBalance: null,
   charts: { rate: null, usage: null, weekly: null, mix: null, daily: null }
 };
 
@@ -119,6 +123,10 @@ const UI_TEXT = {
     quota_policy_note: 'Two ways to handle it. Spending the AI credits keeps the request on the same account, which is the supported way to get more capacity out of one plan. Moving to another account cycles your accounts to expand a usage limit, which the Antigravity terms do not allow, so it is off.',
     quota_policy_credits: 'Use AI credits when the quota runs out',
     quota_policy_credits_note: 'The credits are bought on the account itself. The flag only tells the official CLI to spend them once the plan quota is used up.',
+    quota_policy_balance: 'Credit balance',
+    quota_policy_balance_account: 'on',
+    quota_policy_balance_none: 'no credits on this account',
+    quota_policy_balance_error: 'could not be read',
     quota_policy_autoswap: 'Let the daemon switch accounts when the quota runs out',
     quota_policy_autoswap_note: 'Automatic switching moves to another account to keep working. Off, the request stays on the account and the credits cover the gap.',
     quota_policy_enabled: 'on', quota_policy_disabled: 'off',
@@ -260,6 +268,10 @@ const UI_TEXT = {
     quota_policy_note: '有两种处理方式。消耗 AI 额度（credits）会让请求留在同一个账号上，这是靠单个订阅获得更多容量的官方方式。切换到另一个账号属于用多个账号循环扩大用量上限，Antigravity 条款不允许，因此默认关闭。',
     quota_policy_credits: '配额用尽时使用 AI credits',
     quota_policy_credits_note: 'credits 需要在账号上单独购买。这个开关只是告诉官方 CLI：套餐配额用完后改用 credits。',
+    quota_policy_balance: 'credits 余额',
+    quota_policy_balance_account: '所属账号',
+    quota_policy_balance_none: '该账号没有 credits',
+    quota_policy_balance_error: '读取失败',
     quota_policy_autoswap: '配额用尽时让守护进程切换账号',
     quota_policy_autoswap_note: '自动切换会换到另一个账号继续工作。关闭后请求留在当前账号，缺口由 credits 补上。',
     quota_policy_enabled: '开启', quota_policy_disabled: '关闭',
@@ -407,6 +419,7 @@ async function loadAll({ silent = false } = {}) {
   state.swapStatus = swapStatus;
   state.agentPool = agentPool;
   state.quotaPolicy = quotaPolicy;
+  state.creditBalance = await getJson('/api/action/credit-balance').catch(() => null);
   state.verification = await getJson('/api/action/verify-status').catch((err) => ({ error: err.message }));
   state.loading = false;
   updateKpis();
@@ -1823,8 +1836,38 @@ function renderQuotaPolicy() {
           ? `<span class="muted small"> &middot; ${escapeHtml(t('quota_policy_pending'))}</span>`
           : ''}
       </div>
+
+      <div class="muted small" style="margin-top:12px;">
+        <b>${escapeHtml(t('quota_policy_balance'))}:</b>
+        ${balanceText()}
+      </div>
     </div>
   `;
+}
+
+/**
+ * The credit balance, as one line.
+ *
+ * A balance of zero is the state that matters: the switch is on, but
+ * there is nothing behind it, so a plan that runs out still stops. That
+ * deserves to be said plainly rather than shown as a number.
+ */
+function balanceText() {
+  const balance = state.creditBalance;
+
+  if (!balance) return escapeHtml(t('quota_policy_balance_error'));
+
+  if (balance.available === false) {
+    return escapeHtml(`${t('quota_policy_balance_error')}: ${balance.error || ''}`);
+  }
+
+  const remaining = typeof balance.remainingCredits === 'number' ? balance.remainingCredits : null;
+  const account = balance.account ? ` ${t('quota_policy_balance_account')} ${balance.account}` : '';
+
+  if (remaining === null) return escapeHtml(t('quota_policy_balance_error'));
+  if (remaining === 0) return escapeHtml(`${t('quota_policy_balance_none')}${account}`);
+
+  return escapeHtml(`${remaining}${account}`);
 }
 
 /**
