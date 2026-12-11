@@ -292,7 +292,7 @@ novagravity/
 │       ├── quota-refresh.mjs       # 配额自动刷新调度
 │       └── status.mjs              # 状态输出防泄露过滤器
 ├── scripts/                        # 运维脚本 (故障注入、模型冒烟、回归基线)
-└── tests/                          # 自动化测试套件 (829 项测试全覆盖)
+└── tests/                          # 自动化测试套件 (830 项测试全覆盖)
 ```
 
 ---
@@ -460,7 +460,7 @@ Agent 通路 + 无效凭证 → HTTP 200（凭证不在这条路上）
 
 最后一条是时区 bug：桶按 UTC 日期切，卡片问本地日，两者差一天，所以卡片永远读到空桶。
 
-**829 tests, 829 pass, 0 fail。** `impeccable detect` → `[]`。
+**830 tests, 830 pass, 0 fail。** `impeccable detect` → `[]`。
 
 ### 🎯 模型终于真的是被请求的那个
 
@@ -571,7 +571,7 @@ Playground 的发送按钮此前是个陷阱：勾选框没勾时它照样是实
 npm test
 ```
 
-预期输出：`829 tests, 829 pass, 0 fail`。
+预期输出：`830 tests, 830 pass, 0 fail`。
 
 ### 行为验证（真实模型）
 
@@ -604,10 +604,13 @@ npm test
 自检：
 
 ```bash
-node scripts/secret-audit.mjs
+node scripts/secret-audit.mjs      # 当前跟踪的文件
+node scripts/history-sweep.mjs      # 全部提交的完整历史
 ```
 
-它扫两遍——当前跟踪的文件（从磁盘读，即下一个 commit 会带的东西），以及全部提交的完整历史——匹配的是各工具真实签发的凭证格式（Google API key、OAuth refresh token、`ya29.` access token、9Router live key、私钥块、JWT、AWS key），外加个人邮箱地址。不是通用正则，是按各工具实际签发的格式来的。占位符（`ya29.SECRET-TOKEN-VALUE-...` 这类测试桩）会被排除。
+`secret-audit.mjs` 扫当前跟踪的文件（从磁盘读，即下一个 commit 会带的东西）；`history-sweep.mjs` 扫全部 90 个提交的每一个文件。两者匹配的是各工具真实签发的凭证格式（Google API key、OAuth refresh token、`ya29.` access token、9Router live key、私钥块、JWT、AWS key），外加个人邮箱地址。不是通用正则，是按各工具实际签发的格式来的。占位符（`ya29.SECRET-TOKEN-VALUE-...` 这类测试桩）会被排除。
+
+**两者的区别很重要**：邮箱地址和凭证不是一回事。凭证让人能进来，邮箱只是指认一个人。所以 `history-sweep.mjs` 把两者分开计数，并对前者单独断言。
 
 审计发现的、以及处理结果：
 
@@ -618,7 +621,19 @@ node scripts/secret-audit.mjs
 | `scripts/agent-rotation-forced.mjs` 写死了账号邮箱 | 改为从守护进程快照里找试用账号，不再硬编码 |
 | `NOVAGRAVITY_PORT` 被代码读取但没有任何地方认它 | 删掉；端口固定在 `src/data/server-address.mjs` 一处 |
 
-**历史里还剩 4 处**：那个邮箱地址曾出现在 `scripts/agent-rotation-forced.mjs` 和旧的 `models-cache.json` 里。仓库当前是私有的（GitHub API 返回 404），所以暴露面只有你自己。要彻底清掉需要改写历史（`git filter-repo`），那会改掉每个 commit 的 hash 并要 force-push——**这一步等你决定再做**，审计脚本会一直把它报出来。
+**历史里的凭证数量是 0。** 90 个提交、每个文件的每一次匹配，凭证形态一个都没有：
+
+```
+Google API key: 0          Google OAuth refresh token: 0
+Google OAuth access token: 0   OpenAI-style key: 0
+9Router live key: 0        9Router machine id: 0
+private key block: 0       AWS access key: 0
+Slack token: 0             JWT: 0
+```
+
+**历史里还剩 4 处邮箱地址**（同一个账号，出现在 `scripts/agent-rotation-forced.mjs` 和旧的 `models-cache.json` 里）。它们指认账号，但不认证任何人。仓库当前是私有的（GitHub API 返回 404），暴露面只有你自己。
+
+要彻底清掉需要改写历史（`git filter-repo`），那会改掉每个 commit 的 hash 并要 force-push——**这一步等你决定再做**。审计脚本会一直把它报出来。
 
 ---
 

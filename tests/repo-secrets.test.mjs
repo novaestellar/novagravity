@@ -150,3 +150,21 @@ test('the_secret_audit_runs_and_finds_nothing', () => {
   assert.match(output, /PASS\s+no credential shape/, 'the tracked files must carry nothing');
   assert.match(output, /none in the tracked files/, 'the tracked files must carry nothing');
 });
+
+test('the_history_holds_no_credential', () => {
+  // An email address in the history identifies a person. A credential in the
+  // history lets somebody in. Only the second one is a breach, and the
+  // difference is what decides whether the history needs a rewrite.
+  //
+  // So the sweep counts them apart, and this asserts on the half that
+  // matters. The email side is reported by the sweep and left to the owner.
+  const output = execFileSync('node', ['scripts/history-sweep.mjs'], {
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024
+  });
+
+  assert.match(output, /PASS\s+nothing in the history lets anybody in/,
+    'no credential may exist anywhere in the history');
+  assert.match(output, /credentials in the history : 0/,
+    'the credential count in the history must be zero');
+});
