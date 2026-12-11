@@ -123,7 +123,7 @@ test('unmeasured accounts inherit the median so they are still explored', () => 
 });
 
 // A latency sample describes the routing path it was measured on, not the account
-// forever. portableworkerindonesia carried a 29.2s EWMA measured 158h earlier, so
+// forever. one account carried a 29.2s EWMA measured 158h earlier, so
 // it lost every selection, and an account that is never selected is never
 // re-measured: the number could not recover.
 const HOUR_MS = 3_600_000;

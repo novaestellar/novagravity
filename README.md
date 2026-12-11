@@ -276,6 +276,13 @@ novagravity/
 │   │   ├── acp-session.mjs          # ACP 会话（请求配对、工具与权限）
 │   │   ├── acp-transport.mjs        # ACP 进程传输层
 │   │   ├── mcp-tools.mjs            # 函数声明 → MCP 工具定义
+│   │   ├── agent-runtime.mjs        # agent 请求编排（会话、模型、账号）
+│   │   ├── agent-transport.mjs      # agent 通路传输层
+│   │   ├── agent-wire.mjs           # agent 事件 → SSE 帧转换
+│   │   ├── agent-rotation.mjs       # 按模型选择可服务的账号
+│   │   ├── model-aware-rotation.mjs # 从目录读取账号 entitlement
+│   │   ├── session-pool.mjs         # 会话池（每个会话一个 agent 进程）
+│   │   ├── server-address.mjs       # 监听地址与 MCP 回调地址（端口固定）
 │   │   └── json-io.mjs             # 带 BOM 容错的 JSON 读写
 │   └── routes/
 │       ├── actions.mjs             # 账号管理、OAuth、设置与测试接口
@@ -600,7 +607,7 @@ npm test
 node scripts/secret-audit.mjs
 ```
 
-它扫两遍——当前跟踪的文件（从磁盘读，即下一个 commit 会带的东西），以及全部 88 个提交的完整历史——匹配的是各工具真实签发的凭证格式（Google API key、OAuth refresh token、`ya29.` access token、9Router live key、私钥块、JWT、AWS key），外加个人邮箱地址。不是通用正则，是按各工具实际签发的格式来的。占位符（`ya29.SECRET-TOKEN-VALUE-...` 这类测试桩）会被排除。
+它扫两遍——当前跟踪的文件（从磁盘读，即下一个 commit 会带的东西），以及全部提交的完整历史——匹配的是各工具真实签发的凭证格式（Google API key、OAuth refresh token、`ya29.` access token、9Router live key、私钥块、JWT、AWS key），外加个人邮箱地址。不是通用正则，是按各工具实际签发的格式来的。占位符（`ya29.SECRET-TOKEN-VALUE-...` 这类测试桩）会被排除。
 
 审计发现的、以及处理结果：
 

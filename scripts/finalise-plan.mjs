@@ -65,7 +65,7 @@ jalur agent  + token sampah → HTTP 200（token tak ada di jalur ini）
 
 ## Temuan dari audit dashboard (9 Des)
 
-**a. Model yang bisa dilayani Pro tidak terlihat.** Catalog diambil dari akun aktif saja — kebetulan \`babangbebengbobong\` (Trial). Akibatnya \`claude-opus-5-5\` dan \`claude-sonnet-5-5\` berstatus \`disabled\`. Perbaikan: katalog gabungan, akun Pro ditanyakan lebih dulu.
+**a. Model yang bisa dilayani Pro tidak terlihat.** Catalog diambil dari akun aktif saja — kebetulan akun trial yang sedang aktif. Akibatnya \`claude-opus-5-5\` dan \`claude-sonnet-5-5\` berstatus \`disabled\`. Perbaikan: katalog gabungan, akun Pro ditanyakan lebih dulu.
 
 **b. \`disabled\` bukan "tidak bisa dipakai".** Artinya akun itu tidak punya kuota untuk model itu. Karena katalog kini gabungan, model itu enabled dan rotasi otomatis yang memilih akun Pro.
 

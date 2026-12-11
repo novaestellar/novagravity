@@ -38,21 +38,26 @@ test('a_request_is_bucketed_into_the_local_day', () => {
 test('the_day_bucket_matches_the_day_the_dashboard_asks_for', () => {
   // The dashboard asks for the local day with the same three parts, so the
   // bucket it reads has to be the one it wrote.
+  //
+  // The entries are the last 24 hours, not fixed dates: a fixed date covers
+  // today only on the day it was written, and this test has to keep meaning
+  // something on any date it runs.
   const entries = [];
-  for (let hour = 0; hour < 24; hour += 1) {
+  const now = Date.now();
+  for (let hour = 23; hour >= 0; hour -= 1) {
     entries.push({
-      at: `2026-12-09T${String(hour).padStart(2, '0')}:00:00.000Z`,
+      at: new Date(now - hour * 3_600_000).toISOString(),
       kind: 'chat',
       ok: true
     });
   }
 
   const summary = summarizeActivity(entries);
-  const now = new Date();
+  const local = new Date();
   const today = [
-    now.getFullYear(),
-    String(now.getMonth() + 1).padStart(2, '0'),
-    String(now.getDate()).padStart(2, '0')
+    local.getFullYear(),
+    String(local.getMonth() + 1).padStart(2, '0'),
+    String(local.getDate()).padStart(2, '0')
   ].join('-');
 
   const todayRow = summary.byDay.find((row) => row.day === today);
