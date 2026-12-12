@@ -361,15 +361,24 @@ novagravity/
 
 Antigravity 条款第 6 条禁止「pooling or cycling multiple accounts to bypass or expand Antigravity usage limits」。Google 官方论坛的答复说得很直接：即使**手动**切换，也可能被判定为 quota circumvention。所以自动化切换是风险最高的那种。
 
-**AI credits 是官方给的出路。** 它在 CLI 里叫 `useAiCredits`，对应 App 里的 `AI Credit Overages: Always`。credits 在账号上单独购买（`one.google.com/ai/credits`），按 Gemini Enterprise 的消费价计费；套餐配额用完后，CLI 会自动改用 credits，等配额刷新再切回去。
+**AI credits 是官方给的出路。** 它在 CLI 里叫 `useG1Credits`，对应 App 里的 `AI Credit Overages: Always`。credits 在账号上单独购买（`one.google.com/ai/credits`），按 Gemini Enterprise 的消费价计费；套餐配额用完后，CLI 会自动改用 credits，等配额刷新再切回去。
 
-novagravity 只做一件事：把 `userSettings.useAiCredits: true` 写进 **CLI 自己的** 共享配置：
+CLI 从**两个地方**读这个开关，novagravity 两个都写：
+
+| 文件 | Key | 谁写的 |
+|---|---|---|
+| `~/.gemini/antigravity-cli/settings.json` | `useG1Credits` | 文件指名的位置，CLI 直接读 |
+| `~/.gemini/config/config.json` → `userSettings` | `useAiCredits` | 桌面 App 写的，CLI 会继承 |
+
+实测（CLI 自己的 log，每个组合用独立的 `--log-file`）：
 
 ```
-~/.gemini/config/config.json
+shared useAiCredits=true, session absent  -> applyUserSettings: inherited useG1Credits=true from ...\config\config.json
+session useG1Credits=true                  -> GetG1Credits: starting fetch
+neither                                  -> (没有 fetch)
 ```
 
-那是 `agy` 读账号级开关的地方（`userSettings` 块里还有主题、遥测选择、权限授予、sidecar 项目）。写的时候是**合并**，不是覆盖——那里面其它字段一个都不动。凭证不在这个文件里，它在 CLI 的 keychain。
+Session file 是真实来源；shared file 让两边一致，否则下次开 App 又会被覆盖。写的时候都是**合并**，不覆盖——session file 里的配色、权限预设、trusted folders，shared file 里的主题、遥测选择、权限授予、sidecar 项目，一个都不动。凭证不在这些文件里，它在 CLI 的 keychain。
 
 **开关打开 ≠ 有 credit 可以烧。** credit 是账号上的独立余额，要单独买（`one.google.com/ai/credits`），按 Gemini Enterprise 的消费价计费。查余额用 CLI 自己的命令：
 

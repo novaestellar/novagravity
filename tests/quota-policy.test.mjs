@@ -36,7 +36,7 @@ async function loadModule() {
   return import(url.href);
 }
 
-test('the_credit_flag_lands_in_the_shared_config', async () => {
+test('the_credit_flag_lands_in_both_places_the_cli_reads', async () => {
   await withHome(async (home) => {
     const mod = await loadModule();
 
@@ -48,70 +48,82 @@ test('the_credit_flag_lands_in_the_shared_config', async () => {
     assert.equal(result.useAiCredits, true);
     assert.equal(result.changed, true);
 
-    // The flag is in the shared configuration's userSettings, not in the
-    // session settings file. The CLI reads it from there.
-    const written = JSON.parse(fs.readFileSync(result.path, 'utf8'));
-    assert.equal(written.userSettings.useAiCredits, true, 'the flag is what the CLI reads');
-    assert.equal(result.path, path.join(home, 'config', 'config.json'));
+    // The session settings file is what the documentation names, and the
+    // shared file is what the desktop app keeps. The CLI reads the first
+    // and inherits the second, so both are written.
+    const session = JSON.parse(fs.readFileSync(mod.cliSettingsPath(), 'utf8'));
+    assert.equal(session.useG1Credits, true, 'the session file carries the documented key');
+
+    const shared = JSON.parse(fs.readFileSync(mod.sharedConfigPath(), 'utf8'));
+    assert.equal(shared.userSettings.useAiCredits, true, 'the shared file carries the app key');
+
+    assert.equal(mod.cliSettingsPath(), path.join(home, 'antigravity-cli', 'settings.json'));
+    assert.equal(mod.sharedConfigPath(), path.join(home, 'config', 'config.json'));
+
+    const after = await mod.describeQuotaPolicy();
+    assert.equal(after.aiCredits.enabled, true);
+    assert.equal(after.aiCredits.sessionEnabled, true);
+    assert.equal(after.aiCredits.sharedEnabled, true);
   });
 });
 
-test('the_shared_config_is_merged_not_replaced', async () => {
+test('the_session_settings_are_merged_not_replaced', async () => {
   await withHome(async () => {
     const mod = await loadModule();
-    const file = mod.sharedConfigPath();
+    const file = mod.cliSettingsPath();
 
     // The user has their own settings there. Overwriting them would lose
-    // the theme, the telemetry choice, the permission grants and the
-    // sidecar projects.
+    // the colour scheme, the tool permission preset, the trusted folders.
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, JSON.stringify({
-      sidecars: { 'swarm/board': { projectId: 'abc' } },
-      userSettings: {
-        themeMode: 'THEME_MODE_DARK',
-        globalPermissionGrants: { allow: ['execute_url(localhost)'] }
-      }
+      colorScheme: 'tokyo night',
+      toolPermission: 'proceed-in-sandbox',
+      trustedWorkspaces: ['C:/work']
     }, null, 2), 'utf8');
 
     await mod.setAiCreditsEnabled(true);
 
     const written = JSON.parse(fs.readFileSync(file, 'utf8'));
-    assert.equal(written.userSettings.themeMode, 'THEME_MODE_DARK', 'the user setting survives');
-    assert.deepEqual(written.userSettings.globalPermissionGrants, { allow: ['execute_url(localhost)'] });
-    assert.equal(written.sidecars['swarm/board'].projectId, 'abc', 'the sidecars survive');
-    assert.equal(written.userSettings.useAiCredits, true);
+    assert.equal(written.colorScheme, 'tokyo night', 'the user setting survives');
+    assert.equal(written.toolPermission, 'proceed-in-sandbox');
+    assert.deepEqual(written.trustedWorkspaces, ['C:/work']);
+    assert.equal(written.useG1Credits, true);
   });
 });
 
 test('turning_the_credits_off_removes_the_flag_and_nothing_else', async () => {
   await withHome(async () => {
     const mod = await loadModule();
-    const file = mod.sharedConfigPath();
 
     await mod.setAiCreditsEnabled(true);
-    const current = JSON.parse(fs.readFileSync(file, 'utf8'));
-    current.userSettings.themeMode = 'THEME_MODE_LIGHT';
-    fs.writeFileSync(file, JSON.stringify(current, null, 2), 'utf8');
+
+    const session = JSON.parse(fs.readFileSync(mod.cliSettingsPath(), 'utf8'));
+    session.colorScheme = 'dracula';
+    fs.writeFileSync(mod.cliSettingsPath(), JSON.stringify(session, null, 2), 'utf8');
 
     await mod.setAiCreditsEnabled(false);
 
-    const written = JSON.parse(fs.readFileSync(file, 'utf8'));
-    assert.equal(written.userSettings.useAiCredits, false, 'the flag is off');
-    assert.equal(written.userSettings.themeMode, 'THEME_MODE_LIGHT', 'the rest is still there');
+    const written = JSON.parse(fs.readFileSync(mod.cliSettingsPath(), 'utf8'));
+    assert.equal('useG1Credits' in written, false, 'the flag is gone');
+    assert.equal(written.colorScheme, 'dracula', 'the rest is still there');
+
+    const shared = JSON.parse(fs.readFileSync(mod.sharedConfigPath(), 'utf8'));
+    assert.equal(shared.userSettings.useAiCredits, false);
   });
 });
 
 test('a_setting_that_is_already_right_is_not_written_again', async () => {
   await withHome(async () => {
     const mod = await loadModule();
-    const file = mod.sharedConfigPath();
 
     await mod.setAiCreditsEnabled(true);
-    const first = fs.readFileSync(file, 'utf8');
+    const sessionFirst = fs.readFileSync(mod.cliSettingsPath(), 'utf8');
+    const sharedFirst = fs.readFileSync(mod.sharedConfigPath(), 'utf8');
 
     const again = await mod.setAiCreditsEnabled(true);
     assert.equal(again.changed, false, 'nothing changed, so nothing was written');
-    assert.equal(fs.readFileSync(file, 'utf8'), first, 'the file is byte-identical');
+    assert.equal(fs.readFileSync(mod.cliSettingsPath(), 'utf8'), sessionFirst, 'the session file is byte-identical');
+    assert.equal(fs.readFileSync(mod.sharedConfigPath(), 'utf8'), sharedFirst, 'the shared file is byte-identical');
   });
 });
 
@@ -155,7 +167,7 @@ test('neither_file_carries_a_credential', async () => {
     await mod.setAiCreditsEnabled(true);
     await mod.setAutoSwapEnabled(false);
 
-    for (const file of [mod.sharedConfigPath(), mod.swapConfigPath()]) {
+    for (const file of [mod.cliSettingsPath(), mod.sharedConfigPath(), mod.swapConfigPath()]) {
       const text = fs.readFileSync(file, 'utf8');
       assert.equal(/ya29\.|refresh_token|"access_token"|-----BEGIN/.test(text), false,
         `${file} must not carry a credential`);

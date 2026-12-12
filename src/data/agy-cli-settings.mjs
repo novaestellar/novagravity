@@ -31,18 +31,10 @@ import os from 'node:os';
 import path from 'node:path';
 
 /**
- * Where the official CLI keeps its settings.
+ * Where the official CLI keeps its session settings.
  *
- * The CLI reads two files. The shared one is
- * `<gemini home>/config/config.json`, and its `userSettings` block is where
- * the account-level switches live - the AI credit flag among them. The
- * other is `<gemini home>/antigravity-cli/settings.json`, which holds the
- * session preferences.
- *
- * The credit flag lives in the shared file. Writing it to the other one
- * does nothing: the CLI read that file, found no credit flag, and kept
- * the default. A permission test caught it - a tool call started coming
- * back as denied once the settings file existed.
+ * The documentation names this file and the key: `useG1Credits`. The CLI
+ * reads it at start up, and when the file is there the flag comes from it.
  */
 export function cliSettingsPath() {
   const home = process.env.GEMINI_HOME || path.join(os.homedir(), '.gemini');
@@ -50,8 +42,17 @@ export function cliSettingsPath() {
 }
 
 /**
- * The shared configuration file. The AI credit switch is one of its
- * `userSettings`.
+ * The shared configuration file.
+ *
+ * The desktop app writes `useAiCredits` into its `userSettings`, and the
+ * CLI inherits it: the log says "applyUserSettings: inherited
+ * useG1Credits=true from ...config\config.json". So the shared file
+ * reaches the same setting under a different name.
+ *
+ * Both are written. The session file is what the documentation names, and
+ * it wins when it is there. The shared file is what the desktop app
+ * keeps, so leaving it alone would make the two disagree the next time
+ * the app is opened.
  */
 export function sharedConfigPath() {
   const home = process.env.GEMINI_HOME || path.join(os.homedir(), '.gemini');
@@ -95,47 +96,82 @@ export async function readSharedConfig() {
 /**
  * Turn the AI credit overage on or off.
  *
- * The flag is `useAiCredits` in the shared configuration's `userSettings`.
- * It is the CLI's name for the "AI Credit Overages: Always" setting in the
- * Antigravity app.
+ * The flag is `useG1Credits`. The CLI reads it from its session settings
+ * file, and inherits `useAiCredits` from the shared configuration the
+ * desktop app keeps. Both are written, so the setting is the same
+ * whichever file the CLI happens to read.
  *
- * The file is merged, not replaced: it holds the theme, the telemetry
- * choice, the permission grants and the sidecar projects, and none of that
- * is this gateway's to throw away.
+ * Both files are merged, not replaced. The session file holds the colour
+ * scheme, the tool permission preset, the trusted folders and the model
+ * choice; the shared file holds the theme, the telemetry choice, the
+ * permission grants and the sidecar projects. None of that belongs to
+ * this gateway to throw away.
  *
  * The credits have to exist on the account for the flag to do anything.
  * It only tells the CLI to spend them once the plan quota is used up.
  */
 export async function setAiCreditsEnabled(enabled) {
-  const file = sharedConfigPath();
-  const current = await readJsonFile(file);
-  const base = current && typeof current === 'object' ? current : {};
+  const on = enabled === true;
 
-  const userSettings =
-    base.userSettings && typeof base.userSettings === 'object' ? base.userSettings : {};
+  // The session settings, under the name the documentation uses.
+  const sessionFile = cliSettingsPath();
+  const sessionBefore = await readJsonFile(sessionFile);
+  const sessionBase = sessionBefore && typeof sessionBefore === 'object' ? sessionBefore : {};
+
+  // The shared configuration, under the name the desktop app uses.
+  const sharedFile = sharedConfigPath();
+  const sharedBefore = await readJsonFile(sharedFile);
+  const sharedBase = sharedBefore && typeof sharedBefore === 'object' ? sharedBefore : {};
+  const sharedSettings =
+    sharedBase.userSettings && typeof sharedBase.userSettings === 'object'
+      ? sharedBase.userSettings
+      : {};
 
   // Nothing to write when the setting is already what was asked for. The
-  // file belongs to the CLI, and rewriting it for no change would touch a
-  // file the CLI owns for no reason.
-  //
-  // A file that does not exist yet is not "already right": the CLI would
-  // use its defaults, and the flag would not be set in them.
-  if (current !== null && Boolean(userSettings.useAiCredits) === Boolean(enabled)) {
-    return { path: file, useAiCredits: Boolean(enabled), changed: false, config: base };
+  // files belong to the CLI, and rewriting them for no change would touch
+  // files the CLI owns for no reason.
+  const sessionWanted = Boolean(sessionBase.useG1Credits);
+  const sharedWanted = Boolean(sharedSettings.useAiCredits);
+  const sessionHas = sessionBefore !== null;
+  const sharedHas = sharedBefore !== null;
+
+  const sessionSatisfied = sessionHas && sessionWanted === on;
+  const sharedSatisfied = sharedHas && sharedWanted === on;
+  if (sessionSatisfied && sharedSatisfied) {
+    return {
+      path: sharedFile,
+      sessionPath: sessionFile,
+      useAiCredits: on,
+      changed: false,
+      config: sharedBase
+    };
   }
 
-  const next = {
-    ...base,
+  const nextSession = { ...sessionBase };
+  if (on) nextSession.useG1Credits = true;
+  else delete nextSession.useG1Credits;
+
+  const nextShared = {
+    ...sharedBase,
     userSettings: {
-      ...userSettings,
-      useAiCredits: enabled === true
+      ...sharedSettings,
+      useAiCredits: on
     }
   };
 
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  await fs.writeFile(file, JSON.stringify(next, null, 2), 'utf8');
+  await fs.mkdir(path.dirname(sessionFile), { recursive: true });
+  await fs.writeFile(sessionFile, JSON.stringify(nextSession, null, 2), 'utf8');
 
-  return { path: file, useAiCredits: enabled === true, changed: true, config: next };
+  await fs.mkdir(path.dirname(sharedFile), { recursive: true });
+  await fs.writeFile(sharedFile, JSON.stringify(nextShared, null, 2), 'utf8');
+
+  return {
+    path: sharedFile,
+    sessionPath: sessionFile,
+    useAiCredits: on,
+    changed: true,
+    config: nextShared
+  };
 }
 
 /**
@@ -208,19 +244,30 @@ export async function setAutoSwapEnabled(enabled) {
  */
 export async function describeQuotaPolicy() {
   const shared = await readSharedConfig();
+  const session = await readJsonFile(cliSettingsPath());
   const swap = await readSwapConfig();
   const autoSwap = swap.auto_swap && typeof swap.auto_swap === 'object' ? swap.auto_swap : {};
 
+  // The session file is what the documentation names, so it is the one that
+  // counts. The shared file is the fallback the CLI inherits from, and it
+  // is reported too so a disagreement between the two is visible.
+  const sessionFlag = session && typeof session === 'object' ? session.useG1Credits : undefined;
+  const sharedFlag = shared.userSettings.useAiCredits;
+
   return {
     aiCredits: {
-      enabled: shared.userSettings.useAiCredits === true,
+      enabled: sessionFlag === true || (sessionFlag === undefined && sharedFlag === true),
+      sessionEnabled: sessionFlag === true,
+      sharedEnabled: sharedFlag === true,
       supported: true,
-      path: shared.__path,
-      fileExists: shared.__exists,
+      path: cliSettingsPath(),
+      sharedPath: shared.__path,
+      fileExists: session !== null,
+      sharedFileExists: shared.__exists,
       // The setting is per account. The credits themselves are bought on
       // the account, so the flag only does something on an account that
       // has them.
-      where: 'Antigravity CLI shared config (userSettings.useAiCredits)'
+      where: 'Antigravity CLI settings (useG1Credits)'
     },
     autoSwap: {
       enabled: autoSwap.enabled === true,
