@@ -20,6 +20,9 @@ const state = {
   // through the CLI, so it is fetched on its own rather than with the
   // rest: it takes a couple of seconds and the rest does not.
   creditBalance: null,
+  // The balance of every account. Reading them moves the daemon, so they
+  // are only fetched when the owner asks for them.
+  creditBalances: null,
   charts: { rate: null, usage: null, weekly: null, mix: null, daily: null }
 };
 
@@ -127,6 +130,15 @@ const UI_TEXT = {
     quota_policy_balance_account: 'on',
     quota_policy_balance_none: 'no credits on this account',
     quota_policy_balance_error: 'could not be read',
+    quota_policy_balances_title: 'Credit balance per account',
+    quota_policy_balances_note: 'The balance is not in the quota report. It is read from the official CLI, one account at a time, and the account the daemon started on is put back afterwards. The result is kept for fifteen minutes, so the daemon is not moved on every visit.',
+    quota_policy_balances_refresh: 'Read every balance now',
+    quota_policy_balances_reading: 'Reading the balances. The daemon moves to each account in turn, so this takes a moment.',
+    quota_policy_balances_read: 'read',
+    quota_policy_balances_cached: 'cached',
+    quota_policy_balances_restored: 'The daemon is back on',
+    quota_policy_balances_none: 'no credits',
+    quota_policy_balances_failed: 'could not be read',
     quota_policy_autoswap: 'Let the daemon switch accounts when the quota runs out',
     quota_policy_autoswap_note: 'Automatic switching moves to another account to keep working. Off, the request stays on the account and the credits cover the gap.',
     quota_policy_enabled: 'on', quota_policy_disabled: 'off',
@@ -272,6 +284,15 @@ const UI_TEXT = {
     quota_policy_balance_account: '所属账号',
     quota_policy_balance_none: '该账号没有 credits',
     quota_policy_balance_error: '读取失败',
+    quota_policy_balances_title: '各账号 credits 余额',
+    quota_policy_balances_note: '余额不在配额报告里。它由官方 CLI 逐个账号读取，读完后会把守护进程切回原来的账号。结果保留十五分钟，所以不会每次打开面板都切换。',
+    quota_policy_balances_refresh: '立即读取全部余额',
+    quota_policy_balances_reading: '正在读取。守护进程会逐个切换账号，需要一点时间。',
+    quota_policy_balances_read: '刚读取',
+    quota_policy_balances_cached: '缓存',
+    quota_policy_balances_restored: '守护进程已切回',
+    quota_policy_balances_none: '没有 credits',
+    quota_policy_balances_failed: '读取失败',
     quota_policy_autoswap: '配额用尽时让守护进程切换账号',
     quota_policy_autoswap_note: '自动切换会换到另一个账号继续工作。关闭后请求留在当前账号，缺口由 credits 补上。',
     quota_policy_enabled: '开启', quota_policy_disabled: '关闭',
@@ -1842,7 +1863,93 @@ function renderQuotaPolicy() {
         ${balanceText()}
       </div>
     </div>
+    ${renderCreditBalances()}
   `;
+}
+
+/**
+ * The credit balance of every account.
+ *
+ * Reading them moves the daemon, so the button says so and the panel
+ * reports where the daemon was put back. The balances are cached, so the
+ * panel shows what is known without moving anything.
+ */
+function renderCreditBalances() {
+  const balances = state.creditBalances;
+
+  if (!balances) {
+    return `
+      <div class="panel" id="creditBalancesPanel">
+        <h2 class="with-sub"><span>${t('quota_policy_balances_title')}</span></h2>
+        <p class="muted small">${escapeHtml(t('quota_policy_balances_note'))}</p>
+        <div class="panel-actions" style="margin-top:10px;">
+          <button class="btn small-btn" id="creditBalancesBtn" onclick="readAllCreditBalances(this)">${escapeHtml(t('quota_policy_balances_refresh'))}</button>
+        </div>
+      </div>
+    `;
+  }
+
+  const rows = balances.balances.map((entry) => {
+    const remaining = typeof entry.remainingCredits === 'number' ? entry.remainingCredits : null;
+    const value = entry.error
+      ? `<span class="muted small">${escapeHtml(t('quota_policy_balances_failed'))}</span>`
+      : remaining === null
+        ? `<span class="muted small">-</span>`
+        : remaining === 0
+          ? `<span class="muted small">${escapeHtml(t('quota_policy_balances_none'))}</span>`
+          : `<b>${remaining}</b>`;
+    const mark = entry.cached
+      ? `<span class="muted small">${escapeHtml(t('quota_policy_balances_cached'))}</span>`
+      : `<span class="muted small">${escapeHtml(t('quota_policy_balances_read'))}</span>`;
+
+    return `
+      <tr>
+        <td>${escapeHtml(entry.email || '')}</td>
+        <td>${value}</td>
+        <td>${mark}</td>
+      </tr>
+    `;
+  }).join('');
+
+  const restored = balances.restoredTo
+    ? `<div class="muted small" style="margin-top:8px;">${escapeHtml(t('quota_policy_balances_restored'))} <b>${escapeHtml(balances.restoredTo)}</b></div>`
+    : '';
+
+  return `
+    <div class="panel" id="creditBalancesPanel">
+      <h2 class="with-sub"><span>${t('quota_policy_balances_title')}</span></h2>
+      <p class="muted small">${escapeHtml(t('quota_policy_balances_note'))}</p>
+      <div class="panel-actions" style="margin-top:10px;">
+        <button class="btn small-btn" id="creditBalancesBtn" onclick="readAllCreditBalances(this)">${escapeHtml(t('quota_policy_balances_refresh'))}</button>
+      </div>
+      <div class="table-scroll" style="margin-top:10px;"><table>
+        <thead><tr><th>${t('email')}</th><th>${t('quota_policy_balance')}</th><th></th></tr></thead>
+        <tbody>${rows || `<tr><td colspan="3" class="muted small">-</td></tr>`}</tbody>
+      </table></div>
+      ${restored}
+    </div>
+  `;
+}
+
+async function readAllCreditBalances(btn) {
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = t('quota_policy_balances_reading');
+  }
+
+  const res = await fetch('/api/action/credit-balances?force=1', {
+    method: 'GET',
+    headers: { 'Content-Type': 'application/json' }
+  });
+
+  const data = await res.json().catch(() => ({}));
+
+  state.creditBalances = data;
+  renderContent();
+
+  if (res.ok && data.ok === false) {
+    alert(data.error || 'HTTP ' + res.status);
+  }
 }
 
 /**

@@ -58,6 +58,7 @@ import { checkAccountStatuses, summarizeStatusCheck } from '../data/status-check
 import { statusCheckIntervalMs } from '../data/status-scheduler.mjs';
 import { callAgySwap, fetchAccountSnapshot, refreshAllQuota } from '../data/agy-swap-client.mjs';
 import { readCreditBalance } from '../data/credit-balance.mjs';
+import { readAllBalances } from '../data/credit-balances.mjs';
 import { summarizeSwapAccounts } from '../data/swap-summary.mjs';
 import { mergeCatalogs } from '../data/catalog-merge.mjs';
 import { describeAgentPool } from '../data/agent-runtime.mjs';
@@ -1210,6 +1211,31 @@ export async function handleAction(req, res) {
       } catch {}
 
       json(res, 200, { ok: true, ...balance, account: active });
+      return;
+    }
+
+    // 3c-ter. The credit balance of every account.
+    //
+    // The balance is not in the daemon's quota report, and the only place
+    // it appears is the CLI's own command, which answers for the account
+    // the CLI is signed in to. So this moves the daemon to each account in
+    // turn, reads the balance, and puts the original account back.
+    //
+    // That is a change to the machine while it runs, so it is serialized:
+    // two of these at once would each move the daemon under the other and
+    // restore the wrong account. The balances are cached, so the panel
+    // does not move the daemon on every visit.
+    if (url.pathname === '/api/action/credit-balances' && req.method === 'GET') {
+      const url = new URL(req.url, 'http://127.0.0.1');
+      const force = url.searchParams.get('force') === '1';
+
+      const result = await readAllBalances({ force }).catch((error) => ({
+        ok: false,
+        error: String(error?.message || error).slice(0, 300),
+        balances: []
+      }));
+
+      json(res, result.ok === false ? 502 : 200, result);
       return;
     }
 

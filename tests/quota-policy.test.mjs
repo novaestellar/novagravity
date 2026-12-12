@@ -234,3 +234,44 @@ test('the_route_answers_the_balance_endpoint', () => {
   assert.match(source, /\/api\/action\/credit-balance/, 'the balance endpoint exists');
   assert.match(source, /readCreditBalance/, 'the balance goes through the CLI');
 });
+
+test('the_balances_of_every_account_are_read_one_after_the_other', () => {
+  const source = fs.readFileSync(
+    path.resolve(import.meta.dirname, '..', 'src', 'data', 'credit-balances.mjs'),
+    'utf8'
+  );
+
+  // The balance is only in the CLI, and the CLI answers for the account it
+  // is signed in to. So reading them moves the daemon.
+  assert.match(source, /switchAccount\(email\)/, 'the daemon moves to each account');
+  assert.match(source, /switchAccount\(original\)/, 'the account it started on is put back');
+
+  // Two readers at once would each move the daemon under the other.
+  assert.match(source, /function serialize/, 'the reads are serialized');
+
+  // The cache keeps the panel from moving the daemon on every visit.
+  assert.match(source, /novagravity-credit-balances\.json/, 'the balances are cached');
+});
+
+test('the_route_answers_the_balances_endpoint', () => {
+  const source = fs.readFileSync(
+    path.resolve(import.meta.dirname, '..', 'src', 'routes', 'actions.mjs'),
+    'utf8'
+  );
+
+  assert.match(source, /\/api\/action\/credit-balances/, 'the balances endpoint exists');
+  assert.match(source, /readAllBalances/, 'it goes through the reader');
+});
+
+test('the_dashboard_shows_the_balance_of_every_account', () => {
+  const app = fs.readFileSync(
+    path.resolve(import.meta.dirname, '..', 'public', 'assets', 'app.js'),
+    'utf8'
+  );
+
+  assert.match(app, /\/api\/action\/credit-balances/, 'the panel reads them');
+  assert.match(app, /renderCreditBalances/, 'the panel renders them');
+  assert.match(app, /readAllCreditBalances/, 'the panel can ask for a fresh read');
+  // A zero balance is said in words, not shown as a number.
+  assert.match(app, /quota_policy_balances_none/, 'a zero balance is stated');
+});
