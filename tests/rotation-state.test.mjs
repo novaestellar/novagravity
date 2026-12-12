@@ -65,3 +65,30 @@ test('the_dashboard_shows_who_is_serving', () => {
   // A move that is already due has to be said in words, not as a number.
   assert.match(app, /rotation_due/, 'a due move is stated');
 });
+
+test('a_due_move_is_said_out_loud', () => {
+  const notice = fs.readFileSync(
+    path.resolve(import.meta.dirname, '..', 'src', 'data', 'rotation-notice.mjs'),
+    'utf8'
+  );
+
+  assert.match(notice, /pollRotationState/, 'the state is polled');
+  assert.match(notice, /switchedTo/, 'a move is told apart from a state');
+  assert.match(notice, /previous\?\.active\?\.email/, 'the move is worked out by comparison');
+});
+
+test('the_banner_is_at_the_top_and_the_page_polls_for_it', () => {
+  const app = fs.readFileSync(
+    path.resolve(import.meta.dirname, '..', 'public', 'assets', 'app.js'),
+    'utf8'
+  );
+
+  assert.match(app, /function rotationBanner/, 'the banner exists');
+  assert.match(app, /rotationBanner\(\)/, 'it is placed on the page');
+  // The banner is a warning, so it wears the warning colours.
+  assert.match(app, /verify-panel/, 'the banner uses the warning panel');
+  assert.match(app, /badge-warn/, 'the banner uses the warning badge');
+  // It is polled, so a move that happens while nobody looks is still seen.
+  assert.match(app, /\/api\/action\/rotation-notice/, 'the page polls the notice');
+  assert.match(app, /60000\)/, 'the poll is on a timer');
+});

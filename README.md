@@ -274,6 +274,7 @@ novagravity/
 │   │   ├── credit-balance.mjs       # 读 AI credits 余额（经 CLI 的 /credits，账号级）
 │   │   ├── credit-balances.mjs      # 读全部账号的 credits 余额（逐个切换再切回，带缓存）
 │   │   ├── rotation-state.mjs       # 当前服务账号 + 接替者（按守护进程自己的规则算）
+│   │   ├── rotation-notice.mjs      # 轮询切换状态，把「该切了」说出来
 │   │   ├── router-key.mjs           # 从 9Router 读活跃 API key（不硬编码）
 │   │   ├── swap-summary.mjs         # 守护进程状态整形（面板展示用）
 │   │   ├── catalog-merge.mjs        # 多账号模型目录合并（付费账号优先）
@@ -297,7 +298,7 @@ novagravity/
 │       ├── quota-refresh.mjs       # 配额自动刷新调度
 │       └── status.mjs              # 状态输出防泄露过滤器
 ├── scripts/                        # 运维脚本 (故障注入、模型冒烟、回归基线)
-└── tests/                          # 自动化测试套件 (854 项测试全覆盖)
+└── tests/                          # 自动化测试套件 (856 项测试全覆盖)
 ```
 
 ---
@@ -425,6 +426,16 @@ The daemon moves at: 5% · left before the move: 55.8%
 接替者排在候选第一位，因为它是另一个同组（Claude/GPT）账号——trial 账号没有 Claude/GPT 配额，接不了这活。
 
 > 配额组是从 pool id 认出来的：`3p-*` = Claude/GPT，`gemini-*` = Gemini。
+
+**该切换时会说一声。** 上面那个区块在页面下方，折叠线以下就看不见了——而配额见底这种事不是让人盯着页面等的。所以页面每 60 秒查一次状态，**该切换时页面顶部会出现警告条**，写清楚现在是谁在服务、接下来是谁：
+
+| 状态 | 显示 |
+|---|---|
+| 还不用切 | 不显示任何东西 |
+| 已到切换线 | 顶部警告条「该切换了」，写着当前服务账号和接替者 |
+| 刚刚切过 | 顶部提示「账号换了」，写着切到了谁 |
+
+轮询只打一个只读端点（`/api/action/rotation-notice`），一个数字。「刚刚切过」只报一次——下次查询时状态已经稳了，提示就消失了。
 
 > ⚠️ 注意别写错地方：还有一个 `~/.gemini/antigravity-cli/settings.json`，那是**会话**偏好（配色、权限预设、模型）。credit flag 放那儿**不起作用**——CLI 读了那个文件，没找到 credit flag，就继续用默认值。之前把 flag 写错文件的结果是工具调用开始返回 `Permission denied`，因为该文件的出现改变了 CLI 的权限读取路径。
 
@@ -557,7 +568,7 @@ Agent 通路 + 无效凭证 → HTTP 200（凭证不在这条路上）
 
 最后一条是时区 bug：桶按 UTC 日期切，卡片问本地日，两者差一天，所以卡片永远读到空桶。
 
-**854 tests, 854 pass, 0 fail。** `impeccable detect` → `[]`。
+**856 tests, 856 pass, 0 fail。** `impeccable detect` → `[]`。
 
 ### 🎯 模型终于真的是被请求的那个
 
@@ -668,7 +679,7 @@ Playground 的发送按钮此前是个陷阱：勾选框没勾时它照样是实
 npm test
 ```
 
-预期输出：`854 tests, 854 pass, 0 fail`。
+预期输出：`856 tests, 856 pass, 0 fail`。
 
 ### 行为验证（真实模型）
 

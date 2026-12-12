@@ -26,6 +26,9 @@ const state = {
   // Who is serving now, and who takes over. Read from the daemon, so it
   // is fetched with the rest.
   rotationState: null,
+  // Whether the daemon is due to move, and whether it just moved. This is
+  // polled, so it can say so without the page being looked at.
+  rotationNotice: null,
   charts: { rate: null, usage: null, weekly: null, mix: null, daily: null }
 };
 
@@ -155,6 +158,13 @@ const UI_TEXT = {
     rotation_off: 'Automatic switching is off.',
     rotation_recent: 'Recent moves',
     quota_policy_remaining: 'remaining',
+    rotation_notice_due_title: 'A switch is due',
+    rotation_notice_due_body: 'The account that is serving is below the line where the daemon moves, so it should move on the next turn.',
+    rotation_notice_moved_title: 'The account changed',
+    rotation_notice_moved_body: 'The daemon moved to another account.',
+    rotation_notice_active: 'Serving',
+    rotation_notice_standby: 'Next',
+    rotation_notice_checking: 'Checking',
     quota_policy_autoswap: 'Let the daemon switch accounts when the quota runs out',
     quota_policy_autoswap_note: 'Automatic switching moves to another account to keep working. Off, the request stays on the account and the credits cover the gap.',
     quota_policy_enabled: 'on', quota_policy_disabled: 'off',
@@ -322,6 +332,13 @@ const UI_TEXT = {
     rotation_off: '自动切换已关闭。',
     rotation_recent: '最近的切换',
     quota_policy_remaining: '剩余',
+    rotation_notice_due_title: '该切换了',
+    rotation_notice_due_body: '当前服务的账号已经低于守护进程的切换线，下个回合就该切走。',
+    rotation_notice_moved_title: '账号换了',
+    rotation_notice_moved_body: '守护进程切到了另一个账号。',
+    rotation_notice_active: '当前服务',
+    rotation_notice_standby: '接替',
+    rotation_notice_checking: '检查中',
     quota_policy_autoswap: '配额用尽时让守护进程切换账号',
     quota_policy_autoswap_note: '自动切换会换到另一个账号继续工作。关闭后请求留在当前账号，缺口由 credits 补上。',
     quota_policy_enabled: '开启', quota_policy_disabled: '关闭',
@@ -471,6 +488,7 @@ async function loadAll({ silent = false } = {}) {
   state.quotaPolicy = quotaPolicy;
   state.creditBalance = await getJson('/api/action/credit-balance').catch(() => null);
   state.rotationState = await getJson('/api/action/rotation-state').catch(() => null);
+  state.rotationNotice = await getJson('/api/action/rotation-notice').catch(() => null);
   state.verification = await getJson('/api/action/verify-status').catch((err) => ({ error: err.message }));
   state.loading = false;
   updateKpis();
@@ -544,6 +562,26 @@ setInterval(() => {
     el.className = `badge ${st.stale ? 'badge-warn' : 'badge-soft'}`;
   });
 }, 15000);
+
+// The rotation notice.
+//
+// The daemon moves on its own, and a move that happens while nobody is
+// looking is a move nobody knows about. So the state is checked on a
+// timer, and the banner says so at the top of the page.
+//
+// A move is reported once. After that the notice goes back to saying only
+// what is true now.
+setInterval(async () => {
+  const notice = await getJson('/api/action/rotation-notice').catch(() => null);
+  if (!notice) return;
+
+  const before = state.rotationNotice;
+  const changed = before?.active !== notice.active || before?.switchDue !== notice.switchDue;
+
+  state.rotationNotice = notice;
+
+  if (notice.switchedTo || changed) renderContent();
+}, 60000);
 
 /* ----------------------------- UI Actions ----------------------------- */
 
@@ -1530,6 +1568,47 @@ function requestBanner() {
   return '';
 }
 
+/**
+ * The banner that says out loud that the daemon is about to move.
+ *
+ * The rotation panel shows the distance to the switch line, but a block
+ * below the fold is not a warning. This is at the top, in the warning
+ * colours, and it names the account that is serving and the one that
+ * takes over.
+ *
+ * A move that already happened is news rather than a warning, so it is
+ * shown once and then it is gone.
+ */
+function rotationBanner() {
+  const notice = state.rotationNotice;
+  if (!notice || notice.ok === false) return '';
+
+  if (notice.switchedTo) {
+    return `
+      <div class="panel verify-panel">
+        <h2>${escapeHtml(t('rotation_notice_moved_title'))}</h2>
+        <p class="muted small" style="margin-bottom:10px;">${escapeHtml(t('rotation_notice_moved_body'))}</p>
+        <span class="badge badge-warn">${escapeHtml(notice.switchedTo)}</span>
+      </div>
+    `;
+  }
+
+  if (notice.switchDue !== true) return '';
+
+  const standby = notice.standby ? ` · ${escapeHtml(t('rotation_notice_standby'))}: ${escapeHtml(notice.standby)}` : '';
+
+  return `
+    <div class="panel verify-panel">
+      <h2>${escapeHtml(t('rotation_notice_due_title'))}</h2>
+      <p class="muted small" style="margin-bottom:10px;">${escapeHtml(t('rotation_notice_due_body'))}</p>
+      <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+        <span class="badge badge-warn">${escapeHtml(t('rotation_notice_active'))}: ${escapeHtml(notice.active || '-')}</span>
+        ${standby ? `<span class="badge badge-soft">${standby}</span>` : ''}
+      </div>
+    </div>
+  `;
+}
+
 function noticeBanner() {
   const notices = state.status?.notices || [];
   if (!notices.length) return '';
@@ -1680,6 +1759,7 @@ function renderOverview() {
     ? `${t('rate_generated_at')} ${new Date(state.status.generatedAt).toLocaleString()}`
     : t('quota_never');
   return `
+    ${rotationBanner()}
     ${requestBanner()}
     ${noticeBanner()}
     <div class="overview-charts-grid">      <section class="panel overview-chart-card">
@@ -2229,6 +2309,7 @@ async function refreshSwapStatus(btn) {
 
 function renderAccounts() {
   return `
+    ${rotationBanner()}
     ${requestBanner()}
     <div class="panel">
       <h2 class="with-sub">

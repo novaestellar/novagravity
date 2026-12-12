@@ -60,6 +60,7 @@ import { callAgySwap, fetchAccountSnapshot, refreshAllQuota } from '../data/agy-
 import { readCreditBalance } from '../data/credit-balance.mjs';
 import { readAllBalances } from '../data/credit-balances.mjs';
 import { describeRotation } from '../data/rotation-state.mjs';
+import { pollRotationState, rotationNotice } from '../data/rotation-notice.mjs';
 import { summarizeSwapAccounts } from '../data/swap-summary.mjs';
 import { mergeCatalogs } from '../data/catalog-merge.mjs';
 import { describeAgentPool } from '../data/agent-runtime.mjs';
@@ -1229,6 +1230,19 @@ export async function handleAction(req, res) {
       }));
 
       json(res, state.ok === false ? 502 : 200, state);
+      return;
+    }
+
+    // 3c-quater-bis. The rotation notice.
+    //
+    // The panel shows the distance to the switch line, but that is only
+    // useful if it is looked at. This is polled, and it says out loud when
+    // the daemon is due to move, so the owner does not have to watch a page
+    // for it. It is one read-only endpoint and one number.
+    if (url.pathname === '/api/action/rotation-notice' && req.method === 'GET') {
+      const notice = await pollRotationState().catch(() => null);
+
+      json(res, 200, { ok: true, ...(notice || {}) });
       return;
     }
 
