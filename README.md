@@ -272,6 +272,8 @@ novagravity/
 │   │   ├── agy-swap-client.mjs      # 切换守护进程客户端（账号选择与轮换）
 │   │   ├── agy-cli-settings.mjs     # AI credits 与自动切换开关（改的是 CLI 与守护进程自己的文件）
 │   │   ├── credit-balance.mjs       # 读 AI credits 余额（经 CLI 的 /credits，账号级）
+│   │   ├── credit-balances.mjs      # 读全部账号的 credits 余额（逐个切换再切回，带缓存）
+│   │   ├── rotation-state.mjs       # 当前服务账号 + 接替者（按守护进程自己的规则算）
 │   │   ├── router-key.mjs           # 从 9Router 读活跃 API key（不硬编码）
 │   │   ├── swap-summary.mjs         # 守护进程状态整形（面板展示用）
 │   │   ├── catalog-merge.mjs        # 多账号模型目录合并（付费账号优先）
@@ -295,7 +297,7 @@ novagravity/
 │       ├── quota-refresh.mjs       # 配额自动刷新调度
 │       └── status.mjs              # 状态输出防泄露过滤器
 ├── scripts/                        # 运维脚本 (故障注入、模型冒烟、回归基线)
-└── tests/                          # 自动化测试套件 (846 项测试全覆盖)
+└── tests/                          # 自动化测试套件 (854 项测试全覆盖)
 ```
 
 ---
@@ -401,6 +403,28 @@ agy --print "/credits" --output-format json
 读取是序列化的，结果快取 15 分钟（`~/.gemini/agy-swap/novagravity-credit-balances.json`），所以面板不会每次打开都切守护进程。按钮上的说明也写了这件事。
 
 实测：6 个账号读完，守护进程回到 `portableworkerindonesia`（原本那个），第二次呼叫 77ms（走快取）。
+
+**谁在服务、谁接替。** 守护进程自己会在账号之间切换，以前只有读日志才知道。面板上多了一个区块，说三件事：
+
+| | |
+|---|---|
+| **当前服务** | 正在服务的账号、配额组、剩余多少 |
+| **接替者** | 配额耗尽后会切到哪个账号 |
+| **切换线** | 守护进程在剩余多少时切换，现在离那条线还有多远 |
+
+接替者是**按守护进程自己的规则算出来的**，不是猜的：规则从它的策略文件读（`switch_out_pct: 5` = 低于 5% 切出，`switch_in_pct: 25` = 候选要有 25% 以上，`tier_policy: same-tier-first` = 优先同组）。所以面板说的接替者，就是守护进程会选的那个。
+
+实测：
+
+```
+Serving now: the-paid-account-1@example.test · Claude/GPT · 60.8%
+Takes over at: the-paid-account-2@example.test Claude/GPT · 48.8%
+The daemon moves at: 5% · left before the move: 55.8%
+```
+
+接替者排在候选第一位，因为它是另一个同组（Claude/GPT）账号——trial 账号没有 Claude/GPT 配额，接不了这活。
+
+> 配额组是从 pool id 认出来的：`3p-*` = Claude/GPT，`gemini-*` = Gemini。
 
 > ⚠️ 注意别写错地方：还有一个 `~/.gemini/antigravity-cli/settings.json`，那是**会话**偏好（配色、权限预设、模型）。credit flag 放那儿**不起作用**——CLI 读了那个文件，没找到 credit flag，就继续用默认值。之前把 flag 写错文件的结果是工具调用开始返回 `Permission denied`，因为该文件的出现改变了 CLI 的权限读取路径。
 
@@ -533,7 +557,7 @@ Agent 通路 + 无效凭证 → HTTP 200（凭证不在这条路上）
 
 最后一条是时区 bug：桶按 UTC 日期切，卡片问本地日，两者差一天，所以卡片永远读到空桶。
 
-**846 tests, 846 pass, 0 fail。** `impeccable detect` → `[]`。
+**854 tests, 854 pass, 0 fail。** `impeccable detect` → `[]`。
 
 ### 🎯 模型终于真的是被请求的那个
 
@@ -644,7 +668,7 @@ Playground 的发送按钮此前是个陷阱：勾选框没勾时它照样是实
 npm test
 ```
 
-预期输出：`846 tests, 846 pass, 0 fail`。
+预期输出：`854 tests, 854 pass, 0 fail`。
 
 ### 行为验证（真实模型）
 

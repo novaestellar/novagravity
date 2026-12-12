@@ -59,6 +59,7 @@ import { statusCheckIntervalMs } from '../data/status-scheduler.mjs';
 import { callAgySwap, fetchAccountSnapshot, refreshAllQuota } from '../data/agy-swap-client.mjs';
 import { readCreditBalance } from '../data/credit-balance.mjs';
 import { readAllBalances } from '../data/credit-balances.mjs';
+import { describeRotation } from '../data/rotation-state.mjs';
 import { summarizeSwapAccounts } from '../data/swap-summary.mjs';
 import { mergeCatalogs } from '../data/catalog-merge.mjs';
 import { describeAgentPool } from '../data/agent-runtime.mjs';
@@ -1211,6 +1212,23 @@ export async function handleAction(req, res) {
       } catch {}
 
       json(res, 200, { ok: true, ...balance, account: active });
+      return;
+    }
+
+    // 3c-quater. Who is serving, and who takes over.
+    //
+    // The daemon moves between accounts on its own. This says which account
+    // is serving, how far it is from the line where the daemon moves, and
+    // which account it would move to. The rule is the daemon's own, read
+    // from its policy file, so the standby is the account it would pick
+    // rather than a guess.
+    if (url.pathname === '/api/action/rotation-state' && req.method === 'GET') {
+      const state = await describeRotation().catch((error) => ({
+        ok: false,
+        error: String(error?.message || error).slice(0, 300)
+      }));
+
+      json(res, state.ok === false ? 502 : 200, state);
       return;
     }
 

@@ -23,6 +23,9 @@ const state = {
   // The balance of every account. Reading them moves the daemon, so they
   // are only fetched when the owner asks for them.
   creditBalances: null,
+  // Who is serving now, and who takes over. Read from the daemon, so it
+  // is fetched with the rest.
+  rotationState: null,
   charts: { rate: null, usage: null, weekly: null, mix: null, daily: null }
 };
 
@@ -139,6 +142,19 @@ const UI_TEXT = {
     quota_policy_balances_restored: 'The daemon is back on',
     quota_policy_balances_none: 'no credits',
     quota_policy_balances_failed: 'could not be read',
+    rotation_title: 'Who is serving now',
+    rotation_note: 'The daemon moves between accounts on its own. This shows the account that is serving, how far it is from the line where the daemon moves, and which account it would move to.',
+    rotation_serving: 'Serving now',
+    rotation_standby: 'Takes over at',
+    rotation_none: 'no account qualifies',
+    rotation_switch_at: 'The daemon moves at',
+    rotation_gap: 'left before the move',
+    rotation_due: 'the move is due now',
+    rotation_due_none: 'no move is due',
+    rotation_candidates: 'In the order the daemon considers them',
+    rotation_off: 'Automatic switching is off.',
+    rotation_recent: 'Recent moves',
+    quota_policy_remaining: 'remaining',
     quota_policy_autoswap: 'Let the daemon switch accounts when the quota runs out',
     quota_policy_autoswap_note: 'Automatic switching moves to another account to keep working. Off, the request stays on the account and the credits cover the gap.',
     quota_policy_enabled: 'on', quota_policy_disabled: 'off',
@@ -293,6 +309,19 @@ const UI_TEXT = {
     quota_policy_balances_restored: '守护进程已切回',
     quota_policy_balances_none: '没有 credits',
     quota_policy_balances_failed: '读取失败',
+    rotation_title: '当前由谁服务',
+    rotation_note: '守护进程自己会在账号之间切换。这里显示正在服务的账号、距离切换线还有多远，以及会切到哪个账号。',
+    rotation_serving: '当前服务',
+    rotation_standby: '接替者',
+    rotation_none: '没有账号符合条件',
+    rotation_switch_at: '切换线',
+    rotation_gap: '距离切换还剩',
+    rotation_due: '现在就应该切换',
+    rotation_due_none: '暂时不需要切换',
+    rotation_candidates: '守护进程的考虑顺序',
+    rotation_off: '自动切换已关闭。',
+    rotation_recent: '最近的切换',
+    quota_policy_remaining: '剩余',
     quota_policy_autoswap: '配额用尽时让守护进程切换账号',
     quota_policy_autoswap_note: '自动切换会换到另一个账号继续工作。关闭后请求留在当前账号，缺口由 credits 补上。',
     quota_policy_enabled: '开启', quota_policy_disabled: '关闭',
@@ -441,6 +470,7 @@ async function loadAll({ silent = false } = {}) {
   state.agentPool = agentPool;
   state.quotaPolicy = quotaPolicy;
   state.creditBalance = await getJson('/api/action/credit-balance').catch(() => null);
+  state.rotationState = await getJson('/api/action/rotation-state').catch(() => null);
   state.verification = await getJson('/api/action/verify-status').catch((err) => ({ error: err.message }));
   state.loading = false;
   updateKpis();
@@ -1864,6 +1894,92 @@ function renderQuotaPolicy() {
       </div>
     </div>
     ${renderCreditBalances()}
+    ${renderRotation()}
+  `;
+}
+
+/**
+ * Who is serving now, and who takes over.
+ *
+ * The point of this panel is that the switching is visible without reading
+ * a log: which account serves, how far it is from the line where the
+ * daemon moves, and which account it would move to. The standby is worked
+ * out from the daemon's own rule, so it is the account the daemon would
+ * pick rather than a guess.
+ */
+function renderRotation() {
+  const rotation = state.rotationState;
+  if (!rotation) return '';
+
+  if (rotation.ok === false) {
+    return `
+      <div class="panel" id="rotationPanel">
+        <h2 class="with-sub"><span>${t('rotation_title')}</span></h2>
+        <p class="muted small">${escapeHtml(rotation.error || t('swap_unavailable'))}</p>
+      </div>
+    `;
+  }
+
+  const active = rotation.active;
+  const standby = rotation.standby;
+  const policy = rotation.policy || {};
+
+  if (!policy.enabled) {
+    return `
+      <div class="panel" id="rotationPanel">
+        <h2 class="with-sub"><span>${t('rotation_title')}</span></h2>
+        <p class="muted small">${escapeHtml(t('rotation_off'))}</p>
+      </div>
+    `;
+  }
+
+  const switchLine = `${rotation.switchAtPct}%`;
+  const due = rotation.switchDue === true;
+
+  const gapText = due
+    ? `<span style="color:var(--destructive);">${escapeHtml(t('rotation_due'))}</span>`
+    : `${escapeHtml(t('rotation_gap'))}: <b>${rotation.gapToSwitchPct}%</b>`;
+
+  const candidateRows = (rotation.candidates || []).map((candidate) => `
+    <tr>
+      <td>${escapeHtml(candidate.email || '')}</td>
+      <td>${escapeHtml(candidate.group || '')}</td>
+      <td>${candidate.remainingPct === null ? '-' : candidate.remainingPct + '%'}</td>
+    </tr>
+  `).join('');
+
+  return `
+    <div class="panel" id="rotationPanel">
+      <h2 class="with-sub"><span>${t('rotation_title')}</span></h2>
+      <p class="muted small">${escapeHtml(t('rotation_note'))}</p>
+
+      <div class="form-col" style="margin-top:12px; gap:8px;">
+        <div>
+          <span class="muted small">${escapeHtml(t('rotation_serving'))}:</span>
+          <b>${escapeHtml(active?.email || '-')}</b>
+          ${active?.group ? `<span class="muted small"> &middot; ${escapeHtml(active.group)} &middot; ${active.remainingPct}%</span>` : ''}
+        </div>
+        <div>
+          <span class="muted small">${escapeHtml(t('rotation_standby'))}:</span>
+          ${standby
+            ? `<b>${escapeHtml(standby.email)}</b> <span class="muted small">${escapeHtml(standby.group)} &middot; ${standby.remainingPct}%</span>`
+            : `<span class="muted small">${escapeHtml(t('rotation_none'))}</span>`}
+        </div>
+        <div>
+          <span class="muted small">${escapeHtml(t('rotation_switch_at'))}:</span>
+          <b>${escapeHtml(switchLine)}</b>
+          <span class="muted small"> &middot; ${gapText}</span>
+        </div>
+      </div>
+
+      ${candidateRows ? `
+        <div class="muted small" style="margin-top:14px;">${escapeHtml(t('rotation_candidates'))}</div>
+        <div class="table-scroll" style="margin-top:6px;"><table>
+          <thead><tr><th>${t('email')}</th><th>${t('quota_policy_balance')}</th><th>${t('quota_policy_remaining')}</th></tr></thead>
+          <tbody>${candidateRows}</tbody>
+        </table></div>
+      ` : ''}
+    </div>
   `;
 }
 
