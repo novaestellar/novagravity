@@ -213,7 +213,30 @@ async function runViaAcp({
       try { onSent(); } catch { /* the send already happened */ }
     }
 
-    const result = await session.prompt(prompt, { onText });
+    const result = await session.prompt(prompt, { onText, signal });
+
+    // A quota refusal is the CLI saying "this account cannot serve". It is
+    // reported as a failure, so the route moves to another account and
+    // tries again instead of returning the refusal as the answer.
+    if (result.refused) {
+      // The session was started under the account that refused and keeps
+      // that credential, so it would refuse again after the move. Dropping
+      // it makes the retry start a fresh process that reads the account
+      // the daemon just moved to.
+      try { session.close?.(); } catch {}
+      agentPool.drop(poolKey);
+      return normalizeAgentResult({
+        ok: false,
+        status: 429,
+        ms: Date.now() - startedAt,
+        text: result.text,
+        conversationId: result.conversationId || null,
+        toolCalls: [],
+        usage: result.usage,
+        finishReason: result.finishReason,
+        error: result.text
+      });
+    }
 
     // A tool the agent asked for comes back to the caller, which runs it and
     // sends the answer back. The server only recorded the call.

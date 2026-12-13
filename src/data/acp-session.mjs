@@ -12,6 +12,7 @@
 
 import {
   acpPermissionOptions,
+  buildAcpCancel,
   buildAcpInitialize,
   buildAcpPrompt,
   buildAcpSessionNew,
@@ -19,6 +20,7 @@ import {
   classifyAcpToolCall,
   parseAcpMessage
 } from './acp-protocol.mjs';
+import { isQuotaRefusal } from './quota-fallback.mjs';
 
 /**
  * The agent's stop reason as an OpenAI finish reason.
@@ -94,6 +96,14 @@ export class AcpSession {
   handleUpdate(message) {
     if (message.sessionUpdate === 'agent_message_chunk' && message.text) {
       this.text += message.text;
+      // A quota refusal is the CLI's answer when the account cannot serve
+      // the model. It is not content: the caller has to see a failure so it
+      // can move to another account, and streaming it would show the
+      // refusal as if it were the answer.
+      if (isQuotaRefusal(this.text)) {
+        this.refused = true;
+        return;
+      }
       if (this.promptDone) {
         this.promptDone.onText?.(message.text);
       }
@@ -256,17 +266,32 @@ export class AcpSession {
    * One turn.
    *
    * `onText` receives each chunk as it arrives, so a caller can stream.
+   * `signal` is the caller's abort: when it fires, the agent is told to
+   * stop working on this turn instead of being left to its timeout.
    */
-  async prompt(text, { onText = null } = {}) {
+  async prompt(text, { onText = null, signal = null } = {}) {
     this.text = '';
     this.toolCalls = [];
+    this.refused = false;
     this.promptDone = { onText };
+
+    const cancel = () => {
+      try {
+        this.transport.send(buildAcpCancel({ sessionId: this.sessionId }));
+      } catch { /* the agent is gone; the timeout will settle the request */ }
+    };
+    const onAbort = () => cancel();
+    if (signal) {
+      if (signal.aborted) cancel();
+      else signal.addEventListener('abort', onAbort, { once: true });
+    }
 
     let result;
     try {
       result = await this.request(buildAcpPrompt({ sessionId: this.sessionId, prompt: text }));
     } finally {
       this.promptDone = null;
+      if (signal) signal.removeEventListener('abort', onAbort);
     }
 
     const usage = result.usage || {};
@@ -275,6 +300,9 @@ export class AcpSession {
       text: this.text,
       finishReason: classifyStopReason(result.stopReason),
       stopReason: result.stopReason || null,
+      // The answer was a quota refusal, not content. The caller uses this
+      // to move to another account instead of returning it to the client.
+      refused: this.refused === true,
       toolCalls: this.toolCalls,
       // The agent's conversation id, so the next turn can resume it.
       conversationId: result.conversationId || this.sessionId || null,

@@ -178,6 +178,22 @@ export function buildAcpPrompt({ sessionId, prompt, id = 3 } = {}) {
 }
 
 /**
+ * Ask the agent to stop working on the running prompt.
+ *
+ * This is a notification, not a request: the agent answers the prompt
+ * itself with a cancelled stop reason, so there is no reply to pair.
+ * Without it, a client that goes away leaves the agent working for its
+ * whole timeout, and the session cannot serve the next turn.
+ */
+export function buildAcpCancel({ sessionId } = {}) {
+  return {
+    jsonrpc: '2.0',
+    method: 'session/cancel',
+    params: { sessionId }
+  };
+}
+
+/**
  * The answer to a permission request.
  *
  * An unanswered permission falls back to refusing. Fail closed: a permission

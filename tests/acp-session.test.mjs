@@ -302,3 +302,66 @@ test('the_text_chunks_are_handed_to_the_caller_as_they_arrive', async () => {
   await prompting;
   assert.deepEqual(chunks, ['one', 'two']);
 });
+
+test('an_aborted_turn_tells_the_agent_to_stop', async () => {
+  // Without the cancel, a client that goes away leaves the agent working
+  // for its whole timeout, and the next turn of the conversation waits
+  // behind it.
+  const { transport, session } = await startedSession();
+  const controller = new AbortController();
+
+  const prompting = session.prompt('a long task', { signal: controller.signal });
+  await flush();
+  controller.abort();
+  await flush();
+
+  const cancel = transport.sent.find((message) => message.method === 'session/cancel');
+  assert.ok(cancel, 'the agent must be told to stop');
+  assert.equal(cancel.params.sessionId, 'sess-9');
+
+  // The agent answers the cancelled prompt, so the session stays usable.
+  transport.deliver(JSON.stringify({ jsonrpc: '2.0', id: 3, result: { stopReason: 'cancelled', usage: {} } }));
+  const result = await prompting;
+  assert.equal(result.stopReason, 'cancelled');
+});
+
+test('a_signal_already_aborted_cancels_before_the_prompt_is_sent', async () => {
+  const { transport, session } = await startedSession();
+  const controller = new AbortController();
+  controller.abort();
+
+  const prompting = session.prompt('a long task', { signal: controller.signal });
+  await flush();
+
+  assert.ok(transport.sent.find((message) => message.method === 'session/cancel'));
+
+  transport.deliver(JSON.stringify({ jsonrpc: '2.0', id: 3, result: { stopReason: 'cancelled', usage: {} } }));
+  await prompting;
+});
+
+test('a_quota_refusal_is_a_failure_and_is_not_streamed_as_content', async () => {
+  // The CLI answers a prompt on an exhausted account with a refusal text and
+  // an ordinary end_turn. If it were treated as content, the client would get
+  // the refusal as the answer and no account would ever be changed.
+  const { transport, session } = await startedSession();
+  const chunks = [];
+
+  const prompting = session.prompt('do it', { onText: (text) => chunks.push(text) });
+  await flush();
+  transport.deliver(JSON.stringify({
+    jsonrpc: '2.0',
+    method: 'session/update',
+    params: {
+      update: {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'Your AI credits balance is too low to continue.' }
+      }
+    }
+  }));
+  await flush();
+  transport.deliver(JSON.stringify({ jsonrpc: '2.0', id: 3, result: { stopReason: 'end_turn', usage: {} } }));
+
+  const result = await prompting;
+  assert.equal(result.refused, true);
+  assert.deepEqual(chunks, [], 'the refusal must not reach the client as content');
+});
