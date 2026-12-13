@@ -44,6 +44,9 @@ export function isQuotaRefusal(text) {
 
   return (
     message.includes('usage limit reached') ||
+    message.includes('third-party quota') ||
+    message.includes('quota reached') ||
+    message.includes('switch to gemini models') ||
     message.includes('resource_exhausted') ||
     message.includes('credits balance is too low') ||
     message.includes('quota exceeded') ||

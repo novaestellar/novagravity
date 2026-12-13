@@ -25,6 +25,14 @@ test('the_credit_message_is_the_same_refusal_with_the_overage_on', () => {
   assert.equal(isQuotaRefusal('Your AI credits balance is too low to continue.'), true);
 });
 
+test('the_quota_reached_wording_is_a_refusal_too', () => {
+  // What the CLI says with the credit overage off: the third-party window
+  // is used up. A refusal that is not recognized is returned as an answer.
+  const message =
+    '⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 2h.';
+  assert.equal(isQuotaRefusal(message), true);
+});
+
 test('an_exhausted_resource_names_the_refusal', () => {
   assert.equal(isQuotaRefusal('RESOURCE_EXHAUSTED (code 429): Resource has been exhausted'), true);
 });
