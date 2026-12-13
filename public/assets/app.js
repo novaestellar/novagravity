@@ -208,7 +208,16 @@ const UI_TEXT = {
     nine_router_prefix: 'Provider Prefix',
     nine_router_endpoint: 'OpenAI Base URL',
     load_error: 'Failed to load status', no_response: 'No response from model.', policy_title: 'Google Cloud Code Policy Notice',
-    minutes: 'min'
+    minutes: 'min',
+    auto_swap_title: 'Automatic account failover',
+    auto_swap_on: 'Auto-swap on',
+    auto_swap_off: 'Auto-swap off',
+    auto_swap_unsupervised: 'daemon is not supervising - the request path moves on quota refusal',
+    auto_swap_active: 'Serving',
+    auto_swap_lowest: 'Lowest quota',
+    auto_swap_resets: 'resets',
+    auto_swap_last_move: 'Last automatic move',
+    auto_swap_managed: 'Moved by the request path'
   },
   zh: {
     overview: '概览', accounts: '账号', models: '模型与配额', playground: '模型测试', activity: '活动记录', settings: '设置',
@@ -1740,6 +1749,57 @@ async function refreshClientIdentity(btn) {
   }
 }
 
+/**
+ * The automatic-failover indicator.
+ *
+ * One strip at the top of the overview: whether automatic switching is on,
+ * which account serves, how much quota it has left, and the last time an
+ * account was moved automatically.
+ *
+ * The daemon and the request path can both move an account, and they can
+ * disagree. The daemon only moves the agent panes it supervises, and the
+ * supervisor needs a helper binary that may not be installed. So the strip
+ * says which of the two is actually doing the moving rather than letting
+ * "auto-swap on" be read as "it will move".
+ */
+function swapBanner() {
+  const swap = state.swapStatus;
+  if (!swap || !swap.available) return '';
+
+  const policy = state.quotaPolicy || {};
+  const live = policy.live || {};
+  const autoOn = policy.autoSwap?.enabled === true;
+  const supervised = live.supervisorActive === true;
+
+  const active = (swap.accounts || []).find((account) => account.active) || null;
+  const pools = (active?.pools || []).filter((pool) => typeof pool.remaining_pct === 'number');
+  const lowest = pools.length ? Math.min(...pools.map((pool) => pool.remaining_pct)) : null;
+  const fiveHour = (active?.pools || []).find((pool) => String(pool?.id || '').includes('5h')) || null;
+
+  // The last move the request path made on its own, recorded in the audit
+  // log with the reason it moved.
+  const last = (state.activity?.entries || []).find((entry) => entry?.quotaFallback) || null;
+
+  const tone = lowest === null ? 'soft' : lowest > 50 ? 'ok' : lowest > 15 ? 'warn' : 'fail';
+
+  return `
+    <div class="panel swap-banner" id="swapBanner">
+      <div class="swap-banner-row">
+        <span class="badge ${autoOn ? 'badge-ok' : 'badge-soft'}">${autoOn ? t('auto_swap_on') : t('auto_swap_off')}</span>
+        ${autoOn && !supervised ? `<span class="badge badge-warn">${t('auto_swap_unsupervised')}</span>` : ''}
+        <span class="muted small">${t('auto_swap_active')}: <b>${escapeHtml(swap.active || '-')}</b></span>
+        ${lowest === null ? '' : `<span class="badge badge-${tone}">${t('auto_swap_lowest')}: ${Math.round(lowest)}%</span>`}
+        ${fiveHour && typeof fiveHour.remaining_pct === 'number'
+          ? `<span class="muted small">5h: <b>${Math.round(fiveHour.remaining_pct)}%</b>${fiveHour.reset_at ? ` &middot; ${t('auto_swap_resets')} ${new Date(fiveHour.reset_at).toLocaleString()}` : ''}</span>`
+          : ''}
+      </div>
+      ${last
+        ? `<p class="muted small" style="margin-top:8px;">${t('auto_swap_last_move')}: <b>${escapeHtml(last.quotaFallback.from || '-')}</b> &rarr; <b>${escapeHtml(last.quotaFallback.to || '-')}</b> &middot; ${new Date(last.at).toLocaleString()}</p>`
+        : ''}
+    </div>
+  `;
+}
+
 function renderOverview() {
   const groups = state.status?.quotaGroups || [];
   const weekly = state.status?.weeklyQuota || {};
@@ -1759,6 +1819,7 @@ function renderOverview() {
     ? `${t('rate_generated_at')} ${new Date(state.status.generatedAt).toLocaleString()}`
     : t('quota_never');
   return `
+    ${swapBanner()}
     ${rotationBanner()}
     ${requestBanner()}
     ${noticeBanner()}

@@ -780,6 +780,15 @@ tr:last-child td {
 .badge-fail { background: var(--fail-bg); color: var(--fail); }
 .badge-soft { background: var(--surface-press); color: var(--accent-foreground); }
 
+/* The automatic-failover strip: a line of state, not a chart. */
+.swap-banner { padding: 14px 18px; }
+.swap-banner-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 .btn {
   display: inline-flex;
   align-items: center;

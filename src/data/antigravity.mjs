@@ -1288,3 +1288,27 @@ export function activeAccount(vault, model = '') {
   }
   return null;
 }
+
+/**
+ * The account record for the agent path when no account is eligible for the
+ * model.
+ *
+ * The agent path does not use the vault's credential - the official CLI
+ * holds it - so the record is only needed for the request budget and the
+ * audit log. A per-model rate-limit reset in the vault is a guess made by
+ * this process, and the daemon is the one that knows whether the model can
+ * be served, so it does not block the request.
+ *
+ * The safety gates still apply. A TOS-blocked or verification-gated account
+ * is never used, whatever the path.
+ */
+export function fallbackAgentAccount(vault) {
+  const accounts = Array.isArray(vault?.accounts) ? vault.accounts : [];
+  return accounts.find((account) =>
+    account &&
+    account.enabled !== false &&
+    account.refreshToken &&
+    !account.blockedReason &&
+    !account.verificationRequired
+  ) || null;
+}

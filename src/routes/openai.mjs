@@ -14,7 +14,8 @@ import {
   recordAccountLatency,
   clearExpiredCooldowns,
   classify429,
-  accountIdentity
+  accountIdentity,
+  fallbackAgentAccount
 } from '../data/antigravity.mjs';
 import { appendActivity } from '../data/activity.mjs';
 import { readJsonFile } from '../data/json-io.mjs';
@@ -26,7 +27,7 @@ import { fetchAccountSnapshot, switchAccount } from '../data/agy-swap-client.mjs
 import { summarizeSwapAccounts } from '../data/swap-summary.mjs';
 import { proxyTargetForAccount } from '../data/proxy-plan.mjs';
 import { mcpServerUrl } from '../data/server-address.mjs';
-import { isQuotaRefusal, moveToStandby } from '../data/quota-fallback.mjs';
+import { isQuotaRefusal, moveToStandby, servingAccount } from '../data/quota-fallback.mjs';
 import {
   accountSessionScope,
   newSessionScopeSalt,
@@ -460,7 +461,17 @@ async function globalActiveToken(model = '', excludeIds = new Set(), preferId = 
   const vault = await readVault();
   clearExpiredCooldowns(vault);
   const selected = selectActiveAccount(vault, model, { excludeIds, preferId });
-  const account = selected?.account || activeAccount(vault, model);
+  let account = selected?.account || activeAccount(vault, model);
+
+  // In the agent path the credential lives with the official CLI, so the
+  // vault record is only needed for the budget and the audit log. A
+  // per-model cooldown recorded here is this process's guess, not the
+  // daemon's quota, so it does not refuse the request. The safety gates
+  // (TOS block, verification) still apply inside the fallback.
+  if (!account?.refreshToken && isAgentPathEnabled()) {
+    account = fallbackAgentAccount(vault);
+  }
+
   if (!account?.refreshToken) throw new Error('No active account found in OpenCode vault.');
 
   // In the agent path the credential lives with the official CLI, so novagravity
@@ -873,6 +884,10 @@ export function createOpenAIChatHandler(dependencies = {}) {
       };
 
       let currentAccount = null;
+      // The agent path hands the credential to the daemon, so the account in
+      // the activity log has to come from the daemon rather than from the
+      // route's latency pick.
+      let agentServed = false;
       let activeLease = null;
       try {
         const triedAccountIds = new Set();
@@ -898,6 +913,7 @@ export function createOpenAIChatHandler(dependencies = {}) {
         // cannot serve, and the refusal reads as a broken model rather than
         // as a wrong account.
         if (useAgentPath) {
+          agentServed = true;
           await alignAgentAccount(model);
         }
 
@@ -1032,27 +1048,41 @@ export function createOpenAIChatHandler(dependencies = {}) {
                 if (!agentController || agentFinished) return;
                 agentFinished = true;
                 try {
-                  // A text answer that arrived without being streamed still
-                  // has to be written, or the client receives an empty answer
-                  // and waits forever for the content.
-                  const text = typeof result?.text === 'string' ? result.text : '';
-                  const rest = text.startsWith(streamedText) ? text.slice(streamedText.length) : text;
-                  if (rest) {
-                    const frame = agentDeltaToSseFrame(rest);
-                    if (frame) agentController.enqueue(encoder.encode(frame));
+                  // A failed turn is an error, not an empty answer. Closing
+                  // the stream without saying so leaves the client waiting
+                  // for content that will never come.
+                  if (result?.ok === false) {
+                    agentFailure = result;
+                    const frame = `data: ${JSON.stringify({
+                      error: {
+                        message: String(result.error || 'The agent could not answer').slice(0, 300),
+                        type: 'api_error'
+                      }
+                    })}\n\n`;
+                    agentController.enqueue(encoder.encode(frame));
+                  } else {
+                    // A text answer that arrived without being streamed still
+                    // has to be written, or the client receives an empty answer
+                    // and waits forever for the content.
+                    const text = typeof result?.text === 'string' ? result.text : '';
+                    const rest = text.startsWith(streamedText) ? text.slice(streamedText.length) : text;
+                    if (rest) {
+                      const frame = agentDeltaToSseFrame(rest);
+                      if (frame) agentController.enqueue(encoder.encode(frame));
+                    }
+                    if (result?.toolCalls?.length) {
+                      const frame = agentDeltaToSseFrame('', {
+                        toolCalls: result.toolCalls.map((call, index) => ({
+                          id: `call_${index}`,
+                          name: call.name,
+                          arguments: call.arguments
+                        }))
+                      });
+                      if (frame) agentController.enqueue(encoder.encode(frame));
+                    }
+                    const usageFrame = agentUsageToSseFrame(result?.usage, result?.finishReason);
+                    if (usageFrame) agentController.enqueue(encoder.encode(usageFrame));
                   }
-                  if (result?.toolCalls?.length) {
-                    const frame = agentDeltaToSseFrame('', {
-                      toolCalls: result.toolCalls.map((call, index) => ({
-                        id: `call_${index}`,
-                        name: call.name,
-                        arguments: call.arguments
-                      }))
-                    });
-                    if (frame) agentController.enqueue(encoder.encode(frame));
-                  }
-                  const usageFrame = agentUsageToSseFrame(result?.usage, result?.finishReason);
-                  if (usageFrame) agentController.enqueue(encoder.encode(usageFrame));
                 } catch {}
                 try { agentController.close(); } catch {}
               };
@@ -1442,7 +1472,7 @@ export function createOpenAIChatHandler(dependencies = {}) {
           await recordConnectedActivity({
             kind: '9router-chat',
             model,
-            account: currentAccount?.email || null,
+            account: agentServed ? await servingAccount(currentAccount?.email || null) : currentAccount?.email || null,
             ok: false,
             status: response.status,
             ms: Date.now() - startedAt,
@@ -1541,7 +1571,7 @@ export function createOpenAIChatHandler(dependencies = {}) {
           await recordConnectedActivity({
             kind: '9router-stream',
             model,
-            account: currentAccount?.email || null,
+            account: agentServed ? await servingAccount(currentAccount?.email || null) : currentAccount?.email || null,
             ok: true,
             status: 200,
             ms: Date.now() - startedAt,
@@ -1618,7 +1648,7 @@ export function createOpenAIChatHandler(dependencies = {}) {
           await recordConnectedActivity({
             kind: '9router-chat',
             model,
-            account: currentAccount?.email || null,
+            account: agentServed ? await servingAccount(currentAccount?.email || null) : currentAccount?.email || null,
             ok: true,
             status: 200,
             ms: Date.now() - startedAt,
@@ -1651,7 +1681,7 @@ export function createOpenAIChatHandler(dependencies = {}) {
         await recordConnectedActivity({
           kind: isStream ? '9router-stream' : '9router-chat',
           model,
-          account: currentAccount?.email || null,
+          account: agentServed ? await servingAccount(currentAccount?.email || null) : currentAccount?.email || null,
           ok: false,
           status,
           ms: Date.now() - startedAt,

@@ -116,6 +116,20 @@ export async function standbyAccountsFor(model, { exclude = [] } = {}) {
 }
 
 /**
+ * The account the CLI is actually using.
+ *
+ * In the agent path the daemon owns the credential, so the daemon's active
+ * account is the one that served the request. The route's own pick is a
+ * latency choice and can name a different account, which made the activity
+ * log credit the wrong one.
+ */
+export async function servingAccount(fallbackEmail = null) {
+  const snapshot = await fetchAccountSnapshot().catch(() => null);
+  const provider = (snapshot?.providers || []).find((entry) => entry.id === 'agy');
+  return provider?.active_account || fallbackEmail;
+}
+
+/**
  * Move to another account that can serve the model.
  *
  * Returns the account it moved to, or null when there was nowhere to go.
