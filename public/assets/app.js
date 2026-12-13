@@ -1774,7 +1774,12 @@ function swapBanner() {
   const active = (swap.accounts || []).find((account) => account.active) || null;
   const pools = (active?.pools || []).filter((pool) => typeof pool.remaining_pct === 'number');
   const lowest = pools.length ? Math.min(...pools.map((pool) => pool.remaining_pct)) : null;
-  const fiveHour = (active?.pools || []).find((pool) => String(pool?.id || '').includes('5h')) || null;
+  // Several families have a five-hour window, and the one that binds is the
+  // one with the least left - showing the first one would name the window
+  // that is not holding the request back.
+  const fiveHour = pools
+    .filter((pool) => String(pool?.window || pool?.id || '').includes('5h'))
+    .sort((a, b) => a.remaining_pct - b.remaining_pct)[0] || null;
 
   // The last move the request path made on its own, recorded in the audit
   // log with the reason it moved.
