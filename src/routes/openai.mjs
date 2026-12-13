@@ -26,6 +26,7 @@ import { fetchAccountSnapshot, switchAccount } from '../data/agy-swap-client.mjs
 import { summarizeSwapAccounts } from '../data/swap-summary.mjs';
 import { proxyTargetForAccount } from '../data/proxy-plan.mjs';
 import { mcpServerUrl } from '../data/server-address.mjs';
+import { isQuotaRefusal, moveToStandby } from '../data/quota-fallback.mjs';
 import {
   accountSessionScope,
   newSessionScopeSalt,
@@ -1071,25 +1072,70 @@ export function createOpenAIChatHandler(dependencies = {}) {
 
               // The agent runs while the stream is open, so its chunks reach
               // the client as they arrive.
-              const agentPromise = runAgentRequest({
-                prompt,
-                model,
-                tools: callerTools,
-                cwd: process.cwd(),
-                // The MCP server keeps the tools of one conversation apart
-                // from another's, so the agent sees only the tools this
-                // request declared. The address carries the key, because the
-                // agent connects on its own.
-                mcpServerUrl: mcpServerUrl(conversationKey),
-                conversationKey,
-                // The agent is stateless between processes, so the second
-                // turn of a tool call has to resume the conversation the
-                // first turn started.
-                agentConversationId: agentConversationFor(conversationKey),
-                signal,
-                onText: pushDelta,
-                onSent: () => markAccountRequestSent(creds.account, { guard: rateGuard })
-              })
+              // The agent path holds the credential in the official CLI, so a
+              // quota refusal is the CLI's answer, not an HTTP status the
+              // route can see. The daemon would move the account on its own,
+              // but only for the agent panes it supervises, and there are
+              // none here.
+              //
+              // So the route does the move: when the answer is a quota
+              // refusal, another account that can serve the model is asked,
+              // and the request is tried again. The account that refused is
+              // remembered so the retry does not go back to it.
+              const agentPromise = (async () => {
+                const tried = [];
+                let lastResult = null;
+
+                for (let attempt = 0; attempt <= MAX_ACCOUNT_ROTATIONS; attempt += 1) {
+                  const result = await runAgentRequest({
+                    prompt,
+                    model,
+                    tools: callerTools,
+                    cwd: process.cwd(),
+                    // The MCP server keeps the tools of one conversation apart
+                    // from another's, so the agent sees only the tools this
+                    // request declared. The address carries the key, because the
+                    // agent connects on its own.
+                    mcpServerUrl: mcpServerUrl(conversationKey),
+                    conversationKey,
+                    // The agent is stateless between processes, so the second
+                    // turn of a tool call has to resume the conversation the
+                    // first turn started.
+                    agentConversationId: agentConversationFor(conversationKey),
+                    signal,
+                    onText: pushDelta,
+                    onSent: () => markAccountRequestSent(creds.account, { guard: rateGuard })
+                  });
+
+                  lastResult = result;
+
+                  if (result.ok !== false) return result;
+
+                  // The refusal has to name the quota, not just fail.
+                  if (!isQuotaRefusal(result.error)) return result;
+
+                  const failedOn = currentAccount?.email || null;
+                  if (failedOn) tried.push(failedOn);
+
+                  const moved = await moveToStandby(model, { exclude: tried });
+                  if (!moved) return result;
+
+                  // The move is a change to the machine, so it is recorded
+                  // the same way the account switch is.
+                  await appendActivity({
+                    at: new Date().toISOString(),
+                    kind: '9router-chat',
+                    model,
+                    account: moved.email,
+                    ok: true,
+                    status: 200,
+                    ms: 0,
+                    quotaFallback: { from: failedOn, to: moved.email, reason: 'quota refusal' }
+                  }).catch(() => {});
+                }
+
+                return lastResult;
+              })()
                 .then((result) => {
                   agentResult = result;
                   rememberAgentConversation(conversationKey, result.conversationId);
