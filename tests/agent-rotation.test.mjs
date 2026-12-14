@@ -143,6 +143,61 @@ test('a_gemini_model_already_on_trial_does_not_move', () => {
   assert.equal(plan.needsSwap, false);
 });
 
+test('among_trial_accounts_the_one_with_the_most_quota_goes_first', () => {
+  // Several trial accounts can serve the model. Always taking the first
+  // would run it dry while its peers sat idle.
+  const plan = agentAccountPlan({
+    snapshot: {
+      provider: 'agy',
+      active: 'paid@example.test',
+      accounts: [
+        { email: 'paid@example.test', eligible: true, remainingPct: 100, paid: true },
+        { email: 'trial-a@example.test', eligible: true, remainingPct: 40, paid: false },
+        { email: 'trial-b@example.test', eligible: true, remainingPct: 95, paid: false },
+        { email: 'trial-c@example.test', eligible: true, remainingPct: 70, paid: false }
+      ]
+    },
+    model: 'gemini-4-hydrogen-low'
+  });
+
+  assert.equal(plan.account, 'trial-b@example.test');
+  assert.equal(plan.needsSwap, true);
+});
+
+test('a_trial_without_a_known_quota_is_not_preferred_over_one_with_a_number', () => {
+  const plan = agentAccountPlan({
+    snapshot: {
+      provider: 'agy',
+      active: 'paid@example.test',
+      accounts: [
+        { email: 'paid@example.test', eligible: true, remainingPct: 100, paid: true },
+        { email: 'trial-unknown@example.test', eligible: true, remainingPct: null, paid: false },
+        { email: 'trial-known@example.test', eligible: true, remainingPct: 12, paid: false }
+      ]
+    },
+    model: 'gemini-4-hydrogen-low'
+  });
+
+  assert.equal(plan.account, 'trial-known@example.test');
+});
+
+test('an_ineligible_trial_account_is_skipped_even_with_the_most_quota', () => {
+  const plan = agentAccountPlan({
+    snapshot: {
+      provider: 'agy',
+      active: 'paid@example.test',
+      accounts: [
+        { email: 'paid@example.test', eligible: true, remainingPct: 100, paid: true },
+        { email: 'trial-gated@example.test', eligible: false, remainingPct: 100, paid: false },
+        { email: 'trial-ok@example.test', eligible: true, remainingPct: 30, paid: false }
+      ]
+    },
+    model: 'gemini-4-hydrogen-low'
+  });
+
+  assert.equal(plan.account, 'trial-ok@example.test');
+});
+
 test('no_snapshot_leaves_the_route_to_the_legacy_selection', () => {
   const plan = agentAccountPlan({ snapshot: null, model: 'gemini-4-hydrogen-low' });
 

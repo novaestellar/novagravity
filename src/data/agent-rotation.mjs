@@ -59,10 +59,15 @@ export function agentAccountPlan({ snapshot, model = null, catalog = [] } = {}) 
     // so the paid quota stays for the models only paid accounts serve.
     // A trial account that cannot serve the model (the catalog says so, or
     // the daemon marked it ineligible) is not asked to.
+    //
+    // Among the trial accounts, the one with the most quota left goes
+    // first. Without that, the first in the daemon's order carried every
+    // request until it ran dry while its peers sat idle. A tie keeps the
+    // daemon's order.
     if (!paidOnly && trial.length) {
-      const target = trial.find((account) =>
-        account.eligible === true && canServeModel(model, account.email, catalog)
-      ) || null;
+      const target = trial
+        .filter((account) => account.eligible === true && canServeModel(model, account.email, catalog))
+        .sort((a, b) => quotaOf(b) - quotaOf(a))[0] || null;
 
       if (target && target.email !== snapshot.active) {
         return { account: target.email, needsSwap: true, useSnapshot: true, reason: 'the trial account serves it and keeps the paid quota' };
@@ -74,6 +79,16 @@ export function agentAccountPlan({ snapshot, model = null, catalog = [] } = {}) 
   }
 
   return { account: snapshot.active, needsSwap: false, useSnapshot: true, reason: 'the active account serves it' };
+}
+
+/**
+ * How much quota the daemon says the account has left.
+ *
+ * An account whose quota was never observed is not preferred over one with
+ * a known number: -1 sorts it last, and the daemon's order breaks the tie.
+ */
+function quotaOf(account) {
+  return typeof account?.remainingPct === 'number' ? account.remainingPct : -1;
 }
 
 /**
