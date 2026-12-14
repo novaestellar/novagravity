@@ -18,8 +18,7 @@ test('the_daemon_s_active_account_is_the_one_the_route_uses', () => {
       provider: 'agy',
       active: 'paid@example.test',
       accounts: [
-        { email: 'paid@example.test', eligible: true, remainingPct: 100, paid: true },
-        { email: 'trial@example.test', eligible: true, remainingPct: 99, paid: false }
+        { email: 'paid@example.test', eligible: true, remainingPct: 100, paid: true }
       ]
     },
     model: 'gemini-4-hydrogen-low'
@@ -88,7 +87,10 @@ test('a_model_the_paid_accounts_carry_moves_off_a_trial_account', () => {
   assert.equal(plan.needsSwap, true);
 });
 
-test('a_gemini_model_leaves_a_paid_account_in_charge', () => {
+test('a_gemini_model_prefers_a_trial_account', () => {
+  // Gemini models are carried by the trial accounts too. Serving them from
+  // a trial account keeps the paid quota for the Claude and GPT models,
+  // which the trial accounts cannot serve at all.
   const plan = agentAccountPlan({
     snapshot: {
       provider: 'agy',
@@ -101,7 +103,43 @@ test('a_gemini_model_leaves_a_paid_account_in_charge', () => {
     model: 'gemini-4-hydrogen-low'
   });
 
+  assert.equal(plan.account, 'trial@example.test');
+  assert.equal(plan.needsSwap, true);
+});
+
+test('a_gemini_model_stays_put_when_the_trial_account_cannot_serve_it', () => {
+  // The daemon marked the trial account ineligible, so moving to it would
+  // fail. The paid account serves the model and stays.
+  const plan = agentAccountPlan({
+    snapshot: {
+      provider: 'agy',
+      active: 'paid@example.test',
+      accounts: [
+        { email: 'paid@example.test', eligible: true, remainingPct: 100, paid: true },
+        { email: 'trial@example.test', eligible: false, remainingPct: null, paid: false }
+      ]
+    },
+    model: 'gemini-4-hydrogen-low'
+  });
+
   assert.equal(plan.account, 'paid@example.test');
+  assert.equal(plan.needsSwap, false);
+});
+
+test('a_gemini_model_already_on_trial_does_not_move', () => {
+  const plan = agentAccountPlan({
+    snapshot: {
+      provider: 'agy',
+      active: 'trial@example.test',
+      accounts: [
+        { email: 'paid@example.test', eligible: true, remainingPct: 100, paid: true },
+        { email: 'trial@example.test', eligible: true, remainingPct: 99, paid: false }
+      ]
+    },
+    model: 'gemini-4-hydrogen-low'
+  });
+
+  assert.equal(plan.account, 'trial@example.test');
   assert.equal(plan.needsSwap, false);
 });
 

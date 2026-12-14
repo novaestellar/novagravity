@@ -55,11 +55,21 @@ export function agentAccountPlan({ snapshot, model = null, catalog = [] } = {}) 
       return { account: snapshot.active, needsSwap: false, useSnapshot: true, reason: 'the active account is paid' };
     }
 
-    // A model the trial accounts carry: the active one serves it.
-    if (!paidOnly && trial.length && !trial.some((account) => account.email === snapshot.active)) {
-      // The active account is a paid one and the model is a plain one. The
-      // paid account serves it too, so nothing has to move.
-      return { account: snapshot.active, needsSwap: false, useSnapshot: true, reason: 'the active account serves it' };
+    // A model the trial accounts carry too: the trial account goes first,
+    // so the paid quota stays for the models only paid accounts serve.
+    // A trial account that cannot serve the model (the catalog says so, or
+    // the daemon marked it ineligible) is not asked to.
+    if (!paidOnly && trial.length) {
+      const target = trial.find((account) =>
+        account.eligible === true && canServeModel(model, account.email, catalog)
+      ) || null;
+
+      if (target && target.email !== snapshot.active) {
+        return { account: target.email, needsSwap: true, useSnapshot: true, reason: 'the trial account serves it and keeps the paid quota' };
+      }
+      if (target) {
+        return { account: snapshot.active, needsSwap: false, useSnapshot: true, reason: 'the trial account serves it' };
+      }
     }
   }
 
