@@ -56,6 +56,70 @@ export function isQuotaRefusal(text) {
 }
 
 /**
+ * Does this read like a quota notice, even one nobody taught the classifier?
+ *
+ * The exact wording is Google's to change, and it has changed before. This
+ * is deliberately looser than isQuotaRefusal: it only says "this looks like
+ * a limit notice", and the caller confirms it against the account's quota
+ * before treating it as a refusal. A false positive here costs nothing on
+ * its own.
+ */
+export function looksLikeQuotaNotice(text) {
+  const message = String(text || '').toLowerCase().trim();
+  if (!message || message.length > 500) return false;
+
+  const namesALimit = /quota|limit|credit|exhaust|rate.?limit|429|subscription|upgrade/.test(message);
+  const soundsRefused = /reached|exhausted|too low|upgrade|switch to|try again|resets? in|ran out/.test(message);
+
+  return namesALimit && soundsRefused;
+}
+
+/**
+ * Is the account the CLI is using out of quota for this model?
+ *
+ * The daemon reports every account's quota pools, so this is the structured
+ * side of the same question the text classifier answers: when the active
+ * account has nothing left in a pool the model needs, a failure (or a
+ * notice-shaped answer) is the quota, whatever the wording.
+ *
+ * A pool whose remaining share was never observed is not assumed empty.
+ */
+export function accountExhausted(snapshot, model) {
+  const provider = (snapshot?.providers || []).find((entry) => entry.id === 'agy');
+  const accounts = Array.isArray(provider?.accounts) ? provider.accounts : [];
+  const activeEmail = String(provider?.active_account || '').toLowerCase();
+  const active = accounts.find((account) => String(account?.email || '').toLowerCase() === activeEmail);
+  if (!active) return false;
+
+  const pools = Array.isArray(active.pools) ? active.pools : [];
+  if (!pools.length) return false;
+
+  const name = String(model || '').toLowerCase();
+  const wantsPartner = name.includes('claude') || name.includes('gpt');
+
+  const relevant = wantsPartner
+    ? pools.filter((pool) => {
+      const text = `${pool?.id || ''} ${pool?.label || ''}`.toLowerCase();
+      return text.includes('3p-') || text.includes('claude') || text.includes('gpt');
+    })
+    : pools;
+
+  // A partner model on an account without the partner bucket cannot be
+  // served there at all.
+  if (!relevant.length) return wantsPartner;
+
+  return relevant.some((pool) => typeof pool.remaining_pct === 'number' && pool.remaining_pct <= 0);
+}
+
+/**
+ * The same check, against the live daemon.
+ */
+export async function servingAccountExhausted(model) {
+  const snapshot = await fetchAccountSnapshot().catch(() => null);
+  return accountExhausted(snapshot, model);
+}
+
+/**
  * Can this account serve the model?
  *
  * The daemon's account records carry the quota pools, and the partner

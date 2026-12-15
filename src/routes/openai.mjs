@@ -28,7 +28,7 @@ import { summarizeSwapAccounts } from '../data/swap-summary.mjs';
 import { proxyTargetForAccount } from '../data/proxy-plan.mjs';
 import { mcpServerUrl } from '../data/server-address.mjs';
 import { resolveCallerCwd } from '../data/caller-cwd.mjs';
-import { isQuotaRefusal, moveToStandby, servingAccount } from '../data/quota-fallback.mjs';
+import { isQuotaRefusal, looksLikeQuotaNotice, moveToStandby, servingAccount, servingAccountExhausted } from '../data/quota-fallback.mjs';
 import {
   accountSessionScope,
   newSessionScopeSalt,
@@ -1161,10 +1161,35 @@ export function createOpenAIChatHandler(dependencies = {}) {
 
                   lastResult = result;
 
-                  if (result.ok !== false) return result;
+                  // Two signals say the account could not serve the turn:
+                  // the refusal text, and the daemon's own quota record.
+                  // The text is what Google words, and it has changed
+                  // before; the record is what the account actually has
+                  // left.
+                  //
+                  // A plain answer is never touched. An answer that only
+                  // reads like a limit notice is confirmed against the
+                  // record first, so a normal answer about quotas stays an
+                  // answer.
+                  const turnedFailure = result.ok === false;
+                  const namedByText = turnedFailure && isQuotaRefusal(result.error);
+                  const noticeShaped = !turnedFailure && looksLikeQuotaNotice(result.text);
 
-                  // The refusal has to name the quota, not just fail.
-                  if (!isQuotaRefusal(result.error)) return result;
+                  if (!turnedFailure && !noticeShaped) return result;
+                  if (!namedByText && !(await servingAccountExhausted(model))) return result;
+
+                  // The turn is a failure even if the CLI returned the
+                  // notice as ordinary text: the caller must not receive it
+                  // as the answer.
+                  if (!turnedFailure) {
+                    Object.assign(result, {
+                      ok: false,
+                      status: 429,
+                      error: result.text,
+                      toolCalls: [],
+                      finishReason: 'stop'
+                    });
+                  }
 
                   const failedOn = currentAccount?.email || null;
                   if (failedOn) tried.push(failedOn);
@@ -1182,7 +1207,11 @@ export function createOpenAIChatHandler(dependencies = {}) {
                     ok: true,
                     status: 200,
                     ms: 0,
-                    quotaFallback: { from: failedOn, to: moved.email, reason: 'quota refusal' }
+                    quotaFallback: {
+                      from: failedOn,
+                      to: moved.email,
+                      reason: namedByText ? 'quota refusal' : 'account out of quota'
+                    }
                   }).catch(() => {});
                 }
 

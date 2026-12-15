@@ -11,7 +11,7 @@ import path from 'node:path';
 // "not recognized as a known model", which means "this account will never
 // serve it" - rotating on that would waste every account in the pool.
 
-import { isQuotaRefusal } from '../src/data/quota-fallback.mjs';
+import { accountExhausted, isQuotaRefusal, looksLikeQuotaNotice } from '../src/data/quota-fallback.mjs';
 
 test('a_used_up_window_is_a_quota_refusal', () => {
   const message =
@@ -74,4 +74,90 @@ test('the_account_that_refused_is_not_retried', () => {
   // account served the turn.
   assert.match(source, /active_account/, 'the serving account is excluded');
   assert.match(source, /3p-/, 'only accounts with the partner pool are candidates');
+});
+
+// The structured side of the same question: the daemon's quota record for
+// the account the CLI is using. The text is Google's to change; the record
+// is what the account actually has left.
+
+const snapshotWith = (activeAccount, accounts) => ({
+  providers: [{ id: 'agy', active_account: activeAccount, accounts }]
+});
+
+const partnerPools = (remaining) => [
+  { id: '3p-5h', label: 'Claude and GPT models 5-hour', remaining_pct: remaining },
+  { id: '3p-weekly', label: 'Claude and GPT models Weekly', remaining_pct: remaining }
+];
+
+test('the_active_account_with_an_empty_partner_pool_is_exhausted', () => {
+  const snapshot = snapshotWith('a@example.test', [
+    { email: 'a@example.test', eligible: true, pools: partnerPools(0) },
+    { email: 'b@example.test', eligible: true, pools: partnerPools(80) }
+  ]);
+
+  assert.equal(accountExhausted(snapshot, 'claude-opus-5-5-high'), true);
+});
+
+test('a_partner_pool_with_quota_left_is_not_exhausted', () => {
+  const snapshot = snapshotWith('a@example.test', [
+    { email: 'a@example.test', eligible: true, pools: partnerPools(48) }
+  ]);
+
+  assert.equal(accountExhausted(snapshot, 'claude-opus-5-5-high'), false);
+});
+
+test('one_empty_pool_is_enough_because_the_model_needs_both', () => {
+  const snapshot = snapshotWith('a@example.test', [
+    {
+      email: 'a@example.test',
+      eligible: true,
+      pools: [
+        { id: '3p-5h', label: 'Claude and GPT models 5-hour', remaining_pct: 0 },
+        { id: '3p-weekly', label: 'Claude and GPT models Weekly', remaining_pct: 60 }
+      ]
+    }
+  ]);
+
+  assert.equal(accountExhausted(snapshot, 'claude-opus-5-5-high'), true);
+});
+
+test('an_account_without_a_partner_pool_cannot_serve_a_partner_model', () => {
+  const snapshot = snapshotWith('trial@example.test', [
+    { email: 'trial@example.test', eligible: true, pools: [{ id: 'gemini-weekly', remaining_pct: 90 }] }
+  ]);
+
+  assert.equal(accountExhausted(snapshot, 'claude-opus-5-5-high'), true);
+  // The same account serves a Gemini model fine.
+  assert.equal(accountExhausted(snapshot, 'gemini-4-hydrogen-low'), false);
+});
+
+test('a_pool_whose_quota_was_never_observed_is_not_assumed_empty', () => {
+  const snapshot = snapshotWith('a@example.test', [
+    { email: 'a@example.test', eligible: true, pools: [{ id: '3p-5h', remaining_pct: null }] }
+  ]);
+
+  assert.equal(accountExhausted(snapshot, 'claude-opus-5-5-high'), false);
+});
+
+test('without_a_snapshot_nothing_is_claimed', () => {
+  assert.equal(accountExhausted(null, 'claude-opus-5-5-high'), false);
+});
+
+// The loose detector only flags notice-shaped text; the account record is
+// what confirms it.
+
+test('a_limit_notice_in_unknown_words_is_noticed_but_not_confirmed', () => {
+  const notice = 'You have reached the maximum allowed usage for this model. Try again later or upgrade your subscription.';
+  assert.equal(looksLikeQuotaNotice(notice), true);
+  assert.equal(isQuotaRefusal(notice), false, 'the exact classifier does not know this wording');
+});
+
+test('a_normal_answer_about_quotas_is_not_a_notice', () => {
+  const answer = 'Quota is usually measured per five-hour window. The dashboard shows the remaining percentage for each account and resets when the window rolls over, so you can plan a long task around it.';
+  assert.equal(looksLikeQuotaNotice(answer), false);
+});
+
+test('an_empty_or_very_long_text_is_not_a_notice', () => {
+  assert.equal(looksLikeQuotaNotice(''), false);
+  assert.equal(looksLikeQuotaNotice('quota reached ' + 'x'.repeat(600)), false);
 });
