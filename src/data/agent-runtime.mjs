@@ -18,6 +18,24 @@ import { SessionPool } from './session-pool.mjs';
 import { toAgyModelName } from './catalog-merge.mjs';
 import { setSessionTools, takePendingToolCall } from '../routes/mcp.mjs';
 
+// What the agent is told when the request carries the caller's tools.
+//
+// The agent has tools of its own - run_command, read_file, ... - and they act
+// on the process it runs in: the gateway's folder, not the caller's workspace.
+// A caller that sends its own tools wants those run where the user is, and
+// the ones that ask for permission are refused anyway (allowCallerTools), so
+// a model that reaches for a built-in tool gets a denied command instead of an
+// answer.
+//
+// The instruction goes through the agent's system-prompt append, so it is not
+// part of the user's message and does not read as one.
+export const CALLER_TOOLS_STEERING = [
+  'You are running behind a gateway that forwards a caller\'s tools.',
+  'Use only the tools provided by the "novagravity" MCP server (call them through call_mcp_tool).',
+  'Your own built-in tools (run_command, read_file, write_file, list_directory and the like) are not part of this environment: they act on the gateway\'s folder, not on the caller\'s workspace, and commands that need permission are refused.',
+  'The caller runs the tools in its own workspace, so they are the only way to see or change the user\'s files.'
+].join(' ');
+
 /**
  * The permission decision for a tool the agent wants to use.
  *
@@ -202,7 +220,10 @@ async function runViaAcp({
         // would be answered by another, and a caller asking for a model the
         // agent does not know would get a successful answer from the wrong
         // model instead of a failure.
-        model: toAgyModelName(model)
+        model: toAgyModelName(model),
+        // With the caller's tools present, the agent is steered to them:
+        // its own tools act on the gateway's folder, not the caller's.
+        systemPromptAppend: (tools || []).length ? CALLER_TOOLS_STEERING : null
       });
       return created;
     }

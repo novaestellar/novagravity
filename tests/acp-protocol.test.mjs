@@ -138,6 +138,17 @@ test('the_session_request_carries_the_workspace_and_the_mcp_servers', () => {
   assert.equal(message.params.cwd, 'D:\\work');
   assert.equal(message.params.mcpServers.length, 1);
   assert.equal(message.params.mcpServers[0].url, 'http://127.0.0.1:7155/mcp');
+  assert.equal(message.params._meta, undefined, 'no append, no meta');
+});
+
+test('the_system_prompt_append_travels_nested_under_meta_antigravity', () => {
+  // The CLI ignores any other shape: the text has to be under
+  // _meta.antigravity.systemPrompt.append.
+  const message = buildAcpSessionNew({ cwd: 'D:\\work', systemPromptAppend: 'use only the caller tools' });
+
+  assert.deepEqual(message.params._meta, {
+    antigravity: { systemPrompt: { append: 'use only the caller tools' } }
+  });
 });
 
 test('the_prompt_request_carries_the_session_and_the_text', () => {

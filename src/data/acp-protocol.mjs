@@ -126,16 +126,28 @@ export function buildAcpInitialize({ id = 1, protocolVersion = PROTOCOL_VERSION 
  * The MCP servers listed here are the ones the agent may call. That is how
  * the caller's own tools reach the agent: the agent reads their schema and
  * calls them back through the server.
+ *
+ * `systemPromptAppend` is the one channel for instructions the user's own
+ * message cannot carry - the agent appends it to its system prompt. The CLI
+ * declares it (`_meta.antigravity.systemPrompt.append`) and ignores any other
+ * shape, so the text travels nested exactly like this.
  */
-export function buildAcpSessionNew({ cwd, mcpServers = [], id = 2 } = {}) {
+export function buildAcpSessionNew({ cwd, mcpServers = [], id = 2, systemPromptAppend = null } = {}) {
+  const params = {
+    cwd,
+    mcpServers
+  };
+
+  const append = String(systemPromptAppend || '').trim();
+  if (append) {
+    params._meta = { antigravity: { systemPrompt: { append } } };
+  }
+
   return {
     jsonrpc: '2.0',
     id,
     method: 'session/new',
-    params: {
-      cwd,
-      mcpServers
-    }
+    params
   };
 }
 

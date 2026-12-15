@@ -90,6 +90,19 @@ export class AcpSession {
 
     if (message.kind === 'permission') {
       void this.handlePermission(message);
+      return;
+    }
+
+    // Anything else the agent asks the client for - a file read, a terminal -
+    // is not implemented here. It still has to get an answer: a request left
+    // open keeps the agent waiting for its whole timeout. An error tells the
+    // agent at once that the client cannot do it, so it can fall back.
+    if (message.kind === 'request') {
+      this.transport.send({
+        jsonrpc: '2.0',
+        id: message.id,
+        error: { code: -32601, message: `the client does not implement ${message.method}` }
+      });
     }
   }
 
@@ -204,9 +217,16 @@ export class AcpSession {
    * created. The agent is stateless between processes, so a tool call's
    * second turn has to resume the conversation the first turn started -
    * otherwise the agent would ask for the tool again.
+   *
+   * `systemPromptAppend` is an instruction the agent adds to its own system
+   * prompt. The CLI declares it (`_meta.antigravity.systemPrompt.append`) and
+   * accepts it on both the create and the load request.
    */
-  async start({ cwd, mcpServers = [], resumeConversationId = null, model = null } = {}) {
+  async start({ cwd, mcpServers = [], resumeConversationId = null, model = null, systemPromptAppend = null } = {}) {
     const handshake = await this.request(buildAcpInitialize());
+
+    const append = String(systemPromptAppend || '').trim();
+    const meta = append ? { _meta: { antigravity: { systemPrompt: { append } } } } : {};
 
     let session = null;
     if (resumeConversationId) {
@@ -214,7 +234,7 @@ export class AcpSession {
         const loaded = await this.request({
           jsonrpc: '2.0',
           method: 'session/load',
-          params: { sessionId: resumeConversationId, cwd, mcpServers }
+          params: { sessionId: resumeConversationId, cwd, mcpServers, ...meta }
         });
         // The agent answers a load it cannot do with an error result rather
         // than a failure. A session without an id is no session, so a fresh
@@ -226,7 +246,7 @@ export class AcpSession {
     }
 
     if (!session) {
-      session = await this.request(buildAcpSessionNew({ cwd, mcpServers }));
+      session = await this.request(buildAcpSessionNew({ cwd, mcpServers, systemPromptAppend: append }));
     }
     this.sessionId = session.sessionId || null;
     this.models = session.models || null;

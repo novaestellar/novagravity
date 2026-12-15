@@ -365,3 +365,42 @@ test('a_quota_refusal_is_a_failure_and_is_not_streamed_as_content', async () => 
   assert.equal(result.refused, true);
   assert.deepEqual(chunks, [], 'the refusal must not reach the client as content');
 });
+
+test('the_system_prompt_append_is_sent_with_the_session_request', async () => {
+  // The agent's own tools act on the gateway's folder, so a request that
+  // carries the caller's tools steers the agent to them. The text travels
+  // through the append channel, not through the user's message.
+  const transport = new FakeTransport();
+  const session = new AcpSession({ transport, timeoutMs: 500 });
+
+  const pending = session.start({ cwd: 'D:\\work', mcpServers: [], systemPromptAppend: 'use the caller tools' });
+  await flush();
+  transport.deliver(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: 1 } }));
+  await flush();
+  transport.deliver(JSON.stringify({ jsonrpc: '2.0', id: 2, result: { sessionId: 'sess-9' } }));
+  await pending;
+
+  const sessionNew = transport.sent.find((message) => message.method === 'session/new');
+  assert.deepEqual(sessionNew.params._meta, {
+    antigravity: { systemPrompt: { append: 'use the caller tools' } }
+  });
+});
+
+test('an_unimplemented_agent_request_is_answered_with_an_error_instead_of_left_open', async () => {
+  // The client advertises no terminal of its own, but the agent may still ask
+  // for something the session does not implement. A request without a reply
+  // keeps the agent waiting for its whole timeout.
+  const { transport } = await startedSession();
+
+  transport.deliver(JSON.stringify({
+    jsonrpc: '2.0',
+    id: 77,
+    method: 'fs/read_text_file',
+    params: { path: 'D:\\work\\a.txt' }
+  }));
+  await flush();
+
+  const reply = transport.sent.find((message) => message.id === 77);
+  assert.equal(reply?.error?.code, -32601);
+  assert.match(reply.error.message, /fs\/read_text_file/);
+});

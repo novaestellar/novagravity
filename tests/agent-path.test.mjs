@@ -121,3 +121,13 @@ test('a_conversation_key_that_changes_would_split_the_conversation', () => {
   // and not in the next would split the conversation in two.
   assert.match(openai, /tools:\$\{signature \|\| 'none'\}/, 'the key must be built from the tools');
 });
+
+test('a_request_with_the_caller_tools_steers_the_agent_to_them', async () => {
+  // The agent's own tools act on the gateway's folder, not on the caller's
+  // workspace, and the ones that ask for permission are refused. So when the
+  // request carries the caller's tools, the agent has to be told to use those.
+  const agentRuntime = await fs.readFile('src/data/agent-runtime.mjs', 'utf-8');
+  assert.match(agentRuntime, /CALLER_TOOLS_STEERING/, 'the steering text must exist');
+  assert.match(agentRuntime, /systemPromptAppend/, 'the steering must travel through the append channel');
+  assert.match(agentRuntime, /\(tools \|\| \[\]\)\.length \? CALLER_TOOLS_STEERING : null/, 'only a request with tools is steered');
+});
