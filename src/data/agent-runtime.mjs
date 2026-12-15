@@ -16,7 +16,7 @@ import { runAgy } from './agy-runner.mjs';
 import { selectTransport } from './transport.mjs';
 import { SessionPool } from './session-pool.mjs';
 import { toAgyModelName } from './catalog-merge.mjs';
-import { setSessionTools, takePendingToolCall } from '../routes/mcp.mjs';
+import { setSessionTools, takePendingToolCalls } from '../routes/mcp.mjs';
 
 // What the agent is told when the request carries the caller's tools.
 //
@@ -260,8 +260,9 @@ async function runViaAcp({
     }
 
     // A tool the agent asked for comes back to the caller, which runs it and
-    // sends the answer back. The server only recorded the call.
-    const pending = conversationKey ? takePendingToolCall(conversationKey) : null;
+    // sends the answer back. The server only recorded the calls - all of
+    // them, because one turn can call several tools.
+    const pending = conversationKey ? takePendingToolCalls(conversationKey) : [];
 
     // The agent reports the caller's tools twice: once when it reads the
     // schema, once when it calls the tool. Only the call belongs in the
@@ -274,8 +275,8 @@ async function runViaAcp({
       ms: Date.now() - startedAt,
       text: result.text,
       conversationId: result.conversationId || null,
-      toolCalls: pending
-        ? [{ name: pending.name, arguments: pending.arguments, output: null }]
+      toolCalls: pending.length
+        ? pending.map((call) => ({ name: call.name, arguments: call.arguments, output: null }))
         : result.toolCalls
             .filter((call) => callerToolNames.has(call.name))
             .map((call) => ({
@@ -284,7 +285,7 @@ async function runViaAcp({
               output: null
             })),
       usage: result.usage,
-      finishReason: pending ? 'tool_calls' : result.finishReason
+      finishReason: pending.length ? 'tool_calls' : result.finishReason
     });
   } catch (error) {
     // A session that failed is not handed out again: the next request for

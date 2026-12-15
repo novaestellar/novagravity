@@ -56,7 +56,9 @@ export function getMcpSession(conversationKey) {
   if (!sessions.has(key)) {
     sessions.set(key, {
       tools: [],
-      pending: null,
+      // The calls the agent made, in the order it made them. One slot would
+      // lose all but the last when a turn calls several tools at once.
+      pending: [],
       results: []
     });
   }
@@ -71,13 +73,17 @@ export function dropMcpSession(conversationKey) {
 }
 
 /**
- * The call the agent asked for, if it asked for one.
+ * The calls the agent asked for, if it asked for any.
+ *
+ * All of them, in the order the agent made them: a turn can call several
+ * tools at once, and the caller has to receive every call or the answer it
+ * sends back is missing results.
  */
-export function takePendingToolCall(conversationKey) {
+export function takePendingToolCalls(conversationKey) {
   const session = sessions.get(String(conversationKey || 'default'));
-  if (!session?.pending) return null;
+  if (!session?.pending?.length) return [];
   const pending = session.pending;
-  session.pending = null;
+  session.pending = [];
   return pending;
 }
 
@@ -190,9 +196,10 @@ export async function handleMcpRequest(req, res, raw, state = {}) {
       }
 
       // The caller owns the tool, so the server records the call instead of
-      // running it. The route picks the call up and returns it to the caller.
+      // running it. The route picks the calls up and returns them to the
+      // caller. Several calls in one turn are kept, not overwritten.
       if (session) {
-        session.pending = { name, arguments: args };
+        session.pending.push({ name, arguments: args });
       }
 
       reply(toMcpCallResult(PENDING_MARKER));

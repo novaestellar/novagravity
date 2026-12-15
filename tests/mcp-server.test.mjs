@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 
-import { handleMcpRequest } from '../src/routes/mcp.mjs';
+import { handleMcpRequest, setSessionTools, takePendingToolCalls, dropMcpSession } from '../src/routes/mcp.mjs';
 
 // agy connects to the MCP server over Streamable HTTP. The exchange it
 // performs, observed during the probe:
@@ -121,6 +121,32 @@ test('a_tool_call_is_recorded_rather_than_executed_here', async () => {
   assert.ok(payload.result.content[0].text.length > 0);
 });
 
+test('two tool calls in one turn are both kept for the caller', async () => {
+  // A turn can call several tools at once. One pending slot would keep only
+  // the last one, and the caller would answer with a missing result.
+  const key = 'tools:a,b';
+  setSessionTools(key, [
+    { type: 'function', function: { name: 'a', parameters: { type: 'object', properties: {} } } },
+    { type: 'function', function: { name: 'b', parameters: { type: 'object', properties: {} } } }
+  ]);
+  const handler = createHandler({ conversationKey: key });
+
+  try {
+    for (const [id, name] of [[10, 'a'], [11, 'b']]) {
+      await callServer(handler, {
+        body: { jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: { n: id } } }
+      });
+    }
+
+    const pending = takePendingToolCalls(key);
+    assert.deepEqual(pending.map((call) => call.name), ['a', 'b'], 'both, in the order the agent made them');
+    assert.deepEqual(pending[0].arguments, { n: 10 });
+    assert.deepEqual(takePendingToolCalls(key), [], 'a call is handed to the caller once');
+  } finally {
+    dropMcpSession(key);
+  }
+});
+
 test('a_tool_call_for_an_unknown_tool_is_an_error_not_a_crash', async () => {
   const handler = createHandler({
     tools: [{ type: 'function', function: { name: 'get_weather', parameters: { type: 'object', properties: {} } } }],
@@ -179,7 +205,8 @@ test('an_unknown_method_gets_a_method_not_found_error', async () => {
 function createHandler(options = {}) {
   const state = {
     tools: options.tools || [],
-    executor: options.executor || null
+    executor: options.executor || null,
+    conversationKey: options.conversationKey
   };
   return (req, res, raw) => handleMcpRequest(req, res, raw, state);
 }
