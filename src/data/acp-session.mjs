@@ -16,6 +16,7 @@ import {
   buildAcpInitialize,
   buildAcpPrompt,
   buildAcpSessionNew,
+  buildAcpSetConfigOption,
   buildAcpSetModel,
   classifyAcpToolCall,
   parseAcpMessage
@@ -126,6 +127,14 @@ export class AcpSession {
       if (this.promptDone) {
         this.promptDone.onText?.(message.text);
       }
+      return;
+    }
+
+    // The model's reasoning is not the answer, but it is output: the caller
+    // shows it in its own thinking panel when it asked for it. It is kept
+    // out of this.text so a refusal check never reads it as the answer.
+    if (message.sessionUpdate === 'agent_thought_chunk' && message.text) {
+      this.promptDone?.onReasoning?.(message.text);
       return;
     }
 
@@ -289,6 +298,25 @@ export class AcpSession {
   }
 
   /**
+   * The thinking level of the session.
+   *
+   * The level is what makes the model emit its reasoning at all: at the
+   * default low level it mostly does not. The caller's effort is mapped to
+   * the agent's levels; a level the agent does not offer is not sent.
+   */
+  async setThoughtLevel(level) {
+    const value = String(level || '').trim();
+    if (!value) return null;
+    if (this.thoughtLevel === value) return value;
+
+    const request = buildAcpSetConfigOption({ sessionId: this.sessionId, configId: 'thought_level', value });
+    if (!request) return null;
+    await this.request(request);
+    this.thoughtLevel = value;
+    return value;
+  }
+
+  /**
    * One turn.
    *
    * `onText` receives each chunk as it arrives, so a caller can stream.
@@ -305,12 +333,12 @@ export class AcpSession {
     return run;
   }
 
-  async runPrompt(text, { onText = null, signal = null } = {}) {
+  async runPrompt(text, { onText = null, onReasoning = null, signal = null } = {}) {
     if (this.dead) throw new Error('the session is closed');
     this.text = '';
     this.toolCalls = [];
     this.refused = false;
-    this.promptDone = { onText };
+    this.promptDone = { onText, onReasoning };
 
     const cancel = () => {
       try {

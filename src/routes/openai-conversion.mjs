@@ -555,6 +555,7 @@ export function mapGeminiFinishReason(reason) {
 
 export function convertGeminiResponse(raw, callIdSalt = '') {
   let text = '';
+  let reasoning = '';
   let usage = {};
   let finishReason = 'stop';
   const toolCalls = new Map();
@@ -568,6 +569,7 @@ export function convertGeminiResponse(raw, callIdSalt = '') {
     if (response?.promptFeedback?.blockReason) finishReason = 'content_filter';
     for (const event of parseGeminiStreamEvent(JSON.stringify(frame), toolState, callIdSalt)) {
       if (event.type === 'text') text += event.text;
+      if (event.type === 'reasoning') reasoning += event.text;
       if (event.type === 'tool_call') toolCalls.set(event.toolCall.index, event.toolCall);
     }
   }
@@ -579,7 +581,12 @@ export function convertGeminiResponse(raw, callIdSalt = '') {
     ? [...toolCalls.values()].map(({ index, ...toolCall }) => toolCall)
     : [];
   return {
-    message: { role: 'assistant', content: text || null, ...(openAIToolCalls.length ? { tool_calls: openAIToolCalls } : {}) },
+    message: {
+      role: 'assistant',
+      content: text || null,
+      ...(reasoning ? { reasoning_content: reasoning } : {}),
+      ...(openAIToolCalls.length ? { tool_calls: openAIToolCalls } : {})
+    },
     finishReason,
     usage
   };
@@ -596,7 +603,11 @@ export function parseGeminiStreamEvent(payload, toolIndexById = new Map(), callI
   const saltPrefix = callIdSalt ? `${callIdSalt}_` : '';
   for (let partIndex = 0; partIndex < parts.length; partIndex++) {
     const part = parts[partIndex];
-    if (typeof part.text === 'string' && part.text.length && !part.thought) chunks.push({ type: 'text', text: part.text });
+    if (typeof part.text === 'string' && part.text.length) {
+      // Reasoning is output the client shows in its thinking panel, not the
+      // answer, so it keeps its own event type.
+      chunks.push(part.thought ? { type: 'reasoning', text: part.text } : { type: 'text', text: part.text });
+    }
     if (part.functionCall?.partialArgs !== undefined) {
       throw new Error('Unsupported upstream partialArgs function call.');
     }

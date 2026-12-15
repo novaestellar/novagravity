@@ -405,6 +405,38 @@ test('an_unimplemented_agent_request_is_answered_with_an_error_instead_of_left_o
   assert.match(reply.error.message, /fs\/read_text_file/);
 });
 
+test('the_reasoning_chunks_reach_the_caller_but_not_the_answer', async () => {
+  // agy sends its thinking as agent_thought_chunk (proven live with the
+  // thought level set to high). It is output the caller shows in its
+  // thinking panel, but it is not the answer and must not be counted as one.
+  const { transport, session } = await startedSession();
+  const reasoning = [];
+  const text = [];
+
+  const prompting = session.prompt('think', {
+    onText: (chunk) => text.push(chunk),
+    onReasoning: (chunk) => reasoning.push(chunk)
+  });
+  await flush();
+  transport.deliver(JSON.stringify({
+    jsonrpc: '2.0',
+    method: 'session/update',
+    params: {
+      update: {
+        sessionUpdate: 'agent_thought_chunk',
+        content: { type: 'text', text: 'weighing the options' }
+      }
+    }
+  }));
+  await flush();
+  transport.deliver(JSON.stringify({ jsonrpc: '2.0', id: 3, result: { stopReason: 'end_turn', usage: {} } }));
+
+  const result = await prompting;
+  assert.deepEqual(reasoning, ['weighing the options']);
+  assert.deepEqual(text, []);
+  assert.equal(result.text, '');
+});
+
 test('two_turns_of_one_session_run_one_after_the_other', async () => {  // The answer is kept in the session's own fields. A second turn starting
   // while the first runs would overwrite the text and the tool calls of the
   // first one.
@@ -456,4 +488,22 @@ test('an_abort_that_the_agent_ignores_frees_the_session_after_the_grace_period',
 
   assert.equal(session.dead, true, 'the session must be retired');
   await assert.rejects(prompting, /aborted/);
+});
+
+test('the_thinking_level_is_sent_once_and_remembered', async () => {
+  // The level is a session config option, not a model setting: it is sent
+  // once and stays for the session.
+  const { transport, session } = await startedSession();
+
+  const setting = session.setThoughtLevel('high');
+  await flush();
+
+  const sent = transport.sent.find((message) => message.method === 'session/set_config_option');
+  assert.deepEqual(sent.params, { sessionId: 'sess-9', configId: 'thought_level', value: 'high' });
+
+  transport.deliver(JSON.stringify({ jsonrpc: '2.0', id: sent.id, result: { configOptions: [] } }));
+  await setting;
+
+  await session.setThoughtLevel('high');
+  assert.equal(transport.sent.filter((message) => message.method === 'session/set_config_option').length, 1, 'the same level is not asked twice');
 });

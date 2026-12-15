@@ -316,3 +316,33 @@ test('recovers real thought_signature from server-side call_id cache when client
   assert.equal(modelPart.thoughtSignature, realSignature);
   assert.equal(modelPart.thought_signature, realSignature);
 });
+
+test('a thought part is streamed as reasoning, not as the answer', () => {
+  // agy sends the model's thinking as thought parts. They are output the
+  // client shows in its thinking panel, but they are not the answer.
+  const events = parseGeminiStreamEvent(JSON.stringify(frame([
+    { text: 'weighing it', thought: true },
+    { text: 'the answer' }
+  ])));
+
+  assert.deepEqual(events, [
+    { type: 'reasoning', text: 'weighing it' },
+    { type: 'text', text: 'the answer' }
+  ]);
+});
+
+test('the nonstream answer carries the reasoning beside the text', () => {
+  const result = convertGeminiResponse(sse(frame([
+    { text: 'weighing it', thought: true },
+    { text: 'the answer' }
+  ])));
+
+  assert.equal(result.message.content, 'the answer');
+  assert.equal(result.message.reasoning_content, 'weighing it');
+});
+
+test('a thought-only answer is still rejected as empty', () => {
+  // Reasoning without an answer is not an answer: the caller would show an
+  // empty reply as a success.
+  assert.throws(() => convertGeminiResponse(sse(frame([{ text: 'only thinking', thought: true }]))), /Empty upstream response/);
+});

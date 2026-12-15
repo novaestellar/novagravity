@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { agentResultToSseFrames, agentResultToJsonPayload } from '../src/data/agent-wire.mjs';
+import { agentDeltaToSseFrame, agentResultToSseFrames, agentResultToJsonPayload } from '../src/data/agent-wire.mjs';
 
 // The route above reads the upstream response as SSE or JSON, because that
 // is what the gateway sends. The agent path produces a plain result, so it
@@ -155,4 +155,20 @@ test('the_json_payload_carries_the_usage', () => {
   });
 
   assert.equal(payload.usageMetadata?.totalTokenCount, 12);
+});
+
+test('a_reasoning_chunk_becomes_a_thought_part', () => {
+  // The frame is in the gateway shape, so reasoning travels as a thought
+  // part - the shape the route already converts.
+  const frame = agentDeltaToSseFrame('', { reasoning: 'weighing it' });
+  const payload = JSON.parse(frame.replace(/^data: /, ''));
+
+  assert.deepEqual(payload.candidates[0].content.parts, [{ text: 'weighing it', thought: true }]);
+});
+
+test('a_reasoning_chunk_is_not_the_answer', () => {
+  const frame = agentDeltaToSseFrame('', { reasoning: 'weighing it' });
+  const payload = JSON.parse(frame.replace(/^data: /, ''));
+
+  assert.ok(!payload.candidates[0].content.parts.some((part) => part.text && !part.thought));
 });

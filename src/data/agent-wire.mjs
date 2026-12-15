@@ -86,13 +86,21 @@ export function agentResultToJsonPayload(result) {
  * them. A frame in any other shape is dropped there without a word - which
  * is exactly what an empty stream looks like from the outside.
  *
+ * `reasoning` is the model's thinking, not its answer: it travels as a
+ * thought part, the shape the converter already knows, so it reaches the
+ * client's thinking panel instead of its answer.
+ *
  * No finish reason here: that would end the turn at the first chunk.
  */
-export function agentDeltaToSseFrame(text, { toolCalls = null } = {}) {
+export function agentDeltaToSseFrame(text, { toolCalls = null, reasoning = null } = {}) {
   const parts = [];
 
   if (typeof text === 'string' && text.length) {
     parts.push({ text });
+  }
+
+  if (typeof reasoning === 'string' && reasoning.length) {
+    parts.push({ text: reasoning, thought: true });
   }
 
   for (const call of Array.isArray(toolCalls) ? toolCalls : []) {

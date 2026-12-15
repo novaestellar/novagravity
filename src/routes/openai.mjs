@@ -1050,6 +1050,17 @@ export function createOpenAIChatHandler(dependencies = {}) {
                 }
               };
 
+              // The model's reasoning, kept out of streamedText: it is not
+              // part of the answer, so the tail of the answer is still
+              // measured against the text alone.
+              const pushReasoning = (text) => {
+                if (!text || !agentController) return;
+                const frame = agentDeltaToSseFrame('', { reasoning: text });
+                if (frame) {
+                  try { agentController.enqueue(encoder.encode(frame)); } catch {}
+                }
+              };
+
               const finishStream = (result) => {
                 if (!agentController || agentFinished) return;
                 agentFinished = true;
@@ -1140,6 +1151,11 @@ export function createOpenAIChatHandler(dependencies = {}) {
                     agentConversationId: agentConversationFor(conversationKey),
                     signal,
                     onText: pushDelta,
+                    onReasoning: pushReasoning,
+                    // The caller's effort, when it asked for one. The
+                    // thinking level is what makes the agent emit its
+                    // reasoning at all.
+                    effort: typeof body?.reasoning_effort === 'string' ? body.reasoning_effort : null,
                     onSent: () => markAccountRequestSent(creds.account, { guard: rateGuard })
                   });
 
@@ -1544,6 +1560,13 @@ export function createOpenAIChatHandler(dependencies = {}) {
                   if (event.type === 'text') {
                     emittedAnyChunk = true;
                     writeChunk({ content: event.text });
+                  } else if (event.type === 'reasoning') {
+                    // The thinking panel of the client. It deliberately
+                    // does not count as output: a disconnect right after
+                    // thinking is retried, because a retried request is
+                    // worth more than a half-empty answer - the retry may
+                    // repeat the thinking text, which is cosmetic.
+                    writeChunk({ reasoning_content: event.text });
                   } else if (event.type === 'tool_call') {
                     // Parser emits full argument snapshots, not appendable deltas.
                     // Keep only the latest snapshot per index until successful EOF.

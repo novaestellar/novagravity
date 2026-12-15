@@ -6,8 +6,10 @@ import {
   classifyAcpToolCall,
   buildAcpInitialize,
   buildAcpSessionNew,
+  buildAcpSetConfigOption,
   buildAcpPrompt,
-  acpPermissionOptions
+  acpPermissionOptions,
+  thoughtLevelFor
 } from '../src/data/acp-protocol.mjs';
 
 // The ACP exchange, observed against the real agent:
@@ -209,4 +211,26 @@ test('a_mcp_call_for_another_server_is_not_ours', () => {
   });
 
   assert.equal(classified.kind, 'foreign');
+});
+
+test('the_caller_s_effort_is_mapped_to_the_agent_s_thinking_levels', () => {
+  // The agent offers low, medium, high and xhigh. The caller's extra levels
+  // are folded onto the nearest one; an unknown value is not guessed.
+  assert.equal(thoughtLevelFor('none'), 'low');
+  assert.equal(thoughtLevelFor('minimal'), 'low');
+  assert.equal(thoughtLevelFor('low'), 'low');
+  assert.equal(thoughtLevelFor('medium'), 'medium');
+  assert.equal(thoughtLevelFor('high'), 'high');
+  assert.equal(thoughtLevelFor('xhigh'), 'xhigh');
+  assert.equal(thoughtLevelFor('max'), 'xhigh');
+  assert.equal(thoughtLevelFor('ultra'), null);
+  assert.equal(thoughtLevelFor(null), null);
+});
+
+test('the_config_option_request_names_the_session_the_option_and_the_value', () => {
+  const message = buildAcpSetConfigOption({ sessionId: 'sess-1', configId: 'thought_level', value: 'high', id: 5 });
+
+  assert.equal(message.method, 'session/set_config_option');
+  assert.deepEqual(message.params, { sessionId: 'sess-1', configId: 'thought_level', value: 'high' });
+  assert.equal(buildAcpSetConfigOption({ sessionId: 'sess-1', configId: '', value: 'high' }), null);
 });

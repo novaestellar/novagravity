@@ -175,6 +175,46 @@ export function buildAcpSetModel({ sessionId, modelId, id = 4 } = {}) {
 }
 
 /**
+ * The thinking level, in the names the session's config option uses.
+ *
+ * The caller's `reasoning_effort` has more levels than the agent offers;
+ * the nearest one is used, and an unknown value is left alone rather than
+ * guessed.
+ */
+const THOUGHT_LEVELS = {
+  none: 'low',
+  minimal: 'low',
+  low: 'low',
+  medium: 'medium',
+  high: 'high',
+  xhigh: 'xhigh',
+  max: 'xhigh'
+};
+
+export function thoughtLevelFor(effort) {
+  const name = String(effort || '').trim().toLowerCase();
+  return THOUGHT_LEVELS[name] || null;
+}
+
+/**
+ * The request that sets one of the session's config options.
+ *
+ * The session lists them when it starts (`thought_level` among them), and
+ * this is how one is changed without starting a new session.
+ */
+export function buildAcpSetConfigOption({ sessionId, configId, value, id = 5 } = {}) {
+  const name = String(configId || '').trim();
+  if (!name || value === undefined || value === null) return null;
+
+  return {
+    jsonrpc: '2.0',
+    id,
+    method: 'session/set_config_option',
+    params: { sessionId, configId: name, value }
+  };
+}
+
+/**
  * The prompt request.
  */
 export function buildAcpPrompt({ sessionId, prompt, id = 3 } = {}) {

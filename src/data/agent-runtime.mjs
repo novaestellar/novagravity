@@ -10,6 +10,7 @@
 
 import { AcpProcessTransport } from './acp-transport.mjs';
 import { AcpSession } from './acp-session.mjs';
+import { thoughtLevelFor } from './acp-protocol.mjs';
 import { agyStreamToChunks } from './agy-bridge.mjs';
 import { buildAgentRequest, normalizeAgentResult } from './agent-transport.mjs';
 import { runAgy } from './agy-runner.mjs';
@@ -163,9 +164,11 @@ async function runViaAcp({
   conversationKey,
   agentConversationId,
   permissionHandler,
+  effort,
   signal,
   onSent,
-  onText
+  onText,
+  onReasoning
 }) {
   const startedAt = Date.now();
 
@@ -237,7 +240,16 @@ async function runViaAcp({
       try { onSent(); } catch { /* the send already happened */ }
     }
 
-    const result = await session.prompt(prompt, { onText, signal });
+    // The thinking level is what makes the model emit its reasoning at all.
+    // The caller's effort is mapped to the agent's levels; a level the agent
+    // does not offer, or a session that refuses the option, must not take
+    // the turn down - the answer is still served at the default level.
+    const thoughtLevel = thoughtLevelFor(effort);
+    if (thoughtLevel) {
+      try { await session.setThoughtLevel(thoughtLevel); } catch { /* the default level stays */ }
+    }
+
+    const result = await session.prompt(prompt, { onText, onReasoning, signal });
 
     // A quota refusal is the CLI saying "this account cannot serve". It is
     // reported as a failure, so the route moves to another account and
