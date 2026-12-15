@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 import { AcpSession, classifyStopReason } from '../src/data/acp-session.mjs';
 
@@ -395,14 +398,68 @@ test('an_unimplemented_agent_request_is_answered_with_an_error_instead_of_left_o
   transport.deliver(JSON.stringify({
     jsonrpc: '2.0',
     id: 77,
-    method: 'fs/read_text_file',
-    params: { path: 'D:\\work\\a.txt' }
+    method: 'terminal/create',
+    params: { command: 'dir' }
   }));
   await flush();
 
   const reply = transport.sent.find((message) => message.id === 77);
   assert.equal(reply?.error?.code, -32601);
-  assert.match(reply.error.message, /fs\/read_text_file/);
+  assert.match(reply.error.message, /terminal\/create/);
+});
+
+test('a_file_the_agent_asks_for_is_read_for_it', async () => {
+  // The handshake advertises the file read, so the request has to be
+  // answered with the file - not ignored, and not an error.
+  const { transport } = await startedSession();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acp-fs-'));
+  const file = path.join(dir, 'a.txt');
+  fs.writeFileSync(file, 'line1\nline2\nline3', 'utf8');
+
+  transport.deliver(JSON.stringify({
+    jsonrpc: '2.0',
+    id: 80,
+    method: 'fs/read_text_file',
+    params: { path: file, line: 2, limit: 1 }
+  }));
+  await flush();
+
+  const reply = transport.sent.find((message) => message.id === 80);
+  assert.equal(reply.result.content, 'line2');
+});
+
+test('a_file_the_agent_writes_is_written_for_it', async () => {
+  const { transport } = await startedSession();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acp-fs-'));
+  const file = path.join(dir, 'sub', 'b.txt');
+
+  transport.deliver(JSON.stringify({
+    jsonrpc: '2.0',
+    id: 81,
+    method: 'fs/write_text_file',
+    params: { path: file, content: 'written by the agent' }
+  }));
+  await flush();
+
+  const reply = transport.sent.find((message) => message.id === 81);
+  assert.equal(reply.result, null);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'written by the agent');
+});
+
+test('a_file_request_that_fails_is_an_error_reply_not_a_hang', async () => {
+  const { transport } = await startedSession();
+  const missing = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'acp-fs-')), 'nope.txt');
+
+  transport.deliver(JSON.stringify({
+    jsonrpc: '2.0',
+    id: 82,
+    method: 'fs/read_text_file',
+    params: { path: missing }
+  }));
+  await flush();
+
+  const reply = transport.sent.find((message) => message.id === 82);
+  assert.equal(reply.error.code, -32603);
 });
 
 test('the_reasoning_chunks_reach_the_caller_but_not_the_answer', async () => {

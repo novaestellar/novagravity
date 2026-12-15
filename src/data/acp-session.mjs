@@ -10,6 +10,9 @@
  * permission requests.
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
+
 import {
   acpPermissionOptions,
   buildAcpCancel,
@@ -100,16 +103,64 @@ export class AcpSession {
       return;
     }
 
-    // Anything else the agent asks the client for - a file read, a terminal -
-    // is not implemented here. It still has to get an answer: a request left
-    // open keeps the agent waiting for its whole timeout. An error tells the
-    // agent at once that the client cannot do it, so it can fall back.
+    // The agent may ask the client for file access instead of using its own
+    // tools. The client advertised the capability, so it has to answer:
+    // a request left open keeps the agent waiting for its whole timeout.
     if (message.kind === 'request') {
-      this.transport.send({
-        jsonrpc: '2.0',
-        id: message.id,
-        error: { code: -32601, message: `the client does not implement ${message.method}` }
-      });
+      this.handleClientRequest(message);
+    }
+  }
+
+  /**
+   * A request from the agent for something the client does.
+   *
+   * The file read and write are what the handshake advertised. A relative
+   * path is resolved against the session's workspace, and nothing is
+   * assumed about the path being inside it: the agent already reads and
+   * writes files with its own tools under the same user, so refusing
+   * outside paths here would only break a legitimate request.
+   *
+   * Everything else - a terminal - is answered with an error, at once,
+   * rather than left open.
+   */
+  handleClientRequest(message) {
+    const params = message.params || {};
+
+    const reply = (result) => this.transport.send({ jsonrpc: '2.0', id: message.id, result });
+    const fail = (code, text) => this.transport.send({ jsonrpc: '2.0', id: message.id, error: { code, message: text } });
+
+    const resolvePath = (value) => {
+      const raw = String(value || '').trim();
+      if (!raw) return null;
+      return path.isAbsolute(raw) ? raw : path.resolve(this.cwd || process.cwd(), raw);
+    };
+
+    try {
+      if (message.method === 'fs/read_text_file') {
+        const target = resolvePath(params.path);
+        if (!target) return fail(-32602, 'fs/read_text_file needs a path');
+
+        const text = fs.readFileSync(target, 'utf8');
+        const lines = text.split('\n');
+        const start = Number.isInteger(params.line) && params.line > 0 ? params.line - 1 : 0;
+        const limit = Number.isInteger(params.limit) && params.limit > 0 ? params.limit : null;
+
+        return reply({ content: (limit ? lines.slice(start, start + limit) : lines.slice(start)).join('\n') });
+      }
+
+      if (message.method === 'fs/write_text_file') {
+        const target = resolvePath(params.path);
+        if (!target) return fail(-32602, 'fs/write_text_file needs a path');
+        if (typeof params.content !== 'string') return fail(-32602, 'fs/write_text_file needs the content');
+
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, params.content, 'utf8');
+        return reply(null);
+      }
+
+      return fail(-32601, `the client does not implement ${message.method}`);
+    } catch (error) {
+      return fail(-32603, String(error?.message || error).slice(0, 200));
     }
   }
 
@@ -238,6 +289,9 @@ export class AcpSession {
    * accepts it on both the create and the load request.
    */
   async start({ cwd, mcpServers = [], resumeConversationId = null, model = null, systemPromptAppend = null } = {}) {
+    // The workspace, for the file requests the agent sends the client: a
+    // relative path it names is relative to where the session runs.
+    this.cwd = cwd || null;
     const handshake = await this.request(buildAcpInitialize());
 
     const append = String(systemPromptAppend || '').trim();
