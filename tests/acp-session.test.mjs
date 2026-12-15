@@ -404,3 +404,56 @@ test('an_unimplemented_agent_request_is_answered_with_an_error_instead_of_left_o
   assert.equal(reply?.error?.code, -32601);
   assert.match(reply.error.message, /fs\/read_text_file/);
 });
+
+test('two_turns_of_one_session_run_one_after_the_other', async () => {  // The answer is kept in the session's own fields. A second turn starting
+  // while the first runs would overwrite the text and the tool calls of the
+  // first one.
+  const { transport, session } = await startedSession();
+
+  const first = session.prompt('first');
+  await flush();
+  const second = session.prompt('second');
+  await flush();
+
+  const prompts = () => transport.sent.filter((message) => message.method === 'session/prompt');
+  assert.equal(prompts().length, 1, 'the second turn must wait for the first');
+
+  transport.deliver(JSON.stringify({
+    jsonrpc: '2.0',
+    method: 'session/update',
+    params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'hello' } } }
+  }));
+  transport.deliver(JSON.stringify({ jsonrpc: '2.0', id: 3, result: { stopReason: 'end_turn', usage: {} } }));
+  const firstResult = await first;
+  await flush();
+  assert.equal(prompts().length, 2, 'the second turn goes out after the first is done');
+
+  transport.deliver(JSON.stringify({
+    jsonrpc: '2.0',
+    method: 'session/update',
+    params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'world' } } }
+  }));
+  transport.deliver(JSON.stringify({ jsonrpc: '2.0', id: 4, result: { stopReason: 'end_turn', usage: {} } }));
+  const secondResult = await second;
+
+  assert.equal(firstResult.text, 'hello');
+  assert.equal(secondResult.text, 'world', 'the second turn must not inherit the first turn\'s text');
+});
+
+test('an_abort_that_the_agent_ignores_frees_the_session_after_the_grace_period', async () => {
+  // A cancel usually ends the turn at once. If the agent ignores it, the
+  // session must not stay busy for its whole timeout: after the grace period
+  // the turn fails and the session is retired.
+  const { transport, session } = await startedSession({ abortGraceMs: 30 });
+  const controller = new AbortController();
+
+  const prompting = session.prompt('a long task', { signal: controller.signal });
+  await flush();
+  controller.abort();
+
+  assert.ok(transport.sent.find((message) => message.method === 'session/cancel'), 'the agent must be told to stop');
+  await new Promise((resolve) => setTimeout(resolve, 70));
+
+  assert.equal(session.dead, true, 'the session must be retired');
+  await assert.rejects(prompting, /aborted/);
+});

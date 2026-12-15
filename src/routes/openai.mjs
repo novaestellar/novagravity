@@ -1180,6 +1180,12 @@ export function createOpenAIChatHandler(dependencies = {}) {
                   throw error;
                 });
 
+              // In the streaming case nobody awaits this promise again: the
+              // response was handed back and the frames are written as they
+              // arrive. Without a handler the rethrow above would surface as
+              // an unhandled rejection.
+              if (isStream) agentPromise.catch(() => {});
+
               if (!isStream) {
                 // The non-streaming path waits for the whole answer.
                 const result = await agentPromise;

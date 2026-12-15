@@ -46,11 +46,12 @@ export class AcpSession {
    *   (request) => { allowed, optionId }.
    * @param {number} [options.timeoutMs] - how long a request may wait.
    */
-  constructor({ transport, executor = null, permissionHandler = null, timeoutMs = 600_000 } = {}) {
+  constructor({ transport, executor = null, permissionHandler = null, timeoutMs = 600_000, abortGraceMs = 10_000 } = {}) {
     this.transport = transport;
     this.executor = executor;
     this.permissionHandler = permissionHandler;
     this.timeoutMs = timeoutMs;
+    this.abortGraceMs = abortGraceMs;
 
     this.sessionId = null;
     this.nextId = 1;
@@ -62,6 +63,11 @@ export class AcpSession {
     this.toolCalls = [];
     this.text = '';
     this.promptDone = null;
+    // One prompt at a time. The pool hands the same session to concurrent
+    // requests of one conversation, and the text, the tool calls and the
+    // refusal flag are fields of the session: two prompts at once would
+    // overwrite each other's answer.
+    this.promptQueue = Promise.resolve();
 
     transport.onMessage((line) => this.handleLine(line));
   }
@@ -288,8 +294,19 @@ export class AcpSession {
    * `onText` receives each chunk as it arrives, so a caller can stream.
    * `signal` is the caller's abort: when it fires, the agent is told to
    * stop working on this turn instead of being left to its timeout.
+   *
+   * Turns of one session run one after another: the answer is kept in the
+   * session's own fields, so a second turn starting while the first is still
+   * running would read the first one's text as its own.
    */
-  async prompt(text, { onText = null, signal = null } = {}) {
+  prompt(text, options = {}) {
+    const run = this.promptQueue.then(() => this.runPrompt(text, options));
+    this.promptQueue = run.catch(() => {});
+    return run;
+  }
+
+  async runPrompt(text, { onText = null, signal = null } = {}) {
+    if (this.dead) throw new Error('the session is closed');
     this.text = '';
     this.toolCalls = [];
     this.refused = false;
@@ -300,7 +317,24 @@ export class AcpSession {
         this.transport.send(buildAcpCancel({ sessionId: this.sessionId }));
       } catch { /* the agent is gone; the timeout will settle the request */ }
     };
-    const onAbort = () => cancel();
+    // The agent usually answers a cancelled prompt at once, and the session
+    // stays usable. If it does not, waiting for its whole timeout would keep
+    // the session busy and every later turn would queue behind a turn nobody
+    // wants. So the abort starts a grace period: after it, the turn fails and
+    // the session is retired (the pool drops a dead one).
+    let abortTimer = null;
+    const onAbort = () => {
+      cancel();
+      if (abortTimer) return;
+      abortTimer = setTimeout(() => {
+        this.dead = true;
+        for (const [id, waiter] of this.pending) {
+          this.pending.delete(id);
+          waiter.reject(new Error('the caller aborted the turn and the agent did not stop'));
+        }
+        try { this.transport.close?.(); } catch {}
+      }, this.abortGraceMs);
+    };
     if (signal) {
       if (signal.aborted) cancel();
       else signal.addEventListener('abort', onAbort, { once: true });
@@ -311,6 +345,7 @@ export class AcpSession {
       result = await this.request(buildAcpPrompt({ sessionId: this.sessionId, prompt: text }));
     } finally {
       this.promptDone = null;
+      if (abortTimer) clearTimeout(abortTimer);
       if (signal) signal.removeEventListener('abort', onAbort);
     }
 
