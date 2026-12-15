@@ -27,6 +27,7 @@ import { fetchAccountSnapshot, switchAccount } from '../data/agy-swap-client.mjs
 import { summarizeSwapAccounts } from '../data/swap-summary.mjs';
 import { proxyTargetForAccount } from '../data/proxy-plan.mjs';
 import { mcpServerUrl } from '../data/server-address.mjs';
+import { resolveCallerCwd } from '../data/caller-cwd.mjs';
 import { isQuotaRefusal, moveToStandby, servingAccount } from '../data/quota-fallback.mjs';
 import {
   accountSessionScope,
@@ -1007,6 +1008,11 @@ export function createOpenAIChatHandler(dependencies = {}) {
                   : null;
               const prompt = flattenForAgent(payloadReq, systemPrompt);
 
+              // The caller's folder, named in its system prompt. The agent
+              // runs there so its own file tools see the same workspace the
+              // caller does; without it they see the gateway's folder.
+              const agentCwd = resolveCallerCwd({ systemPrompt });
+
               const conversationKey = mcpConversationKey(body);
 
               // The streaming path: the agent produces its answer in
@@ -1121,7 +1127,7 @@ export function createOpenAIChatHandler(dependencies = {}) {
                     prompt,
                     model,
                     tools: callerTools,
-                    cwd: process.cwd(),
+                    cwd: agentCwd,
                     // The MCP server keeps the tools of one conversation apart
                     // from another's, so the agent sees only the tools this
                     // request declared. The address carries the key, because the

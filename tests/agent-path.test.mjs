@@ -131,3 +131,11 @@ test('a_request_with_the_caller_tools_steers_the_agent_to_them', async () => {
   assert.match(agentRuntime, /systemPromptAppend/, 'the steering must travel through the append channel');
   assert.match(agentRuntime, /\(tools \|\| \[\]\)\.length \? CALLER_TOOLS_STEERING : null/, 'only a request with tools is steered');
 });
+
+test('the_agent_runs_in_the_caller_s_folder_when_the_request_names_one', () => {
+  // The request has no cwd field, but the caller's system prompt names its
+  // folder. Running the agent there makes its own file tools see the same
+  // workspace the caller does. The gateway's folder is only the fallback.
+  assert.match(openai, /resolveCallerCwd\(/, 'the route must resolve the caller folder');
+  assert.doesNotMatch(openai, /cwd: process\.cwd\(\)/, 'the agent must not be pinned to the gateway folder');
+});

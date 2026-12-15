@@ -103,7 +103,7 @@ export function describeAgentPool() {
  * disk, so a conversation can be resumed. Resuming is what saves the start
  * up: a second turn of the same conversation does not pay for it again.
  */
-async function runViaPrint({ prompt, model, systemPrompt, conversationId, effort, signal, onSent }) {
+async function runViaPrint({ prompt, model, systemPrompt, conversationId, effort, cwd, signal, onSent }) {
   const startedAt = Date.now();
 
   const result = await runAgy({
@@ -112,6 +112,9 @@ async function runViaPrint({ prompt, model, systemPrompt, conversationId, effort
     systemPrompt,
     conversationId,
     effort,
+    // The same workspace as the ACP path: the caller's folder when the
+    // request named one, the gateway's otherwise.
+    cwd,
     signal,
     timeoutMs: 600_000
   });
