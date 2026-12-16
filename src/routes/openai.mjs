@@ -110,25 +110,54 @@ class AgentResponse extends Error {
 // tools themselves identify the conversation, because a request that
 // declares the same tools is the same conversation as far as the MCP server
 // is concerned.
-function mcpConversationKey(body) {
+// What a conversation starts with: the first user message.
+//
+// The message stays the same while the history grows, so it tells one
+// conversation from another even when the client sends no id of its own.
+// Without it every conversation declaring the same tools shares one key,
+// and with one key they share one agent conversation: a reply from one chat
+// is remembered while answering another.
+function conversationStart(body) {
+  const messages = Array.isArray(body?.messages) ? body.messages : [];
+  const first = messages.find((message) => message?.role === 'user');
+  if (!first) return '';
+
+  const content = first.content;
+  let text = '';
+  if (typeof content === 'string') {
+    text = content;
+  } else if (Array.isArray(content)) {
+    text = content
+      .map((part) => (typeof part === 'string' ? part : part?.type === 'text' ? part.text || '' : ''))
+      .filter(Boolean)
+      .join('\n');
+  }
+  if (!text.trim()) text = JSON.stringify(content ?? '');
+
+  return crypto.createHash('sha1').update(text).digest('hex').slice(0, 16);
+}
+
+export function mcpConversationKey(body) {
   // The key has to be the same for every turn of one conversation, or the
   // second turn starts a fresh agent conversation and the tool result never
   // reaches the agent.
   //
   // The tools are the reliable part: a conversation declares the same tools
-  // in every turn. The caller's own id is used as a suffix when it is there,
-  // but on its own it is not enough - a client that sends it in one turn and
-  // not in the next would split the conversation in two.
+  // in every turn. The first message separates two conversations that
+  // declare the same tools. The caller's own id is used as a suffix when it
+  // is there, but on its own it is not enough - a client that sends it in
+  // one turn and not in the next would split the conversation in two.
   const tools = Array.isArray(body?.tools) ? body.tools : [];
   const signature = tools
     .map((tool) => `${tool?.function?.name || ''}`)
     .sort()
     .join(',');
 
+  const start = conversationStart(body);
   const sessionId = body?.user || body?.session_id || body?.conversation_id;
   const suffix = typeof sessionId === 'string' && sessionId.trim() ? `:${sessionId.trim().slice(0, 60)}` : '';
 
-  return `tools:${signature || 'none'}${suffix}`;
+  return `tools:${signature || 'none'}${start ? `:${start}` : ''}${suffix}`;
 }
 // The agent's own conversation id, kept per conversation.
 //
