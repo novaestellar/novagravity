@@ -346,3 +346,40 @@ test('a thought-only answer is still rejected as empty', () => {
   // empty reply as a success.
   assert.throws(() => convertGeminiResponse(sse(frame([{ text: 'only thinking', thought: true }]))), /Empty upstream response/);
 });
+
+test('an image in a user message becomes an inline part', () => {
+  // The image is content like the text. It travels in the same message so
+  // the agent can see both.
+  const converted = convertOpenAIChatRequest({
+    messages: [{
+      role: 'user',
+      content: [
+        { type: 'text', text: 'what is this?' },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }
+      ]
+    }]
+  });
+
+  const last = converted.request.contents.at(-1);
+  assert.deepEqual(last.parts, [
+    { text: 'what is this?' },
+    { inlineData: { mimeType: 'image/png', data: 'AAAA' } }
+  ]);
+});
+
+test('an image link is not downloaded and not carried', () => {
+  // Only the bytes that travel with the request are used; the gateway will
+  // not fetch an arbitrary address for the model.
+  const converted = convertOpenAIChatRequest({
+    messages: [{
+      role: 'user',
+      content: [
+        { type: 'text', text: 'what is this?' },
+        { type: 'image_url', image_url: { url: 'https://example.test/cat.png' } }
+      ]
+    }]
+  });
+
+  const last = converted.request.contents.at(-1);
+  assert.ok(!last.parts.some((part) => part.inlineData), 'no image part for a link');
+});

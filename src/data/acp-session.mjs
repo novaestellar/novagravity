@@ -387,7 +387,7 @@ export class AcpSession {
     return run;
   }
 
-  async runPrompt(text, { onText = null, onReasoning = null, signal = null } = {}) {
+  async runPrompt(text, { onText = null, onReasoning = null, images = [], signal = null } = {}) {
     if (this.dead) throw new Error('the session is closed');
     this.text = '';
     this.toolCalls = [];
@@ -424,7 +424,7 @@ export class AcpSession {
 
     let result;
     try {
-      result = await this.request(buildAcpPrompt({ sessionId: this.sessionId, prompt: text }));
+      result = await this.request(buildAcpPrompt({ sessionId: this.sessionId, prompt: text, images }));
     } finally {
       this.promptDone = null;
       if (abortTimer) clearTimeout(abortTimer);

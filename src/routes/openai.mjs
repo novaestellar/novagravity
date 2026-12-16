@@ -196,6 +196,30 @@ function flattenForAgent(payloadReq, systemPrompt = null) {
   return lines.join('\n\n').trim();
 }
 
+// The images in the conversation, as the prompt blocks the agent takes.
+//
+// The text is flattened separately; an image cannot be flattened into text,
+// so it travels beside it as its own block. The agent declared it accepts
+// images, so they are not dropped on the way.
+function collectImages(payloadReq) {
+  const contents = Array.isArray(payloadReq?.contents) ? payloadReq.contents : [];
+  const images = [];
+
+  for (const content of contents) {
+    const parts = Array.isArray(content?.parts) ? content.parts : [];
+    for (const part of parts) {
+      const inline = part?.inlineData || part?.inline_data;
+      if (!inline?.data) continue;
+      images.push({
+        mimeType: inline.mimeType || inline.mime_type || 'image/png',
+        data: String(inline.data)
+      });
+    }
+  }
+
+  return images;
+}
+
 // Whether the agent path serves the requests.
 //
 // The agent path is the default: the credential stays with the official CLI,
@@ -1013,6 +1037,10 @@ export function createOpenAIChatHandler(dependencies = {}) {
               // caller does; without it they see the gateway's folder.
               const agentCwd = resolveCallerCwd({ systemPrompt });
 
+              // The images the caller sent. They ride beside the flattened
+              // text, as their own prompt blocks.
+              const agentImages = collectImages(payloadReq);
+
               const conversationKey = mcpConversationKey(body);
 
               // The streaming path: the agent produces its answer in
@@ -1152,6 +1180,7 @@ export function createOpenAIChatHandler(dependencies = {}) {
                     signal,
                     onText: pushDelta,
                     onReasoning: pushReasoning,
+                    images: agentImages,
                     // The caller's effort, when it asked for one. The
                     // thinking level is what makes the agent emit its
                     // reasoning at all.

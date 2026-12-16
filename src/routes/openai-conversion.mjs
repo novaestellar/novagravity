@@ -335,6 +335,27 @@ function messageText(content) {
   return String(content);
 }
 
+/**
+ * The images in a message, in the inline shape the rest of the pipeline uses.
+ *
+ * Only data URLs are carried: the bytes travel with the request. A link
+ * would have to be downloaded first, and the gateway is not going to fetch
+ * an arbitrary address on behalf of the model.
+ */
+function messageImages(content) {
+  if (!Array.isArray(content)) return [];
+
+  const images = [];
+  for (const part of content) {
+    if (part?.type !== 'image_url') continue;
+    const url = typeof part.image_url === 'string' ? part.image_url : part.image_url?.url;
+    const match = /^data:([^;,]+);base64,(.+)$/s.exec(String(url || '').trim());
+    if (!match) continue;
+    images.push({ mimeType: match[1], data: match[2] });
+  }
+  return images;
+}
+
 function toolResultPart(message, functionNameByCallId = new Map()) {
   const callId = message.tool_call_id ? String(message.tool_call_id) : '';
   const expectedName = functionNameByCallId.get(callId);
@@ -397,6 +418,11 @@ export function convertOpenAIChatRequest(body = {}, options = {}) {
     let hasFunctionCall = false;
     const text = messageText(message.content);
     if (text) parts.push({ text });
+    // An image is content like the text: it goes in the same message, in
+    // the inline shape the agent prompt carries.
+    if (role === 'user') {
+      for (const image of messageImages(message.content)) parts.push({ inlineData: image });
+    }
     if (role === 'model' && Array.isArray(message.tool_calls)) {
       for (const call of message.tool_calls) {
         if (call?.type !== 'function' || !call.function?.name) continue;

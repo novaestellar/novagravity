@@ -216,15 +216,35 @@ export function buildAcpSetConfigOption({ sessionId, configId, value, id = 5 } =
 
 /**
  * The prompt request.
+ *
+ * The prompt is a list of content blocks: the text, and any image the caller
+ * sent along. The agent declared it takes images, so an image the caller sent
+ * is not dropped on the way.
  */
-export function buildAcpPrompt({ sessionId, prompt, id = 3 } = {}) {
+export function buildAcpPrompt({ sessionId, prompt, images = [], id = 3 } = {}) {
+  const blocks = [];
+
+  const text = String(prompt ?? '');
+  if (text) blocks.push({ type: 'text', text });
+
+  for (const image of Array.isArray(images) ? images : []) {
+    if (!image?.data) continue;
+    blocks.push({
+      type: 'image',
+      mimeType: String(image.mimeType || 'image/png'),
+      data: String(image.data)
+    });
+  }
+
+  if (!blocks.length) blocks.push({ type: 'text', text });
+
   return {
     jsonrpc: '2.0',
     id,
     method: 'session/prompt',
     params: {
       sessionId,
-      prompt: [{ type: 'text', text: String(prompt ?? '') }]
+      prompt: blocks
     }
   };
 }

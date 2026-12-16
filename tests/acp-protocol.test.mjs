@@ -234,3 +234,23 @@ test('the_config_option_request_names_the_session_the_option_and_the_value', () 
   assert.deepEqual(message.params, { sessionId: 'sess-1', configId: 'thought_level', value: 'high' });
   assert.equal(buildAcpSetConfigOption({ sessionId: 'sess-1', configId: '', value: 'high' }), null);
 });
+
+test('the_prompt_carries_the_images_beside_the_text', () => {
+  // The agent declared it takes images (promptCapabilities.image), so an
+  // image the caller sent travels as its own block, not dropped.
+  const message = buildAcpPrompt({
+    sessionId: 'sess-1',
+    prompt: 'what is this?',
+    images: [{ mimeType: 'image/png', data: 'AAAA' }]
+  });
+
+  assert.deepEqual(message.params.prompt, [
+    { type: 'text', text: 'what is this?' },
+    { type: 'image', mimeType: 'image/png', data: 'AAAA' }
+  ]);
+});
+
+test('a_prompt_without_text_still_has_a_block', () => {
+  const message = buildAcpPrompt({ sessionId: 'sess-1', prompt: '' });
+  assert.deepEqual(message.params.prompt, [{ type: 'text', text: '' }]);
+});

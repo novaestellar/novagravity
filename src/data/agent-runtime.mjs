@@ -159,6 +159,7 @@ async function runViaAcp({
   model,
   systemPrompt,
   tools,
+  images,
   cwd,
   mcpServerUrl,
   conversationKey,
@@ -249,7 +250,7 @@ async function runViaAcp({
       try { await session.setThoughtLevel(thoughtLevel); } catch { /* the default level stays */ }
     }
 
-    const result = await session.prompt(prompt, { onText, onReasoning, signal });
+    const result = await session.prompt(prompt, { onText, onReasoning, images, signal });
 
     // A quota refusal is the CLI saying "this account cannot serve". It is
     // reported as a failure, so the route moves to another account and
