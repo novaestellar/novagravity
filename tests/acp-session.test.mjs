@@ -28,6 +28,16 @@ class FakeTransport {
     this.listeners.push(listener);
   }
 
+  exitListeners = [];
+
+  onExit(listener) {
+    this.exitListeners.push(listener);
+  }
+
+  emitExit(code) {
+    for (const listener of this.exitListeners) listener(code);
+  }
+
   deliver(message) {
     for (const listener of this.listeners) listener(message);
   }
@@ -592,4 +602,31 @@ test('a_failed_turn_is_closed_too', async () => {
   transport.deliver(JSON.stringify({ jsonrpc: '2.0', id: 3, error: { code: -1, message: 'boom' } }));
   await assert.rejects(prompting);
   assert.deepEqual(events, ['start', 'end:turn-2']);
+});
+
+test('a_dead_agent_process_fails_the_request_instead_of_hanging', async () => {
+  // Without the exit listener the session looks alive, the pool hands it out
+  // again, and every request waits for the whole 600s timeout.
+  const { transport, session } = await startedSession();
+  const prompting = session.prompt('hello');
+  await flush();
+  transport.emitExit(1);
+  await assert.rejects(prompting, /exited/);
+  assert.equal(session.dead, true);
+});
+
+test('a_failed_resume_is_remembered', async () => {
+  // The conversation could not be loaded: the fresh session has no memory of
+  // it, so the caller must send the whole prompt once instead of the delta.
+  const transport = new FakeTransport();
+  const session = new AcpSession({ transport });
+  const pending = session.start({ cwd: 'D:\\work', resumeConversationId: 'conv-1' });
+  await flush();
+  transport.deliver(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: 1 } }));
+  await flush();
+  transport.deliver(JSON.stringify({ jsonrpc: '2.0', id: 2, error: { code: -1, message: 'no such session' } }));
+  await flush();
+  transport.deliver(JSON.stringify({ jsonrpc: '2.0', id: 3, result: { sessionId: 'sess-new' } }));
+  await pending;
+  assert.equal(session.resumeFailed, true);
 });

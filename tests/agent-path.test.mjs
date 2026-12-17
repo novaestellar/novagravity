@@ -178,3 +178,14 @@ test('a_session_that_fails_to_start_is_closed', async () => {
   const agentRuntime = await fs.readFile('src/data/agent-runtime.mjs', 'utf-8');
   assert.match(agentRuntime, /catch \(error\) \{\s*try \{ created\.close\(\); \} catch \{\}\s*throw error;/s);
 });
+
+test('an_unresumable_session_gets_the_full_prompt_once', async () => {
+  // The load can fail (the conversation is gone, or it lives on another
+  // account). The fresh session then has no memory, and a delta alone would
+  // arrive without context. The full prompt is kept and used once.
+  const agentRuntime = await fs.readFile('src/data/agent-runtime.mjs', 'utf-8');
+  assert.match(openai, /const fullPrompt = resumingAgent \? flattenForAgent\(payloadReq, systemPrompt\) : prompt;/, 'the route must keep the full prompt for a delta turn');
+  assert.match(openai, /fullPrompt,/, 'the full prompt must reach the runtime');
+  assert.match(agentRuntime, /if \(session\.resumeFailed\) \{/, 'the runtime must fall back on a failed resume');
+  assert.match(agentRuntime, /promptText = fullPrompt \|\| prompt;/, 'the fallback is the full prompt');
+});

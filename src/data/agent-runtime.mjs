@@ -184,6 +184,7 @@ export function looksLikeWaitingForCaller(text) {
  */
 async function runViaAcp({
   prompt,
+  fullPrompt,
   model,
   systemPrompt,
   tools,
@@ -286,12 +287,21 @@ async function runViaAcp({
       try { await session.setThoughtLevel(thoughtLevel); } catch { /* the default level stays */ }
     }
 
+    // A session that could not load the conversation has no memory of it.
+    // The caller may have sent only the new messages; the whole prompt goes
+    // once instead, and the next turn can use the delta again.
+    let promptText = prompt;
+    if (session.resumeFailed) {
+      session.resumeFailed = false;
+      promptText = fullPrompt || prompt;
+    }
+
     // The calls this turn asked for, filled when the turn closes. The turn
     // opens and closes inside the session's prompt queue, so a retry, a
     // cancellation or a concurrent request of the same conversation can
     // never read these calls as its own.
     let pending = [];
-    const result = await session.prompt(prompt, {
+    const result = await session.prompt(promptText, {
       onText,
       onReasoning,
       images,

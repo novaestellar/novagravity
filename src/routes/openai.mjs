@@ -1127,6 +1127,11 @@ export function createOpenAIChatHandler(dependencies = {}) {
                 instructionsChanged ? systemPrompt : null
               );
 
+              // When the session turns out not to be resumable, the delta
+              // would arrive without context. The full prompt is kept for
+              // that case - it is only built when a delta is used.
+              const fullPrompt = resumingAgent ? flattenForAgent(payloadReq, systemPrompt) : prompt;
+
               // The caller's folder, named in its system prompt. The agent
               // runs there so its own file tools see the same workspace the
               // caller does; without it they see the gateway's folder.
@@ -1266,6 +1271,7 @@ export function createOpenAIChatHandler(dependencies = {}) {
 
                   const result = await runAgentRequest({
                     prompt,
+                    fullPrompt,
                     model,
                     tools: callerTools,
                     cwd: agentCwd,

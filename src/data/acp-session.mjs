@@ -74,6 +74,25 @@ export class AcpSession {
     this.promptQueue = Promise.resolve();
 
     transport.onMessage((line) => this.handleLine(line));
+
+    // The agent process can die mid-turn. Without this the session would look
+    // alive and every request on it would wait for the whole timeout.
+    transport.onExit?.((code) => this.handleExit(code));
+  }
+
+  /**
+   * The agent process ended.
+   *
+   * The session is dead (the pool replaces it), and every request waiting for
+   * its reply is failed at once instead of hanging until the timeout.
+   */
+  handleExit(code) {
+    this.dead = true;
+    const reason = Number.isFinite(code) ? ` (code ${code})` : '';
+    for (const [id, waiter] of this.pending) {
+      this.pending.delete(id);
+      waiter.reject(new Error(`the agent process exited${reason}`));
+    }
   }
 
   handleLine(line) {
@@ -298,6 +317,7 @@ export class AcpSession {
     const meta = append ? { _meta: { antigravity: { systemPrompt: { append } } } } : {};
 
     let session = null;
+    this.resumeFailed = false;
     if (resumeConversationId) {
       try {
         const loaded = await this.request({
@@ -312,6 +332,10 @@ export class AcpSession {
       } catch {
         session = null;
       }
+      // The conversation could not be loaded, so the fresh session has no
+      // memory of it. The caller has to know: it may have sent only the new
+      // messages, and those alone would arrive without context.
+      if (!session) this.resumeFailed = true;
     }
 
     if (!session) {
