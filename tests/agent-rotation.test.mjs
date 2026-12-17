@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { agentAccountPlan, pickAgentAccount } from '../src/data/agent-rotation.mjs';
+import { agentAccountPlan, isPaidAccount, pickAgentAccount } from '../src/data/agent-rotation.mjs';
 
 // In the agent path the credential lives with the official CLI, and the swap
 // daemon decides which account is active. So the route's own account
@@ -252,4 +252,57 @@ test('the_pick_returns_nothing_when_no_account_can_serve_the_model', () => {
   });
 
   assert.equal(picked, null);
+});
+
+// The daemon's snapshot has no `paid` field: it reports the same tier name
+// ("Google AI Pro") for a trial and a paid account. The partner pool is what
+// tells them apart, and a paid account with an empty partner pool cannot
+// serve a Claude or GPT model however full its Gemini pools are.
+
+test('the_paid_account_is_recognized_by_its_partner_pool', () => {
+  const plan = agentAccountPlan({
+    snapshot: {
+      provider: 'agy',
+      active: 'trial@example.test',
+      accounts: [
+        {
+          email: 'paid@example.test', eligible: true, remainingPct: 0,
+          pools: [{ id: 'gemini-weekly', remaining_pct: 91 }, { id: '3p-5h', remaining_pct: 0 }]
+        },
+        {
+          email: 'trial@example.test', eligible: true, remainingPct: 100,
+          pools: [{ id: 'gemini-weekly', remaining_pct: 100 }]
+        }
+      ]
+    },
+    model: 'claude-opus-5-5-high'
+  });
+
+  assert.equal(plan.account, 'paid@example.test', 'the trial has no partner pool at all');
+  assert.equal(plan.needsSwap, true);
+});
+
+test('the_paid_account_with_the_most_partner_quota_goes_first', () => {
+  // The active paid account has nothing left in its partner pool. Moving to
+  // it would refuse, so the other paid account is chosen.
+  const plan = agentAccountPlan({
+    snapshot: {
+      provider: 'agy',
+      active: 'paid-empty@example.test',
+      accounts: [
+        { email: 'paid-empty@example.test', eligible: true, remainingPct: 0, pools: [{ id: '3p-5h', remaining_pct: 0 }] },
+        { email: 'paid-ok@example.test', eligible: true, remainingPct: 48.8, pools: [{ id: '3p-weekly', remaining_pct: 48.8 }] }
+      ]
+    },
+    model: 'claude-opus-5-5-high'
+  });
+
+  assert.equal(plan.account, 'paid-ok@example.test');
+  assert.equal(plan.needsSwap, true);
+});
+
+test('a_gemini_pool_does_not_make_an_account_paid', () => {
+  assert.equal(isPaidAccount({ pools: [{ id: 'gemini-weekly', remaining_pct: 100 }] }), false);
+  assert.equal(isPaidAccount({ pools: [{ id: '3p-weekly', remaining_pct: 10 }] }), true);
+  assert.equal(isPaidAccount({ paid: false, pools: [{ id: '3p-weekly', remaining_pct: 10 }] }), false, 'an explicit field wins');
 });
