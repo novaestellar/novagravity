@@ -275,6 +275,7 @@ novagravity/
 │   │   ├── credit-balances.mjs      # 读全部账号的 credits 余额（逐个切换再切回，带缓存）
 │   │   ├── rotation-state.mjs       # 当前服务账号 + 接替者（按守护进程自己的规则算）
 │   │   ├── rotation-notice.mjs      # 轮询切换状态，把「该切了」说出来
+│   │   ├── quota-fallback.mjs       # 配额拒绝识别与切号（按守护进程配额记录确认）
 │   │   ├── router-key.mjs           # 从 9Router 读活跃 API key（不硬编码）
 │   │   ├── swap-summary.mjs         # 守护进程状态整形（面板展示用）
 │   │   ├── catalog-merge.mjs        # 多账号模型目录合并（付费账号优先）
@@ -288,6 +289,8 @@ novagravity/
 │   │   ├── agent-rotation.mjs       # 按模型选择可服务的账号
 │   │   ├── model-aware-rotation.mjs # 从目录读取账号 entitlement
 │   │   ├── session-pool.mjs         # 会话池（每个会话一个 agent 进程）
+│   │   ├── agent-cursor.mjs         # 对话读取游标（只发送新消息，避免重复历史）
+│   │   ├── caller-cwd.mjs           # 调用方工作目录（agent 在其中运行）
 │   │   ├── server-address.mjs       # 监听地址与 MCP 回调地址（端口固定）
 │   │   └── json-io.mjs             # 带 BOM 容错的 JSON 读写
 │   └── routes/
@@ -298,7 +301,7 @@ novagravity/
 │       ├── quota-refresh.mjs       # 配额自动刷新调度
 │       └── status.mjs              # 状态输出防泄露过滤器
 ├── scripts/                        # 运维脚本 (故障注入、模型冒烟、回归基线)
-└── tests/                          # 自动化测试套件 (856 项测试全覆盖)
+└── tests/                          # 自动化测试套件 (950 项测试全覆盖)
 ```
 
 ---
