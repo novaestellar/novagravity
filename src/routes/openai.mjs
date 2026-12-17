@@ -19,7 +19,8 @@ import {
 } from '../data/antigravity.mjs';
 import { appendActivity } from '../data/activity.mjs';
 import { readJsonFile } from '../data/json-io.mjs';
-import { agentRequest } from '../data/agent-runtime.mjs';
+import { agentRequest, dropAgentSession } from '../data/agent-runtime.mjs';
+import { cursorIsValid, deltaContents, nextCursor, textFingerprint } from '../data/agent-cursor.mjs';
 import { agentDeltaToSseFrame, agentResultToSseFrames, agentUsageToSseFrame } from '../data/agent-wire.mjs';
 import { selectTransport } from '../data/transport.mjs';
 import { agentAccountPlan } from '../data/agent-rotation.mjs';
@@ -159,31 +160,49 @@ export function mcpConversationKey(body) {
 
   return `tools:${signature || 'none'}${start ? `:${start}` : ''}${suffix}`;
 }
-// The agent's own conversation id, kept per conversation.
+// The agent's own conversation id and read cursor, kept per conversation.
 //
 // The agent is stateless between processes: each run starts a fresh
 // conversation. So the second turn of a tool call would not know what the
 // first turn asked, and it would ask for the tool again. Resuming the
 // agent's conversation is what lets the answer reach the agent.
 //
+// The cursor is stored in the same entry as the id, because they describe
+// the same agent conversation: how far it has read. They are forgotten
+// together, so a fresh session is never given a cursor of an old one.
+//
 // The id is per conversation, so two conversations never share one.
 const agentConversations = new Map();
 
 function agentConversationFor(key) {
-  const id = agentConversations.get(key);
-  if (id) return id;
-  return null;
+  return agentConversations.get(key)?.id || null;
+}
+
+function agentCursorFor(key) {
+  const entry = agentConversations.get(key);
+  return entry ? { seen: entry.seen, lastHash: entry.lastHash, sysHash: entry.sysHash } : null;
 }
 
 function rememberAgentConversation(key, id) {
   if (!key || !id) return;
+  const entry = agentConversations.get(key) || {};
   // The map only holds the recent conversations: an old one is not worth
   // remembering, and the agent's own storage grows either way.
-  if (agentConversations.size > 200) {
+  if (agentConversations.size > 200 && !agentConversations.has(key)) {
     const oldest = agentConversations.keys().next().value;
     agentConversations.delete(oldest);
   }
-  agentConversations.set(key, id);
+  agentConversations.set(key, { ...entry, id });
+}
+
+function rememberAgentCursor(key, cursor) {
+  if (!key || !cursor) return;
+  const entry = agentConversations.get(key) || {};
+  agentConversations.set(key, { ...entry, ...cursor });
+}
+
+function forgetAgentConversation(key) {
+  agentConversations.delete(key);
 }
 
 // The conversation, as the one prompt the agent takes.
@@ -1059,7 +1078,36 @@ export function createOpenAIChatHandler(dependencies = {}) {
                 : Array.isArray(systemInstruction?.parts)
                   ? systemInstruction.parts.map((part) => part.text || '').join('\n').trim()
                   : null;
-              const prompt = flattenForAgent(payloadReq, systemPrompt);
+
+              const conversationKey = mcpConversationKey(body);
+
+              // The agent's session keeps its own memory of the conversation,
+              // and the caller sends the whole conversation again on every
+              // turn. Forwarding all of it would show the conversation twice
+              // and grow the prompt by the whole history every turn, so only
+              // the messages the agent has not read are sent.
+              //
+              // A caller that rewrote its history (compaction, edit) no
+              // longer matches the cursor: the agent's memory of it is
+              // stale, so the session is dropped and the whole conversation
+              // is sent to a fresh one.
+              const agentContents = Array.isArray(payloadReq?.contents) ? payloadReq.contents : [];
+              const agentCursor = agentCursorFor(conversationKey);
+              const resumingAgent = cursorIsValid(agentContents, agentCursor);
+              if (!resumingAgent && agentCursor?.seen) {
+                forgetAgentConversation(conversationKey);
+                dropAgentSession(conversationKey);
+              }
+
+              const freshContents = resumingAgent ? deltaContents(agentContents, agentCursor) : agentContents;
+              // The instructions are part of what was sent before: they are
+              // repeated only when they changed (or on the first turn).
+              const instructionsChanged = !resumingAgent
+                || agentCursor?.sysHash !== textFingerprint(systemPrompt);
+              const prompt = flattenForAgent(
+                { ...payloadReq, contents: freshContents },
+                instructionsChanged ? systemPrompt : null
+              );
 
               // The caller's folder, named in its system prompt. The agent
               // runs there so its own file tools see the same workspace the
@@ -1067,10 +1115,9 @@ export function createOpenAIChatHandler(dependencies = {}) {
               const agentCwd = resolveCallerCwd({ systemPrompt });
 
               // The images the caller sent. They ride beside the flattened
-              // text, as their own prompt blocks.
-              const agentImages = collectImages(payloadReq);
-
-              const conversationKey = mcpConversationKey(body);
+              // text, as their own prompt blocks - only the new ones, since
+              // the agent's memory already holds the earlier turns.
+              const agentImages = collectImages({ contents: freshContents });
 
               // The streaming path: the agent produces its answer in
               // chunks, and each chunk becomes a frame as it arrives. The
@@ -1191,6 +1238,12 @@ export function createOpenAIChatHandler(dependencies = {}) {
                 let lastResult = null;
 
                 for (let attempt = 0; attempt <= MAX_ACCOUNT_ROTATIONS; attempt += 1) {
+                  // Each attempt writes its own answer. A previous attempt's
+                  // text is not this attempt's, and keeping it would make the
+                  // whole answer look streamed when it was not - the tail
+                  // would be written a second time.
+                  streamedText = '';
+
                   const result = await runAgentRequest({
                     prompt,
                     model,
@@ -1278,6 +1331,13 @@ export function createOpenAIChatHandler(dependencies = {}) {
                 .then((result) => {
                   agentResult = result;
                   rememberAgentConversation(conversationKey, result.conversationId);
+                  // The turn was delivered: the agent has now read up to the
+                  // end of what the caller sent, so the next turn only sends
+                  // what comes after it. A failed turn leaves the cursor
+                  // where it was - resending is safe, skipping is not.
+                  if (result?.ok) {
+                    rememberAgentCursor(conversationKey, nextCursor(agentContents, { systemPrompt }));
+                  }
                   // A text answer that arrived as one chunk still has to be
                   // written, because the agent may not have streamed it.
                   if (result.text && !isStream) return result;

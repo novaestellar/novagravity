@@ -95,6 +95,16 @@ export function describeAgentPool() {
 }
 
 /**
+ * Drop the pooled session of a conversation.
+ *
+ * The caller rewrote its history, so the session's memory of it is stale:
+ * the next request must start fresh instead of resuming it.
+ */
+export function dropAgentSession(conversationKey) {
+  if (conversationKey) agentPool.drop(conversationKey);
+}
+
+/**
  * The print transport: one agy run, one response.
  *
  * The whole answer arrives as a string, so it cannot be streamed. The tool

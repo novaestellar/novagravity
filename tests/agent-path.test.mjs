@@ -139,3 +139,35 @@ test('the_agent_runs_in_the_caller_s_folder_when_the_request_names_one', () => {
   assert.match(openai, /resolveCallerCwd\(/, 'the route must resolve the caller folder');
   assert.doesNotMatch(openai, /cwd: process\.cwd\(\)/, 'the agent must not be pinned to the gateway folder');
 });
+
+test('a_retry_starts_with_a_clean_streamed_text', () => {
+  // The text of one attempt is not the text of the next. Without the reset
+  // the second attempt appends to the first one's, and the answer is written
+  // twice.
+  const resets = (openai.match(/streamedText = '';/g) || []).length;
+  assert.ok(resets >= 2, `the loop must reset streamedText (found ${resets} resets)`);
+});
+
+test('a_resumed_conversation_sends_only_the_new_messages', () => {
+  // The agent keeps its own memory of the conversation. Sending the whole
+  // history again on every turn shows it twice and grows the prompt by the
+  // whole history each turn - it was cut off in a long conversation.
+  assert.match(openai, /cursorIsValid\(agentContents, agentCursor\)/, 'the route must check the cursor');
+  assert.match(openai, /deltaContents\(agentContents, agentCursor\)/, 'the route must send the delta');
+  assert.match(openai, /contents: freshContents/, 'the flattening must use the delta');
+});
+
+test('a_rewritten_history_starts_a_fresh_session', () => {
+  // After a compaction or an edit the agent's memory of the old history is
+  // stale. The cursor no longer matches, and both the conversation id and
+  // the pooled session have to go, or the agent would answer from the old
+  // history while the caller shows the new one.
+  assert.match(openai, /forgetAgentConversation\(conversationKey\)/);
+  assert.match(openai, /dropAgentSession\(conversationKey\)/);
+});
+
+test('the_cursor_moves_only_after_a_delivered_turn', () => {
+  // A failed turn leaves the cursor where it was: resending is safe,
+  // skipping is not.
+  assert.match(openai, /if \(result\?\.ok\) \{\s*rememberAgentCursor\(/s);
+});

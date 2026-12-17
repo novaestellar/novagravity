@@ -26,7 +26,15 @@ const route = await fs.readFile('src/routes/openai.mjs', 'utf8');
 const branches = [...route.matchAll(/if \(useAgentPath\) \{/g)];
 assert.ok(branches.length >= 2, 'the agent branch must exist');
 
-const agentBranch = route.slice(branches[1].index, branches[1].index + 9000);
+// The branch ends where the legacy path begins. Slicing to that marker keeps
+// the window exact: a guessed length silently stops covering the branch when
+// the branch grows.
+const legacyStart = route.indexOf(
+  '// The account that answers the request is the account whose proxy',
+  branches[1].index
+);
+assert.ok(legacyStart > branches[1].index, 'the legacy path must follow the agent branch');
+const agentBranch = route.slice(branches[1].index, legacyStart);
 
 test('the_agent_branch_does_not_read_the_vault_token', () => {
   // The token is the thing that must not be on this path. If it comes back,
