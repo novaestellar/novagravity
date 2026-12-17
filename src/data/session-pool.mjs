@@ -27,13 +27,18 @@
  * without losing the conversation it holds.
  */
 function signatureOf(tools, model) {
-  const names = Array.isArray(tools) ? tools : [];
-  const toolNames = names
-    .map((tool) => (typeof tool === 'string' ? tool : tool?.function?.name || ''))
-    .filter(Boolean)
-    .sort()
-    .join(',');
-  return `${String(model || '')}|${toolNames}`;
+  // The tool set the agent read when the session started: the names AND the
+  // schemas, because a tool whose schema changed is a different tool to the
+  // agent. A session started with another set cannot serve this request.
+  const list = Array.isArray(tools) ? tools : [];
+  const normalized = list
+    .map((tool) => (typeof tool === 'string'
+      ? { name: tool, parameters: null }
+      : { name: tool?.function?.name || '', parameters: tool?.function?.parameters ?? null }))
+    .filter((tool) => tool.name)
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  return `${String(model || '')}|${JSON.stringify(normalized)}`;
 }
 
 export class SessionPool {

@@ -148,3 +148,20 @@ test('a_session_that_cannot_be_created_is_reported', async () => {
 
   await assert.rejects(pool.acquire('a', { tools: ['x'] }), /not installed/);
 });
+
+test('a_session_whose_tool_schema_changed_is_not_reused', async () => {
+  // The agent read the schema when the session started. The same tool name
+  // with another schema is another tool to it.
+  let created = 0;
+  const pool = new SessionPool({
+    create: async () => ({ id: `s${++created}` }),
+    maxIdleMs: 60_000
+  });
+  const tool = (parameters) => [{ type: 'function', function: { name: 'bash', parameters } }];
+
+  const first = await pool.acquire('a', { tools: tool({ properties: { command: { type: 'string' } } }) });
+  const second = await pool.acquire('a', { tools: tool({ properties: { script: { type: 'string' } } }) });
+
+  assert.notEqual(second, first, 'the session with the old schema must not be reused');
+  assert.equal(created, 2);
+});

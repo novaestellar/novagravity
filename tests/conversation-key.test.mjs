@@ -41,22 +41,23 @@ test('the caller id still separates conversations that start the same', () => {
   assert.notEqual(a, b);
 });
 
-test('the tools are still part of the key', () => {
+test('a tool change does not split the conversation', () => {
+  // The caller's tools change between turns (an MCP server connects or
+  // disconnects), and the conversation must stay one: its id and cursor are
+  // stored under this key. The tool list is tracked by the MCP session and
+  // the pool signature instead.
   const base = { messages: [{ role: 'user', content: 'hello' }] };
-  const withTools = { ...base, tools: [{ function: { name: 'bash' } }] };
-  assert.notEqual(mcpConversationKey(base), mcpConversationKey(withTools));
-});
+  const schemaA = { type: 'object', properties: { command: { type: 'string' } } };
+  const schemaB = { type: 'object', properties: { script: { type: 'string' } } };
+  const one = { ...base, tools: [{ type: 'function', function: { name: 'bash', parameters: schemaA } }] };
+  const two = {
+    ...base,
+    tools: [
+      { type: 'function', function: { name: 'bash', parameters: schemaB } },
+      { type: 'function', function: { name: 'read' } }
+    ]
+  };
 
-test('the tool schema is part of the key, not only the name', () => {
-  // The agent read the schema when its session started. Two chats declaring
-  // "bash" with different schemas are different tool sets.
-  const a = mcpConversationKey({
-    messages: [{ role: 'user', content: 'hello' }],
-    tools: [{ type: 'function', function: { name: 'bash', parameters: { type: 'object', properties: { command: { type: 'string' } } } } }]
-  });
-  const b = mcpConversationKey({
-    messages: [{ role: 'user', content: 'hello' }],
-    tools: [{ type: 'function', function: { name: 'bash', parameters: { type: 'object', properties: { script: { type: 'string' } } } } }]
-  });
-  assert.notEqual(a, b);
+  assert.equal(mcpConversationKey(one), mcpConversationKey(two));
+  assert.equal(mcpConversationKey(base), mcpConversationKey(one));
 });

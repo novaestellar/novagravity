@@ -139,44 +139,25 @@ function conversationStart(body) {
 }
 
 export function mcpConversationKey(body) {
-  // The key has to be the same for every turn of one conversation, or the
-  // second turn starts a fresh agent conversation and the tool result never
-  // reaches the agent.
+  // The key is the identity of a conversation, and it has to stay the same
+  // for every turn of it - otherwise the second turn starts a fresh agent
+  // conversation and the tool result never reaches the agent.
   //
-  // The tools are the reliable part: a conversation declares the same tools
-  // in every turn. The first message separates two conversations that
-  // declare the same tools. The caller's own id is used as a suffix when it
-  // is there, but on its own it is not enough - a client that sends it in
-  // one turn and not in the next would split the conversation in two.
-  const tools = Array.isArray(body?.tools) ? body.tools : [];
-  const signature = tools
-    .map((tool) => `${tool?.function?.name || ''}`)
-    .sort()
-    .join(',');
-
-  // The schema, not only the name: two conversations that declare a tool
-  // with the same name but a different schema are different tool sets, and
-  // the agent read the schema when its session started.
+  // So it is built only from what does not change while the conversation
+  // runs: the first user message (the history only grows after it) and the
+  // caller's own id, when it sends one.
   //
-  // The system prompt is deliberately not part of this: OpenCode rewrites it
-  // between turns (the date, the git status), and a key that changes would
-  // split a running conversation - the tool result would land in a session
-  // that never asked for the tool.
-  const schemaHash = crypto
-    .createHash('sha1')
-    .update(JSON.stringify(
-      tools
-        .map((tool) => ({ name: tool?.function?.name || '', parameters: tool?.function?.parameters ?? null }))
-        .sort((a, b) => a.name.localeCompare(b.name))
-    ))
-    .digest('hex')
-    .slice(0, 12);
-
+  // The tool list is deliberately not part of it. A caller's tools change
+  // between turns (an MCP server connects or disconnects), and a key that
+  // followed the change would forget the conversation id in the middle of a
+  // tool round trip. Where the tools belong instead: the MCP session is told
+  // the current list every turn, and the agent pool's signature respawns the
+  // process when they change.
   const start = conversationStart(body);
   const sessionId = body?.user || body?.session_id || body?.conversation_id;
   const suffix = typeof sessionId === 'string' && sessionId.trim() ? `:${sessionId.trim().slice(0, 60)}` : '';
 
-  return `tools:${signature || 'none'}:${schemaHash}${start ? `:${start}` : ''}${suffix}`;
+  return `chat:${start || 'none'}${suffix}`;
 }
 // The agent's own conversation id and read cursor, kept per conversation.
 //

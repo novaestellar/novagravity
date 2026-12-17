@@ -115,11 +115,12 @@ test('a_second_turn_resumes_the_conversation_the_first_turn_started', () => {
   assert.match(acpSession, /resumeConversationId/, 'the session load needs the conversation id');
 });
 
-test('a_conversation_key_that_changes_would_split_the_conversation', () => {
-  // The key has to be the same for every turn of one conversation. It is
-  // built from the tools, because a client that sends its own id in one turn
-  // and not in the next would split the conversation in two.
-  assert.match(openai, /tools:\$\{signature \|\| 'none'\}/, 'the key must be built from the tools');
+test('the_conversation_key_does_not_follow_the_tool_list', () => {
+  // A tool change between the turn that called a tool and the turn that
+  // carries its result must not forget the conversation id - that loses the
+  // agent's memory in the middle of a round trip.
+  assert.doesNotMatch(openai, /const signature = tools/, 'the tools must not build the key');
+  assert.match(openai, /return `chat:\$\{start \|\| 'none'\}\$\{suffix\}`/, 'the key is the first message and the caller id');
 });
 
 test('a_request_with_the_caller_tools_steers_the_agent_to_them', async () => {
