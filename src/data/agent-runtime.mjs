@@ -244,22 +244,30 @@ async function runViaAcp({
         executor: async () => null
       });
       created.close = () => transport.close();
-      await created.start({
-        cwd,
-        mcpServers: mcpServerUrl
-          ? [{ name: 'novagravity', type: 'http', url: mcpServerUrl, headers: [] }]
-          : [],
-        resumeConversationId: agentConversationId || null,
-        // The session has to be told which model to answer with. Without it
-        // the agent uses its own default, so a caller asking for one model
-        // would be answered by another, and a caller asking for a model the
-        // agent does not know would get a successful answer from the wrong
-        // model instead of a failure.
-        model: toAgyModelName(model),
-        // With the caller's tools present, the agent is steered to them:
-        // its own tools act on the gateway's folder, not the caller's.
-        systemPromptAppend: (tools || []).length ? CALLER_TOOLS_STEERING : null
-      });
+      // A session that fails to start is never handed to the pool, so
+      // nothing else would close its process: it has to be closed here, or
+      // every failed start leaves an agent process behind.
+      try {
+        await created.start({
+          cwd,
+          mcpServers: mcpServerUrl
+            ? [{ name: 'novagravity', type: 'http', url: mcpServerUrl, headers: [] }]
+            : [],
+          resumeConversationId: agentConversationId || null,
+          // The session has to be told which model to answer with. Without it
+          // the agent uses its own default, so a caller asking for one model
+          // would be answered by another, and a caller asking for a model the
+          // agent does not know would get a successful answer from the wrong
+          // model instead of a failure.
+          model: toAgyModelName(model),
+          // With the caller's tools present, the agent is steered to them:
+          // its own tools act on the gateway's folder, not the caller's.
+          systemPromptAppend: (tools || []).length ? CALLER_TOOLS_STEERING : null
+        });
+      } catch (error) {
+        try { created.close(); } catch {}
+        throw error;
+      }
       return created;
     }
   });

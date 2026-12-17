@@ -74,3 +74,14 @@ test('the fingerprint is stable for equal messages and different for others', ()
 test('an empty conversation has no cursor', () => {
   assert.equal(nextCursor([]), null);
 });
+
+test('a repeated request with nothing new is not resumed as an empty delta', () => {
+  // The caller sent the same conversation again (a retry of a request that
+  // already reached the agent). An empty prompt is an error, so the cursor is
+  // not trusted and the conversation is sent fresh.
+  const contents = [turn('one'), turn('two')];
+  const cursor = nextCursor(contents);
+
+  assert.equal(cursorIsValid(contents, cursor), false);
+  assert.deepEqual(deltaContents(contents, cursor), contents);
+});

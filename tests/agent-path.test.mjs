@@ -171,3 +171,10 @@ test('the_cursor_moves_only_after_a_delivered_turn', () => {
   // skipping is not.
   assert.match(openai, /if \(result\?\.ok\) \{\s*rememberAgentCursor\(/s);
 });
+
+test('a_session_that_fails_to_start_is_closed', async () => {
+  // A failed start never reaches the pool, so nothing else would close its
+  // agent process - every failed start would leave one behind.
+  const agentRuntime = await fs.readFile('src/data/agent-runtime.mjs', 'utf-8');
+  assert.match(agentRuntime, /catch \(error\) \{\s*try \{ created\.close\(\); \} catch \{\}\s*throw error;/s);
+});

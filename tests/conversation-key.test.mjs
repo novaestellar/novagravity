@@ -46,3 +46,17 @@ test('the tools are still part of the key', () => {
   const withTools = { ...base, tools: [{ function: { name: 'bash' } }] };
   assert.notEqual(mcpConversationKey(base), mcpConversationKey(withTools));
 });
+
+test('the tool schema is part of the key, not only the name', () => {
+  // The agent read the schema when its session started. Two chats declaring
+  // "bash" with different schemas are different tool sets.
+  const a = mcpConversationKey({
+    messages: [{ role: 'user', content: 'hello' }],
+    tools: [{ type: 'function', function: { name: 'bash', parameters: { type: 'object', properties: { command: { type: 'string' } } } } }]
+  });
+  const b = mcpConversationKey({
+    messages: [{ role: 'user', content: 'hello' }],
+    tools: [{ type: 'function', function: { name: 'bash', parameters: { type: 'object', properties: { script: { type: 'string' } } } } }]
+  });
+  assert.notEqual(a, b);
+});

@@ -52,6 +52,11 @@ export function cursorIsValid(contents, cursor) {
   const list = Array.isArray(contents) ? contents : [];
   if (list.length < seen) return false;
 
+  // Nothing new: the caller sent the same conversation again (a retry of a
+  // request that already reached the agent). There is no delta to send, and
+  // an empty prompt is an error - so it is treated as a fresh start.
+  if (list.length === seen) return false;
+
   return messageFingerprint(list[seen - 1]) === cursor?.lastHash;
 }
 

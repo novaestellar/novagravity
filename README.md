@@ -568,7 +568,7 @@ Agent 通路 + 无效凭证 → HTTP 200（凭证不在这条路上）
 
 最后一条是时区 bug：桶按 UTC 日期切，卡片问本地日，两者差一天，所以卡片永远读到空桶。
 
-**943 tests, 943 pass, 0 fail。** `impeccable detect` → `[]`。
+**947 tests, 947 pass, 0 fail。** `impeccable detect` → `[]`。
 
 ### 🎯 模型终于真的是被请求的那个
 
@@ -679,7 +679,7 @@ Playground 的发送按钮此前是个陷阱：勾选框没勾时它照样是实
 npm test
 ```
 
-预期输出：`943 tests, 943 pass, 0 fail`。
+预期输出：`947 tests, 947 pass, 0 fail`。
 
 ### 行为验证（真实模型）
 

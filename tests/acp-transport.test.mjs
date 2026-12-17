@@ -151,3 +151,19 @@ test('the_agy_binary_is_found_when_it_is_installed', () => {
   }
   assert.ok(found === null || path.isAbsolute(found));
 });
+
+test('a_write_to_a_dead_agent_is_not_a_crash', () => {
+  // The agent died mid-turn. Writing to its stdin used to fail asynchronously
+  // and take the whole server down with an uncaught "write EOF".
+  const process = new FakeProcess();
+  let written = false;
+  process.stdin = {
+    destroyed: true,
+    on: () => {},
+    write: () => { written = true; return true; }
+  };
+
+  const transport = new AcpProcessTransport({ process });
+  transport.send({ jsonrpc: '2.0', id: 1, method: 'ping' });
+  assert.equal(written, false, 'nothing is written to a dead agent');
+});

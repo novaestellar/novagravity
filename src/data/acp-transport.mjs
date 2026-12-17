@@ -40,6 +40,11 @@ export class AcpProcessTransport {
     childProcess.on?.('close', (code) => {
       for (const listener of this.exitListeners) listener(code);
     });
+
+    // A write to a process that already died fails asynchronously. Without a
+    // listener that failure is an uncaught exception that takes the whole
+    // server down - the agent dying is normal and must stay local.
+    childProcess.stdin?.on?.('error', () => {});
   }
 
   handleStdout(chunk) {
@@ -62,7 +67,12 @@ export class AcpProcessTransport {
   }
 
   send(message) {
-    this.process.stdin.write(JSON.stringify(message) + '\n');
+    const stdin = this.process.stdin;
+    // A dead agent has no reader left. Writing anyway is what produced the
+    // uncaught "write EOF" - the turn that lost its process must fail on its
+    // own timeout, not crash the server.
+    if (!stdin || stdin.destroyed) return;
+    stdin.write(JSON.stringify(message) + '\n');
   }
 
   stderrText() {

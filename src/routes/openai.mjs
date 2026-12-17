@@ -154,11 +154,29 @@ export function mcpConversationKey(body) {
     .sort()
     .join(',');
 
+  // The schema, not only the name: two conversations that declare a tool
+  // with the same name but a different schema are different tool sets, and
+  // the agent read the schema when its session started.
+  //
+  // The system prompt is deliberately not part of this: OpenCode rewrites it
+  // between turns (the date, the git status), and a key that changes would
+  // split a running conversation - the tool result would land in a session
+  // that never asked for the tool.
+  const schemaHash = crypto
+    .createHash('sha1')
+    .update(JSON.stringify(
+      tools
+        .map((tool) => ({ name: tool?.function?.name || '', parameters: tool?.function?.parameters ?? null }))
+        .sort((a, b) => a.name.localeCompare(b.name))
+    ))
+    .digest('hex')
+    .slice(0, 12);
+
   const start = conversationStart(body);
   const sessionId = body?.user || body?.session_id || body?.conversation_id;
   const suffix = typeof sessionId === 'string' && sessionId.trim() ? `:${sessionId.trim().slice(0, 60)}` : '';
 
-  return `tools:${signature || 'none'}${start ? `:${start}` : ''}${suffix}`;
+  return `tools:${signature || 'none'}:${schemaHash}${start ? `:${start}` : ''}${suffix}`;
 }
 // The agent's own conversation id and read cursor, kept per conversation.
 //
