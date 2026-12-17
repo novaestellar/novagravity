@@ -14,6 +14,16 @@
  */
 
 /**
+ * What the agent sees when it calls a tool the caller owns.
+ *
+ * The tool itself runs in the caller's process, so the agent is told to wait
+ * for the caller's answer rather than given a made-up one. This is not an
+ * answer: a turn that ends with only this text is a failure, not a reply -
+ * the caller has nothing to run and the agent has nothing to say.
+ */
+export const PENDING_MARKER = 'The tool is executed by the caller. Await its answer.';
+
+/**
  * One OpenAI function declaration as an MCP tool definition.
  *
  * Returns null for anything that is not a usable function declaration, so a

@@ -564,3 +564,32 @@ test('the_thinking_level_is_sent_once_and_remembered', async () => {
   await session.setThoughtLevel('high');
   assert.equal(transport.sent.filter((message) => message.method === 'session/set_config_option').length, 1, 'the same level is not asked twice');
 });
+
+test('the_turn_opens_with_the_prompt_and_closes_when_it_settles', async () => {
+  // The turn owns the calls the agent makes; it is opened right before the
+  // prompt goes out and closed when it settles, inside the prompt queue.
+  const { transport, session } = await startedSession();
+  const events = [];
+  const prompting = session.prompt('hello', {
+    onTurnStart: () => { events.push('start'); return { id: 'turn-1' }; },
+    onTurnEnd: (turn) => events.push(`end:${turn?.id}`)
+  });
+  await flush();
+  transport.deliver(JSON.stringify({ jsonrpc: '2.0', id: 3, result: { stopReason: 'end_turn' } }));
+  await prompting;
+  assert.deepEqual(events, ['start', 'end:turn-1']);
+});
+
+test('a_failed_turn_is_closed_too', async () => {
+  // A cancelled or broken turn must not leave its calls behind.
+  const { transport, session } = await startedSession();
+  const events = [];
+  const prompting = session.prompt('hello', {
+    onTurnStart: () => { events.push('start'); return { id: 'turn-2' }; },
+    onTurnEnd: (turn) => events.push(`end:${turn?.id}`)
+  });
+  await flush();
+  transport.deliver(JSON.stringify({ jsonrpc: '2.0', id: 3, error: { code: -1, message: 'boom' } }));
+  await assert.rejects(prompting);
+  assert.deepEqual(events, ['start', 'end:turn-2']);
+});

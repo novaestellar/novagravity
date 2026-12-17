@@ -387,12 +387,27 @@ export class AcpSession {
     return run;
   }
 
-  async runPrompt(text, { onText = null, onReasoning = null, images = [], signal = null } = {}) {
+  async runPrompt(text, {
+    onText = null,
+    onReasoning = null,
+    images = [],
+    signal = null,
+    // The turn's lifetime, hooked to this prompt exactly: it opens after the
+    // previous prompt of the session finished and closes when this one
+    // settles, so the calls of one turn can never be read by another.
+    onTurnStart = null,
+    onTurnEnd = null
+  } = {}) {
     if (this.dead) throw new Error('the session is closed');
     this.text = '';
     this.toolCalls = [];
     this.refused = false;
     this.promptDone = { onText, onReasoning };
+
+    let turn = null;
+    try {
+      turn = typeof onTurnStart === 'function' ? onTurnStart() : null;
+    } catch { /* the turn is optional; the answer still runs */ }
 
     const cancel = () => {
       try {
@@ -429,6 +444,9 @@ export class AcpSession {
       this.promptDone = null;
       if (abortTimer) clearTimeout(abortTimer);
       if (signal) signal.removeEventListener('abort', onAbort);
+      // The turn is closed even when the prompt failed: a cancelled or
+      // broken turn must not leave its calls behind for the next one.
+      try { onTurnEnd?.(turn); } catch {}
     }
 
     const usage = result.usage || {};

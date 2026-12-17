@@ -28,25 +28,27 @@
  * the result back, and the turn continues.
  */
 
-import { buildToolsList, toMcpCallResult } from '../data/mcp-tools.mjs';
+import { buildToolsList, toMcpCallResult, PENDING_MARKER } from '../data/mcp-tools.mjs';
 
 const SERVER_NAME = 'novagravity';
 const SERVER_VERSION = '1.0.0';
 const DEFAULT_PROTOCOL_VERSION = '2024-11-05';
 
-// What the agent sees when it calls a tool the caller owns. The tool itself
-// runs in the caller's process, so the agent is told to wait for the
-// caller's answer rather than given a made-up one.
-export const PENDING_MARKER = 'The tool is executed by the caller. Await its answer.';
+// Kept as this module's export: the tests and the route read it here.
+export { PENDING_MARKER };
 
 /**
  * The sessions, one per caller conversation.
  *
- * Each holds the tools the caller declared and the call it asked for. The
- * conversation key is what ties a tool call to the request that produced
- * it, so two conversations never see each other's tools.
+ * Each holds the tools the caller declared and the turns it ran. A turn is
+ * the unit that owns the calls: the caller's tools are executed by the
+ * caller, and a call only means something inside the turn that asked for it.
  */
 const sessions = new Map();
+
+// A turn is named by a counter: the name only has to tell two open turns of
+// one conversation apart.
+let turnCounter = 0;
 
 /**
  * The session for a conversation.
@@ -56,9 +58,10 @@ export function getMcpSession(conversationKey) {
   if (!sessions.has(key)) {
     sessions.set(key, {
       tools: [],
-      // The calls the agent made, in the order it made them. One slot would
-      // lose all but the last when a turn calls several tools at once.
-      pending: [],
+      // The turns a prompt is running for, oldest first. The calls of each
+      // turn are kept apart: a retry or a cancelled request must never read
+      // the calls of another one.
+      turns: [],
       results: []
     });
   }
@@ -66,25 +69,50 @@ export function getMcpSession(conversationKey) {
 }
 
 /**
+ * Open a turn: the calls the agent makes until it closes belong to it.
+ *
+ * Opened right before the prompt goes out and closed when it settles, inside
+ * the session's prompt queue - so two requests of one conversation never
+ * own the same turn.
+ */
+export function beginToolTurn(conversationKey) {
+  const session = getMcpSession(conversationKey);
+  const turn = { id: `turn-${++turnCounter}`, calls: [] };
+  session.turns.push(turn);
+  return turn;
+}
+
+/**
+ * The calls of a turn, handed over once.
+ */
+export function takeTurnToolCalls(turn) {
+  if (!turn) return [];
+  const calls = turn.calls;
+  turn.calls = [];
+  return calls;
+}
+
+/**
+ * Close a turn, discarding whatever the caller never took.
+ *
+ * A refused, cancelled or failed turn must not leave its calls behind: the
+ * next turn would return them as if the agent had just asked for them.
+ */
+export function endToolTurn(conversationKey, turn) {
+  if (!turn) return;
+  const session = sessions.get(String(conversationKey || 'default'));
+  if (session) {
+    const index = session.turns.indexOf(turn);
+    if (index >= 0) session.turns.splice(index, 1);
+  }
+  turn.calls = [];
+}
+
+/**
  * Forget a conversation.
  */
 export function dropMcpSession(conversationKey) {
   sessions.delete(String(conversationKey || 'default'));
-}
-
-/**
- * The calls the agent asked for, if it asked for any.
- *
- * All of them, in the order the agent made them: a turn can call several
- * tools at once, and the caller has to receive every call or the answer it
- * sends back is missing results.
- */
-export function takePendingToolCalls(conversationKey) {
-  const session = sessions.get(String(conversationKey || 'default'));
-  if (!session?.pending?.length) return [];
-  const pending = session.pending;
-  session.pending = [];
-  return pending;
 }
 
 /**
@@ -195,12 +223,22 @@ export async function handleMcpRequest(req, res, raw, state = {}) {
         return;
       }
 
-      // The caller owns the tool, so the server records the call instead of
-      // running it. The route picks the calls up and returns them to the
-      // caller. Several calls in one turn are kept, not overwritten.
-      if (session) {
-        session.pending.push({ name, arguments: args });
+      // The call belongs to the turn that is running. Without one there is
+      // nobody to run the tool: answering the marker anyway would tell the
+      // model the tool is on its way when no caller will ever see it.
+      const turn = session?.turns?.length ? session.turns[session.turns.length - 1] : null;
+      if (!turn) {
+        reply(toMcpCallResult(
+          `There is no running turn for ${name}. The caller cannot run it now; do not call it again.`,
+          { isError: true }
+        ));
+        return;
       }
+
+      // The caller owns the tool, so the server records the call instead of
+      // running it. The route picks the turn's calls up and returns them to
+      // the caller. Several calls in one turn are kept, not overwritten.
+      turn.calls.push({ name, arguments: args });
 
       reply(toMcpCallResult(PENDING_MARKER));
       return;

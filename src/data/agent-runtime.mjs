@@ -17,7 +17,8 @@ import { runAgy } from './agy-runner.mjs';
 import { selectTransport } from './transport.mjs';
 import { SessionPool } from './session-pool.mjs';
 import { toAgyModelName } from './catalog-merge.mjs';
-import { setSessionTools, takePendingToolCalls } from '../routes/mcp.mjs';
+import { setSessionTools, beginToolTurn, takeTurnToolCalls, endToolTurn } from '../routes/mcp.mjs';
+import { PENDING_MARKER } from './mcp-tools.mjs';
 
 // What the agent is told when the request carries the caller's tools.
 //
@@ -162,6 +163,23 @@ async function runViaPrint({ prompt, model, systemPrompt, conversationId, effort
 }
 
 /**
+ * Whether an answer is only the model saying it waits for the caller.
+ *
+ * The MCP server answers a caller-owned tool with a marker; the model is then
+ * supposed to end its turn so the route can hand the call to the caller. When
+ * it instead answers with the marker - or says it is waiting - and no call
+ * came back, the turn is a failure: the caller has nothing to run and the
+ * model has nothing to say, and returning it as an answer leaves both stuck.
+ */
+export function looksLikeWaitingForCaller(text) {
+  const value = String(text || '');
+  if (!value.trim()) return false;
+  if (value.includes(PENDING_MARKER)) return true;
+  return /await(?:ing)?\s+(?:its|the)\s+(?:answer|result|tool)/i.test(value)
+    || /waiting\s+for\s+(?:the\s+)?(?:caller|tool)/i.test(value);
+}
+
+/**
  * The ACP transport: a session that streams and carries the caller's tools.
  */
 async function runViaAcp({
@@ -260,11 +278,27 @@ async function runViaAcp({
       try { await session.setThoughtLevel(thoughtLevel); } catch { /* the default level stays */ }
     }
 
-    const result = await session.prompt(prompt, { onText, onReasoning, images, signal });
+    // The calls this turn asked for, filled when the turn closes. The turn
+    // opens and closes inside the session's prompt queue, so a retry, a
+    // cancellation or a concurrent request of the same conversation can
+    // never read these calls as its own.
+    let pending = [];
+    const result = await session.prompt(prompt, {
+      onText,
+      onReasoning,
+      images,
+      signal,
+      onTurnStart: conversationKey ? () => beginToolTurn(conversationKey) : null,
+      onTurnEnd: (turn) => {
+        pending = takeTurnToolCalls(turn);
+        if (conversationKey) endToolTurn(conversationKey, turn);
+      }
+    });
 
     // A quota refusal is the CLI saying "this account cannot serve". It is
     // reported as a failure, so the route moves to another account and
     // tries again instead of returning the refusal as the answer.
+    // The turn's calls are discarded with it: the retry asks again.
     if (result.refused) {
       // The session was started under the account that refused and keeps
       // that credential, so it would refuse again after the move. Dropping
@@ -285,15 +319,40 @@ async function runViaAcp({
       });
     }
 
-    // A tool the agent asked for comes back to the caller, which runs it and
-    // sends the answer back. The server only recorded the calls - all of
-    // them, because one turn can call several tools.
-    const pending = conversationKey ? takePendingToolCalls(conversationKey) : [];
-
     // The agent reports the caller's tools twice: once when it reads the
     // schema, once when it calls the tool. Only the call belongs in the
     // answer, and the agent's own tools do not belong there either.
     const callerToolNames = new Set((tools || []).map((tool) => tool?.function?.name).filter(Boolean));
+
+    // A tool the agent asked for comes back to the caller, which runs it and
+    // sends the answer back. The turn recorded the calls - all of them,
+    // because one turn can call several tools.
+    const toolCalls = pending.length
+      ? pending.map((call) => ({ name: call.name, arguments: call.arguments, output: null }))
+      : result.toolCalls
+          .filter((call) => callerToolNames.has(call.name))
+          .map((call) => ({
+            name: call.name,
+            arguments: call.arguments,
+            output: null
+          }));
+
+    // An answer that only waits for the caller, with nothing for the caller
+    // to run, is a dead end. It is reported as a failure - the client shows
+    // an error it can retry - instead of an answer that never arrives.
+    if (!toolCalls.length && callerToolNames.size && looksLikeWaitingForCaller(result.text)) {
+      return normalizeAgentResult({
+        ok: false,
+        status: 502,
+        ms: Date.now() - startedAt,
+        text: result.text,
+        conversationId: result.conversationId || null,
+        toolCalls: [],
+        usage: result.usage,
+        finishReason: result.finishReason,
+        error: `The agent stopped without returning a tool call: ${result.text.slice(0, 200)}`
+      });
+    }
 
     return normalizeAgentResult({
       ok: true,
@@ -301,17 +360,9 @@ async function runViaAcp({
       ms: Date.now() - startedAt,
       text: result.text,
       conversationId: result.conversationId || null,
-      toolCalls: pending.length
-        ? pending.map((call) => ({ name: call.name, arguments: call.arguments, output: null }))
-        : result.toolCalls
-            .filter((call) => callerToolNames.has(call.name))
-            .map((call) => ({
-              name: call.name,
-              arguments: call.arguments,
-              output: null
-            })),
+      toolCalls,
       usage: result.usage,
-      finishReason: pending.length ? 'tool_calls' : result.finishReason
+      finishReason: toolCalls.length ? 'tool_calls' : result.finishReason
     });
   } catch (error) {
     // A session that failed is not handed out again: the next request for

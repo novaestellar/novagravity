@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 
-import { handleMcpRequest, setSessionTools, takePendingToolCalls, dropMcpSession } from '../src/routes/mcp.mjs';
+import { handleMcpRequest, setSessionTools, beginToolTurn, takeTurnToolCalls, endToolTurn, dropMcpSession } from '../src/routes/mcp.mjs';
 
 // agy connects to the MCP server over Streamable HTTP. The exchange it
 // performs, observed during the probe:
@@ -98,27 +98,36 @@ test('a_tool_call_is_recorded_rather_than_executed_here', async () => {
   // The caller owns the tool: in OpenCode's case the editor process runs it.
   // So the server records the call and hands it back to the route, which
   // returns it to the caller in the OpenAI shape.
+  const key = 'tools:get_weather';
   const seen = [];
   const handler = createHandler({
+    conversationKey: key,
     tools: [{ type: 'function', function: { name: 'get_weather', parameters: { type: 'object', properties: {} } } }],
     executor: async (name, args) => {
       seen.push({ name, args });
       return 'sunny';
     }
   });
+  const turn = beginToolTurn(key);
 
-  const response = await callServer(handler, {
-    body: {
-      jsonrpc: '2.0',
-      id: 4,
-      method: 'tools/call',
-      params: { name: 'get_weather', arguments: { city: 'Jakarta' } }
-    }
-  });
+  try {
+    const response = await callServer(handler, {
+      body: {
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'tools/call',
+        params: { name: 'get_weather', arguments: { city: 'Jakarta' } }
+      }
+    });
 
-  const payload = JSON.parse(response.body);
-  assert.equal(seen.length, 0, 'the server must not run the caller tool');
-  assert.ok(payload.result.content[0].text.length > 0);
+    const payload = JSON.parse(response.body);
+    assert.equal(seen.length, 0, 'the server must not run the caller tool');
+    assert.ok(payload.result.content[0].text.length > 0);
+    assert.deepEqual(takeTurnToolCalls(turn).map((call) => call.name), ['get_weather'], 'the call is kept for the caller');
+  } finally {
+    endToolTurn(key, turn);
+    dropMcpSession(key);
+  }
 });
 
 test('two tool calls in one turn are both kept for the caller', async () => {
@@ -130,6 +139,7 @@ test('two tool calls in one turn are both kept for the caller', async () => {
     { type: 'function', function: { name: 'b', parameters: { type: 'object', properties: {} } } }
   ]);
   const handler = createHandler({ conversationKey: key });
+  const turn = beginToolTurn(key);
 
   try {
     for (const [id, name] of [[10, 'a'], [11, 'b']]) {
@@ -138,10 +148,85 @@ test('two tool calls in one turn are both kept for the caller', async () => {
       });
     }
 
-    const pending = takePendingToolCalls(key);
+    const pending = takeTurnToolCalls(turn);
     assert.deepEqual(pending.map((call) => call.name), ['a', 'b'], 'both, in the order the agent made them');
     assert.deepEqual(pending[0].arguments, { n: 10 });
-    assert.deepEqual(takePendingToolCalls(key), [], 'a call is handed to the caller once');
+    assert.deepEqual(takeTurnToolCalls(turn), [], 'a call is handed to the caller once');
+  } finally {
+    endToolTurn(key, turn);
+    dropMcpSession(key);
+  }
+});
+
+test('a_tool_call_without_a_running_turn_fails_loudly', async () => {
+  // Nobody is there to run the tool. Answering the marker anyway would tell
+  // the model the call is on its way when no caller will ever see it.
+  const key = 'tools:c';
+  setSessionTools(key, [
+    { type: 'function', function: { name: 'c', parameters: { type: 'object', properties: {} } } }
+  ]);
+  const handler = createHandler({ conversationKey: key });
+
+  try {
+    const response = await callServer(handler, {
+      body: { jsonrpc: '2.0', id: 20, method: 'tools/call', params: { name: 'c', arguments: {} } }
+    });
+    const payload = JSON.parse(response.body);
+    assert.equal(payload.result.isError, true, 'the model must be told the call cannot run');
+    assert.doesNotMatch(payload.result.content[0].text, /executed by the caller/);
+  } finally {
+    dropMcpSession(key);
+  }
+});
+
+test('the calls of one turn are not handed to another', async () => {
+  // A retry or a concurrent request opens its own turn. Reading the wrong
+  // turn would return a call the agent made for a different prompt.
+  const key = 'tools:d';
+  setSessionTools(key, [
+    { type: 'function', function: { name: 'd', parameters: { type: 'object', properties: {} } } }
+  ]);
+  const handler = createHandler({ conversationKey: key });
+  const first = beginToolTurn(key);
+
+  try {
+    await callServer(handler, {
+      body: { jsonrpc: '2.0', id: 30, method: 'tools/call', params: { name: 'd', arguments: { from: 'first' } } }
+    });
+
+    const second = beginToolTurn(key);
+    await callServer(handler, {
+      body: { jsonrpc: '2.0', id: 31, method: 'tools/call', params: { name: 'd', arguments: { from: 'second' } } }
+    });
+
+    assert.deepEqual(takeTurnToolCalls(second).map((call) => call.arguments.from), ['second']);
+    assert.deepEqual(takeTurnToolCalls(first).map((call) => call.arguments.from), ['first']);
+    endToolTurn(key, second);
+  } finally {
+    endToolTurn(key, first);
+    dropMcpSession(key);
+  }
+});
+
+test('a_finished_turn_leaves_nothing_behind', async () => {
+  // The turn ended without the caller taking the call (it was refused,
+  // cancelled or failed). The next turn must not inherit it.
+  const key = 'tools:e';
+  setSessionTools(key, [
+    { type: 'function', function: { name: 'e', parameters: { type: 'object', properties: {} } } }
+  ]);
+  const handler = createHandler({ conversationKey: key });
+  const turn = beginToolTurn(key);
+
+  try {
+    await callServer(handler, {
+      body: { jsonrpc: '2.0', id: 40, method: 'tools/call', params: { name: 'e', arguments: {} } }
+    });
+    endToolTurn(key, turn);
+
+    const next = beginToolTurn(key);
+    assert.deepEqual(takeTurnToolCalls(next), [], 'a discarded call never comes back');
+    endToolTurn(key, next);
   } finally {
     dropMcpSession(key);
   }

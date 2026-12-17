@@ -1194,7 +1194,9 @@ export function createOpenAIChatHandler(dependencies = {}) {
                     if (result?.toolCalls?.length) {
                       const frame = agentDeltaToSseFrame('', {
                         toolCalls: result.toolCalls.map((call, index) => ({
-                          id: `call_${index}`,
+                          // The salt keeps the ids of two turns apart: the
+                          // caller matches a tool result to its call by id.
+                          id: `call_${callIdSalt}_${index}`,
                           name: call.name,
                           arguments: call.arguments
                         }))
