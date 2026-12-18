@@ -24,23 +24,32 @@ import { PENDING_MARKER } from './mcp-tools.mjs';
 //
 // The agent has tools of its own - run_command, read_file, ... - and since it
 // runs in the caller's folder they see the same workspace. The ones that
-// write or run a command are still refused (allowCallerTools): the caller owns
-// that execution and its permission, and it offered its own tools for it. The
-// read-only ones are allowed, so a model that reaches for a file directly is
-// not left without any way to look.
+// write or run a command are refused by default (allowCallerTools): the
+// caller owns that execution and its permission, and it offered its own tools
+// for it. The read-only ones are allowed, so a model that reaches for a file
+// directly is not left without any way to look.
 //
 // The instruction goes through the agent's system-prompt append, so it is not
 // part of the user's message and does not read as one.
-export const CALLER_TOOLS_STEERING = [
-  'You are running behind a gateway that forwards a caller\'s tools.',
-  'Use the tools provided by the "novagravity" MCP server (call them through call_mcp_tool) for anything that changes files or runs commands.',
-  'Your built-in tools that write files or run commands (run_command, write_file and the like) are refused; the read-only ones (read_file, list_directory) may be used to look at the workspace, which is the caller\'s folder.',
-  'The caller runs its tools in its own workspace, so they are the only way to change the user\'s files.'
-].join(' ');
+export function callerToolsSteering() {
+  const commands = agentCommandsAllowed()
+    ? 'Your built-in command tool (run_command) is allowed in this deployment; the tools that write files are refused.'
+    : 'Your built-in tools that write files or run commands (run_command, write_file and the like) are refused; the read-only ones (read_file, list_directory) may be used to look at the workspace, which is the caller\'s folder.';
+
+  return [
+    'You are running behind a gateway that forwards a caller\'s tools.',
+    'Use the tools provided by the "novagravity" MCP server (call them through call_mcp_tool) for anything that changes files or runs commands.',
+    commands,
+    'The caller runs its tools in its own workspace, so they are the only way to change the user\'s files.'
+  ].join(' ');
+}
+
+// The default text, for anything that reads it without a request.
+export const CALLER_TOOLS_STEERING = callerToolsSteering();
 
 // The agent's own tools that only read. They are safe to allow: they run in
 // the caller's folder and change nothing. Anything not named here - a write, a
-// command, a web tool - is refused.
+// command, a web tool - is refused unless the operator allows commands.
 const READ_ONLY_AGENT_TOOLS = new Set([
   'read_file',
   'read_multiple_files',
@@ -51,6 +60,20 @@ const READ_ONLY_AGENT_TOOLS = new Set([
   'glob',
   'find_files'
 ]);
+
+const COMMAND_AGENT_TOOLS = /^(run_command|run_terminal_command|execute_command)$/;
+
+/**
+ * Whether the operator lets the agent run its own commands.
+ *
+ * Off by default. A command the agent runs is a command nobody approved: the
+ * caller's approval flow covers the caller's tools, not the agent's own. An
+ * operator who wants the full Antigravity behavior - the agent working on the
+ * machine by itself - turns it on with the environment variable.
+ */
+export function agentCommandsAllowed() {
+  return /^(1|true|yes)$/i.test(String(process.env.NOVAGRAVITY_ALLOW_AGENT_COMMANDS || '').trim());
+}
 
 /**
  * The permission decision for a tool the agent wants to use.
@@ -82,8 +105,11 @@ export function allowCallerTools({ toolName, options = [] } = {}) {
   // arguments.
   const isCallerTool = name === 'call_mcp_tool';
   const isReadOnlyAgentTool = READ_ONLY_AGENT_TOOLS.has(name);
+  // A command is the operator's call. Off by default, because nobody
+  // approves what the agent runs on its own.
+  const isAllowedCommand = COMMAND_AGENT_TOOLS.test(name) && agentCommandsAllowed();
 
-  if (!isCallerTool && !isReadOnlyAgentTool) {
+  if (!isCallerTool && !isReadOnlyAgentTool && !isAllowedCommand) {
     return { allowed: false, optionId: null };
   }
 
@@ -283,7 +309,7 @@ async function runViaAcp({
           model: toAgyModelName(model),
           // With the caller's tools present, the agent is steered to them:
           // its own tools act on the gateway's folder, not the caller's.
-          systemPromptAppend: (tools || []).length ? CALLER_TOOLS_STEERING : null
+          systemPromptAppend: (tools || []).length ? callerToolsSteering() : null
         });
       } catch (error) {
         try { created.close(); } catch {}

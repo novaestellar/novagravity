@@ -102,3 +102,26 @@ test('the_caller_tools_travel_through_one_mcp_tool', () => {
   assert.match(protocol, /toolName !== 'call_mcp_tool'/, 'the caller tool has one name');
   assert.match(protocol, /server !== 'novagravity'/, 'a foreign server is told apart');
 });
+
+test('the_agent_commands_are_the_operator_s_switch', async () => {
+  // A command the agent runs is a command nobody approved: the caller's
+  // approval flow covers the caller's tools, not the agent's own. It stays
+  // refused until the operator turns it on.
+  const { allowCallerTools } = await import(
+    new URL('../src/data/agent-runtime.mjs', import.meta.url).href
+  );
+  const options = [{ optionId: 'allow_once', name: 'Allow once' }];
+  const saved = process.env.NOVAGRAVITY_ALLOW_AGENT_COMMANDS;
+
+  try {
+    delete process.env.NOVAGRAVITY_ALLOW_AGENT_COMMANDS;
+    assert.equal(allowCallerTools({ toolName: 'run_command', options }).allowed, false, 'refused by default');
+
+    process.env.NOVAGRAVITY_ALLOW_AGENT_COMMANDS = '1';
+    assert.equal(allowCallerTools({ toolName: 'run_command', options }).allowed, true, 'allowed when the operator says so');
+    assert.equal(allowCallerTools({ toolName: 'write_file', options }).allowed, false, 'writes stay refused');
+  } finally {
+    if (saved === undefined) delete process.env.NOVAGRAVITY_ALLOW_AGENT_COMMANDS;
+    else process.env.NOVAGRAVITY_ALLOW_AGENT_COMMANDS = saved;
+  }
+});

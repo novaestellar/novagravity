@@ -124,13 +124,13 @@ test('the_conversation_key_does_not_follow_the_tool_list', () => {
 });
 
 test('a_request_with_the_caller_tools_steers_the_agent_to_them', async () => {
-  // The agent's own tools act on the gateway's folder, not on the caller's
-  // workspace, and the ones that ask for permission are refused. So when the
-  // request carries the caller's tools, the agent has to be told to use those.
+  // The caller's tools are the way to change files: the agent's own writes and
+  // commands are refused by default. So when the request carries the caller's
+  // tools, the agent has to be told to use those.
   const agentRuntime = await fs.readFile('src/data/agent-runtime.mjs', 'utf-8');
-  assert.match(agentRuntime, /CALLER_TOOLS_STEERING/, 'the steering text must exist');
+  assert.match(agentRuntime, /callerToolsSteering/, 'the steering text must exist');
   assert.match(agentRuntime, /systemPromptAppend/, 'the steering must travel through the append channel');
-  assert.match(agentRuntime, /\(tools \|\| \[\]\)\.length \? CALLER_TOOLS_STEERING : null/, 'only a request with tools is steered');
+  assert.match(agentRuntime, /\(tools \|\| \[\]\)\.length \? callerToolsSteering\(\) : null/, 'only a request with tools is steered');
 });
 
 test('the_agent_runs_in_the_caller_s_folder_when_the_request_names_one', () => {
