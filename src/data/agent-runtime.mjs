@@ -22,21 +22,35 @@ import { PENDING_MARKER } from './mcp-tools.mjs';
 
 // What the agent is told when the request carries the caller's tools.
 //
-// The agent has tools of its own - run_command, read_file, ... - and they act
-// on the process it runs in: the gateway's folder, not the caller's workspace.
-// A caller that sends its own tools wants those run where the user is, and
-// the ones that ask for permission are refused anyway (allowCallerTools), so
-// a model that reaches for a built-in tool gets a denied command instead of an
-// answer.
+// The agent has tools of its own - run_command, read_file, ... - and since it
+// runs in the caller's folder they see the same workspace. The ones that
+// write or run a command are still refused (allowCallerTools): the caller owns
+// that execution and its permission, and it offered its own tools for it. The
+// read-only ones are allowed, so a model that reaches for a file directly is
+// not left without any way to look.
 //
 // The instruction goes through the agent's system-prompt append, so it is not
 // part of the user's message and does not read as one.
 export const CALLER_TOOLS_STEERING = [
   'You are running behind a gateway that forwards a caller\'s tools.',
-  'Use only the tools provided by the "novagravity" MCP server (call them through call_mcp_tool).',
-  'Your own built-in tools (run_command, read_file, write_file, list_directory and the like) are not part of this environment: they act on the gateway\'s folder, not on the caller\'s workspace, and commands that need permission are refused.',
-  'The caller runs the tools in its own workspace, so they are the only way to see or change the user\'s files.'
+  'Use the tools provided by the "novagravity" MCP server (call them through call_mcp_tool) for anything that changes files or runs commands.',
+  'Your built-in tools that write files or run commands (run_command, write_file and the like) are refused; the read-only ones (read_file, list_directory) may be used to look at the workspace, which is the caller\'s folder.',
+  'The caller runs its tools in its own workspace, so they are the only way to change the user\'s files.'
 ].join(' ');
+
+// The agent's own tools that only read. They are safe to allow: they run in
+// the caller's folder and change nothing. Anything not named here - a write, a
+// command, a web tool - is refused.
+const READ_ONLY_AGENT_TOOLS = new Set([
+  'read_file',
+  'read_multiple_files',
+  'list_directory',
+  'list_dir',
+  'search_files',
+  'grep',
+  'glob',
+  'find_files'
+]);
 
 /**
  * The permission decision for a tool the agent wants to use.
@@ -50,20 +64,26 @@ export const CALLER_TOOLS_STEERING = [
  * would break the tool call and produce an answer that says the permission
  * was denied instead of the tool's result.
  *
- * Everything else is refused. The agent's own tools and tools on other
- * servers are not what the caller asked for, and a tool that nobody
- * approved should not run because a request went unanswered.
+ * The agent's read-only tools are allowed too: it runs in the caller's
+ * folder, so a read sees the same workspace, and reading changes nothing.
+ *
+ * Everything else is refused: a write, a command, a tool on another server.
+ * Those are not what the caller asked for, and a tool that nobody approved
+ * should not run because a request went unanswered.
  *
  * The option the agent offers is picked by id, so the answer names a real
  * option rather than a made-up one.
  */
 export function allowCallerTools({ toolName, options = [] } = {}) {
+  const name = String(toolName || '');
+
   // The caller's tools travel through the MCP server under one name. The
   // agent calls that one tool with the server and the tool in its
   // arguments.
-  const isCallerTool = toolName === 'call_mcp_tool';
+  const isCallerTool = name === 'call_mcp_tool';
+  const isReadOnlyAgentTool = READ_ONLY_AGENT_TOOLS.has(name);
 
-  if (!isCallerTool) {
+  if (!isCallerTool && !isReadOnlyAgentTool) {
     return { allowed: false, optionId: null };
   }
 

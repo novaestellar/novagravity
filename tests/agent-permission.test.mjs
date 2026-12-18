@@ -9,7 +9,8 @@ import path from 'node:path';
 // ("request-review"). Nobody is at the keyboard on the other end of a
 // gateway request, so the gateway has to answer.
 //
-// The rule: the caller's own tools are allowed, everything else is refused.
+// The rule: the caller's own tools are allowed, the agent's read-only tools
+// are allowed (it runs in the caller's folder), everything else is refused.
 // Refusing the caller's tools breaks the tool call, and it breaks it
 // intermittently - the agent sometimes asks and sometimes does not, so
 // the tool call failed maybe half the time with no visible pattern.
@@ -35,6 +36,27 @@ test('the_caller_tools_are_allowed', async () => {
   assert.equal(decision.optionId, 'allow_once', 'the answer names a real option');
 });
 
+test('the_agent_read_only_tools_are_allowed', async () => {
+  // The agent runs in the caller's folder, so a read sees the same
+  // workspace. Reading changes nothing - a model that reaches for a file
+  // directly should not be denied while the caller's tools are the only
+  // alternative.
+  const { allowCallerTools } = await import(
+    new URL('../src/data/agent-runtime.mjs', import.meta.url).href
+  );
+
+  const options = [
+    { optionId: 'allow_once', name: 'Allow once' },
+    { optionId: 'reject_once', name: 'Reject' }
+  ];
+
+  for (const toolName of ['read_file', 'list_directory', 'grep']) {
+    const decision = allowCallerTools({ toolName, options });
+    assert.equal(decision.allowed, true, `${toolName} only reads and must be allowed`);
+    assert.equal(decision.optionId, 'allow_once');
+  }
+});
+
 test('anything_else_is_refused', async () => {
   const { allowCallerTools } = await import(
     new URL('../src/data/agent-runtime.mjs', import.meta.url).href
@@ -42,7 +64,7 @@ test('anything_else_is_refused', async () => {
 
   const options = [{ optionId: 'allow_once', name: 'Allow once' }];
 
-  for (const toolName of ['read_file', 'write_file', 'run_terminal_command', 'web_search', '']) {
+  for (const toolName of ['write_file', 'run_command', 'run_terminal_command', 'web_search', '']) {
     const decision = allowCallerTools({ toolName, options });
     assert.equal(decision.allowed, false, `${toolName} must not be allowed`);
     assert.equal(decision.optionId, null);
