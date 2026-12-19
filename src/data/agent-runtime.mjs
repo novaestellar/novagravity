@@ -218,9 +218,22 @@ async function runViaPrint({ prompt, model, systemPrompt, conversationId, effort
  * model has nothing to say, and returning it as an answer leaves both stuck.
  */
 export function looksLikeWaitingForCaller(text) {
-  const value = String(text || '');
+  const value = String(text || '').trim();
   if (!value.trim()) return false;
-  if (value.includes(PENDING_MARKER)) return true;
+
+  // A paragraph can quote the marker - or mention waiting - while it is a
+  // real answer. Only a short reply that is the wait itself is the dead end:
+  // failing a finished explanation after it was streamed cuts it off in the
+  // client and makes the caller retry the same turn forever.
+  if (value.length > 240) return false;
+
+  // The marker itself, with nothing else, is the agent repeating the tool
+  // result as its answer.
+  const withoutMarker = value.split(PENDING_MARKER).join(' ').trim();
+  if (value.includes(PENDING_MARKER)) {
+    return !/[A-Za-z]/.test(withoutMarker);
+  }
+
   return /await(?:ing)?\s+(?:its|the)\s+(?:answer|result|tool)/i.test(value)
     || /waiting\s+for\s+(?:the\s+)?(?:caller|tool)/i.test(value);
 }

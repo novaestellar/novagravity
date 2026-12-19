@@ -652,7 +652,16 @@ function inspectFrame(payload, state) {
   if (!response || typeof response !== 'object' || Array.isArray(response)) {
     throw upstreamError('Malformed upstream response');
   }
-  if (frame.error || response.error) throw upstreamError('Upstream returned an error frame');
+  if (frame.error || response.error) {
+    // Keep the real reason. The generic text alone made an agent failure
+    // (and a gateway error) read as the same mystery 502 in the log and in
+    // the client's error frame.
+    const detail = frame.error || response.error;
+    const message = typeof detail === 'string'
+      ? detail
+      : String(detail?.message || detail?.status || detail?.code || '');
+    throw upstreamError(`Upstream returned an error frame${message ? `: ${message.slice(0, 300)}` : ''}`);
+  }
   if (!['candidates', 'usageMetadata', 'promptFeedback', 'modelVersion', 'responseId'].some((key) => Object.hasOwn(response, key))) {
     throw upstreamError('Unrecognized upstream response frame');
   }

@@ -295,6 +295,21 @@ for (const stream of [false, true]) {
     });
   }
 
+  for (const stream of [false, true]) {
+    test(`an upstream error frame keeps its message (stream=${stream})`, async (t) => {
+      const result = await exchange(t, sse({ error: { message: 'quota credits exhausted' } }), { stream });
+      if (stream) {
+        const data = events(result.text);
+        const failure = data.find((e) => e.error);
+        assert.match(failure.error.message, /quota credits exhausted/, 'client sees the real reason');
+      } else {
+        assert.match(JSON.parse(result.text).error.message, /quota credits exhausted/, 'client sees the real reason');
+      }
+      const failed = result.calls.activity.find((e) => e.ok === false);
+      assert.match(failed.error, /quota credits exhausted/, 'activity log keeps the real reason');
+    });
+  }
+
   for (const [finishReason, expected] of [['MAX_TOKENS', 'length'], ['SAFETY', 'content_filter'], ['IMAGE_PROHIBITED_CONTENT', 'content_filter']]) {
     test(`maps ${finishReason} with real partial output (stream=${stream})`, async (t) => {
       const result = await exchange(t, sse(frame([{ text: 'partial' }], finishReason)), { stream });
