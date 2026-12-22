@@ -90,6 +90,9 @@ export function appendActivity(entry) {
     totalTokens: Number.isFinite(entry.totalTokens) ? entry.totalTokens : null,
     ...(entry.signatures ? { signatures: entry.signatures } : {}),
     ...(entry.upstreamTrace ? { upstreamTrace: entry.upstreamTrace } : {}),
+    // The rotation's own record: which account refused, where it moved, and
+    // the window the refusal named. Dropped fields made the moves invisible.
+    ...(entry.quotaFallback ? { quotaFallback: entry.quotaFallback } : {}),
     error: entry.error ? String(entry.error).slice(0, MAX_ERROR_CHARS) : null
   };
 

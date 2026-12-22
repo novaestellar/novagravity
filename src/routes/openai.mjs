@@ -29,7 +29,7 @@ import { summarizeSwapAccounts } from '../data/swap-summary.mjs';
 import { proxyTargetForAccount } from '../data/proxy-plan.mjs';
 import { mcpServerUrl } from '../data/server-address.mjs';
 import { resolveCallerCwd } from '../data/caller-cwd.mjs';
-import { isQuotaRefusal, looksLikeQuotaNotice, moveToStandby, quotaResetAt, rememberQuotaRefusal, servingAccount, servingAccountExhausted } from '../data/quota-fallback.mjs';
+import { forgetQuotaExhaustion, hasQuotaMemory, isQuotaExhausted, isQuotaRefusal, looksLikeQuotaNotice, moveToStandby, quotaResetAt, rememberQuotaRefusal, servingAccount, servingAccountExhausted } from '../data/quota-fallback.mjs';
 import {
   accountSessionScope,
   newSessionScopeSalt,
@@ -1374,6 +1374,9 @@ export function createOpenAIChatHandler(dependencies = {}) {
                     quotaFallback: {
                       from: failedOn,
                       to: moved.email,
+                      // The window the refused account named, so the log
+                      // shows whether two accounts really share one.
+                      resetAt: reset?.at ? new Date(reset.at).toISOString() : null,
                       reason: namedByText ? 'quota refusal' : 'account out of quota'
                     }
                   }).catch(() => {});

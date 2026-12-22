@@ -40,3 +40,20 @@ test('activity_survives_corrupt_file', async () => {
   const after = await readActivity();
   assert.equal(after.length, 1);
 });
+
+test('the_rotation_record_survives_the_write', async () => {
+  // A move between accounts carries what it learned. The writer used to drop
+  // the field, so the log showed a switch with no account or window in it.
+  await appendActivity({
+    kind: '9router-chat',
+    model: 'gemini-helium-high',
+    account: 'b@example.test',
+    ok: true,
+    status: 200,
+    ms: 0,
+    quotaFallback: { from: 'a@example.test', to: 'b@example.test', resetAt: '2026-12-22T16:23:49.000Z', reason: 'quota refusal' }
+  });
+  const [entry] = await readActivity(1);
+  assert.equal(entry.quotaFallback.to, 'b@example.test');
+  assert.equal(entry.quotaFallback.resetAt, '2026-12-22T16:23:49.000Z');
+});
