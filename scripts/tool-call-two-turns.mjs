@@ -9,8 +9,8 @@ import path from 'node:path';
 import os from 'node:os';
 
 const BASE = 'http://127.0.0.1:7155';
-const MODEL = process.env.NOVAGRAVITY_PROBE_MODEL || MODEL;
-const OUTPUT = process.env.NOVAGRAVITY_PROBE_OUT || OUTPUT;
+const MODEL = process.env.NOVAGRAVITY_PROBE_MODEL || 'gemini-4-hydrogen-medium';
+const OUTPUT = process.env.NOVAGRAVITY_PROBE_OUT || 'tool-call-two-turns.txt';
 
 const TOOLS = [
   {
