@@ -75,6 +75,64 @@ export function looksLikeQuotaNotice(text) {
 }
 
 /**
+ * The reset named in a refusal, as an absolute moment.
+ *
+ * "Resets in 3h34m38s" becomes now + that. `precise` says whether the text
+ * carried seconds: only then can two refusals be compared to the minute, and
+ * only a precise pair may be treated as the same window.
+ */
+export function quotaResetAt(text, now = Date.now()) {
+  const match = /resets? in\s+([0-9hms\s]+)/i.exec(String(text || ''));
+  if (!match) return null;
+  const part = match[1];
+  const hours = /(\d+)\s*h/i.exec(part);
+  const minutes = /(\d+)\s*m/i.exec(part);
+  const seconds = /(\d+)\s*s/i.exec(part);
+  const ms = ((Number(hours?.[1]) || 0) * 3600 + (Number(minutes?.[1]) || 0) * 60 + (Number(seconds?.[1]) || 0)) * 1000;
+  if (!ms) return null;
+  return { at: now + ms, precise: Boolean(seconds) };
+}
+
+// What this process learned: an account that refused, and until when.
+//
+// The daemon's pool data can be stale (it once showed 100% for an account
+// whose five-hour window was empty), so the only reliable record is the
+// refusal itself. Remembering it keeps the next request from moving back to
+// an account that just said no.
+const exhaustedUntil = new Map();
+
+/**
+ * Remember a refusal for an account until its named reset.
+ */
+export function rememberQuotaRefusal(email, reset, now = Date.now()) {
+  const key = String(email || '').toLowerCase();
+  if (!key || !reset?.at || reset.at <= now) return;
+  if (reset.at > (exhaustedUntil.get(key) || 0)) exhaustedUntil.set(key, reset.at);
+}
+
+/**
+ * Is this account known to be out of quota right now?
+ */
+export function isQuotaExhausted(email, now = Date.now()) {
+  const key = String(email || '').toLowerCase();
+  const until = exhaustedUntil.get(key);
+  if (!until) return false;
+  if (until <= now) {
+    exhaustedUntil.delete(key);
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Forget what was learned - a reset, or a different account set.
+ */
+export function forgetQuotaExhaustion(email = null) {
+  if (email) exhaustedUntil.delete(String(email || '').toLowerCase());
+  else exhaustedUntil.clear();
+}
+
+/**
  * Is the account the CLI is using out of quota for this model?
  *
  * The daemon reports every account's quota pools, so this is the structured
@@ -162,6 +220,9 @@ export async function standbyAccountsFor(model, { exclude = [] } = {}) {
       if (!account?.email) return false;
       if (account.eligible === false) return false;
       if (excluded.has(String(account.email).toLowerCase())) return false;
+      // An account that refused in this process is not a candidate again
+      // until the window it named has reset.
+      if (isQuotaExhausted(account.email)) return false;
       return canServe(account, model);
     })
     .map((account) => ({

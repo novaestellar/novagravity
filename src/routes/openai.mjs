@@ -29,7 +29,7 @@ import { summarizeSwapAccounts } from '../data/swap-summary.mjs';
 import { proxyTargetForAccount } from '../data/proxy-plan.mjs';
 import { mcpServerUrl } from '../data/server-address.mjs';
 import { resolveCallerCwd } from '../data/caller-cwd.mjs';
-import { isQuotaRefusal, looksLikeQuotaNotice, moveToStandby, servingAccount, servingAccountExhausted } from '../data/quota-fallback.mjs';
+import { isQuotaRefusal, looksLikeQuotaNotice, moveToStandby, quotaResetAt, rememberQuotaRefusal, servingAccount, servingAccountExhausted } from '../data/quota-fallback.mjs';
 import {
   accountSessionScope,
   newSessionScopeSalt,
@@ -80,6 +80,10 @@ const DEFAULT_FAST_ACCOUNT_EWMA_MS = 3_000;
 // The 9Router client gives up at 20s, so this leaves 5s of headroom.
 const DEFAULT_EARLY_HEADERS_FAST_MS = 15_000;
 const MAX_ACCOUNT_ROTATIONS = 7;
+// A quota refusal is retried a few accounts, not all of them: each attempt
+// costs a whole generation before the refusal arrives, and a window that
+// follows the rotation cannot be escaped by moving again.
+const MAX_QUOTA_MOVES = 4;
 // The old 200-character cap silently cut the fields a human actually needs:
 // `appeal_url` (recover a TOS ban) and `quotaResetTimeStamp` (know when quota
 // returns) both sit deep inside Google's structured error payload. Keeping the
@@ -1258,6 +1262,7 @@ export function createOpenAIChatHandler(dependencies = {}) {
               const agentPromise = (async () => {
                 const tried = [];
                 let lastResult = null;
+                let quotaMoves = 0;
 
                 for (let attempt = 0; attempt <= MAX_ACCOUNT_ROTATIONS; attempt += 1) {
                   // Each attempt writes its own answer. A previous attempt's
@@ -1328,10 +1333,33 @@ export function createOpenAIChatHandler(dependencies = {}) {
                   }
 
                   const failedOn = currentAccount?.email || null;
+                  // A refusal names when the window comes back. It is
+                  // remembered for the account that served it, so no later
+                  // move (in this request or the next one) lands there again
+                  // before the reset - the daemon's own pool numbers can be
+                  // stale, the refusal cannot.
+                  const reset = quotaResetAt(namedByText ? result.error : result.text);
+                  if (reset) {
+                    const servedBy = await servingAccount();
+                    rememberQuotaRefusal(servedBy || failedOn, reset);
+                  }
+
+                  // A refusal costs a whole generation per account, so only
+                  // a few accounts are tried; the combo above has its own
+                  // fallback when this one gives up.
+                  quotaMoves += 1;
+                  if (quotaMoves > MAX_QUOTA_MOVES) return result;
+
                   if (failedOn) tried.push(failedOn);
 
                   const moved = await moveToStandby(model, { exclude: tried });
                   if (!moved) return result;
+
+                  // The account we moved to is in use now: a later move must
+                  // not bounce back to it. Updating the route's pick keeps the
+                  // next failure naming the account that really served.
+                  if (!tried.includes(moved.email)) tried.push(moved.email);
+                  currentAccount = { ...(currentAccount || {}), email: moved.email };
 
                   // The move is a change to the machine, so it is recorded
                   // the same way the account switch is.

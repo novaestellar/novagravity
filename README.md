@@ -301,7 +301,7 @@ novagravity/
 │       ├── quota-refresh.mjs       # 配额自动刷新调度
 │       └── status.mjs              # 状态输出防泄露过滤器
 ├── scripts/                        # 运维脚本 (故障注入、模型冒烟、回归基线)
-└── tests/                          # 自动化测试套件 (((969 项测试全覆盖)))
+└── tests/                          # 自动化测试套件 (((972 项测试全覆盖)))
 ```
 
 ---
@@ -571,7 +571,7 @@ Agent 通路 + 无效凭证 → HTTP 200（凭证不在这条路上）
 
 最后一条是时区 bug：桶按 UTC 日期切，卡片问本地日，两者差一天，所以卡片永远读到空桶。
 
-**969 tests, 969 pass, 0 fail。** `impeccable detect` → `[]`。
+**972 tests, 972 pass, 0 fail。** `impeccable detect` → `[]`。
 
 ### 🎯 模型终于真的是被请求的那个
 
@@ -682,7 +682,7 @@ Playground 的发送按钮此前是个陷阱：勾选框没勾时它照样是实
 npm test
 ```
 
-预期输出：`969 tests, 969 pass, 0 fail`。
+预期输出：`972 tests, 972 pass, 0 fail`。
 
 ### 行为验证（真实模型）
 

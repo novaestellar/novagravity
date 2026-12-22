@@ -11,7 +11,7 @@ import path from 'node:path';
 // "not recognized as a known model", which means "this account will never
 // serve it" - rotating on that would waste every account in the pool.
 
-import { accountExhausted, isQuotaRefusal, looksLikeQuotaNotice } from '../src/data/quota-fallback.mjs';
+import { accountExhausted, forgetQuotaExhaustion, isQuotaExhausted, isQuotaRefusal, looksLikeQuotaNotice, quotaResetAt, rememberQuotaRefusal } from '../src/data/quota-fallback.mjs';
 
 test('a_used_up_window_is_a_quota_refusal', () => {
   const message =
@@ -61,6 +61,20 @@ test('the_route_retries_on_a_refusal_and_moves', () => {
   assert.match(source, /moveToStandby/, 'the route moves the account');
   // The retry is bounded, like the legacy path.
   assert.match(source, /MAX_ACCOUNT_ROTATIONS/, 'the retry is bounded');
+});
+
+test('the_route_remembers_which_account_refused', () => {
+  const source = fs.readFileSync(
+    path.resolve(import.meta.dirname, '..', 'src', 'routes', 'openai.mjs'),
+    'utf8'
+  );
+
+  // Five switches between two accounts in twelve seconds, and the request
+  // still failed: the rotation kept coming back to accounts it had left.
+  assert.match(source, /rememberQuotaRefusal\(/, 'the refusing account is remembered');
+  assert.match(source, /MAX_QUOTA_MOVES/, 'quota moves are bounded');
+  // The account moved to is in use, so it must not be a future candidate.
+  assert.match(source, /tried\.push\(moved\.email\)/, 'the moved-to account is remembered');
 });
 
 test('the_account_that_refused_is_not_retried', () => {
@@ -141,6 +155,33 @@ test('a_pool_whose_quota_was_never_observed_is_not_assumed_empty', () => {
 
 test('without_a_snapshot_nothing_is_claimed', () => {
   assert.equal(accountExhausted(null, 'claude-opus-5-5-high'), false);
+});
+
+// A refusal names when the window comes back. Two accounts that name the
+// same moment look like one window, but aligned windows can still be
+// separate quotas, so the rotation does not stop on that alone - it remembers
+// the account that refused instead.
+
+test('the_reset_in_a_refusal_is_read_as_an_absolute_moment', () => {
+  const now = Date.parse('2026-12-22T12:00:00Z');
+  const reset = quotaResetAt('Individual quota reached. Resets in 3h34m38s.', now);
+  assert.equal(reset.at, now + (3 * 3600 + 34 * 60 + 38) * 1000);
+  assert.equal(reset.precise, true);
+  assert.equal(quotaResetAt('no window named here', now), null);
+});
+
+test('an_account_that_refused_is_not_a_candidate_until_its_reset', () => {
+  const now = Date.parse('2026-12-22T12:00:00Z');
+  const reset = quotaResetAt('Resets in 3h34m38s', now);
+  rememberQuotaRefusal('a@example.test', reset, now);
+  assert.equal(isQuotaExhausted('a@example.test', now + 60_000), true);
+  assert.equal(isQuotaExhausted('a@example.test', now + 4 * 3600 * 1000), false, 'the reset ends it');
+  assert.equal(isQuotaExhausted('b@example.test', now), false, 'another account is untouched');
+  // A vague reset ("Resets in 3h") is still a refusal: it is remembered with
+  // its approximate window rather than ignored.
+  rememberQuotaRefusal('c@example.test', quotaResetAt('Resets in 3h', now), now);
+  assert.equal(isQuotaExhausted('c@example.test', now), true);
+  forgetQuotaExhaustion();
 });
 
 // The loose detector only flags notice-shaped text; the account record is
