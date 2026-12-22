@@ -88,3 +88,17 @@ test('the runtime primes the session and streams only the last chunk', async () 
   const priming = source.slice(source.indexOf('export async function primeSessionWithHistory'), source.indexOf('export function promptChunksFor'));
   assert.doesNotMatch(priming, /onText|onReasoning/, 'a priming turn must not stream');
 });
+
+test('the print fallback primes its chunks too', async () => {
+  // The same cap applies to one `agy -p` run, so the fallback has to send a
+  // long history in pieces as well, each run resuming the one before it.
+  const fs = await import('node:fs/promises');
+  const source = await fs.readFile('src/data/agent-runtime.mjs', 'utf-8');
+  const print = source.slice(source.indexOf('async function runViaPrint'), source.indexOf('export const AGENT_PROMPT_MAX_CHARS'));
+  assert.match(print, /promptChunksFor\(/, 'the print path must split too');
+  assert.match(print, /primingPromptText\(/, 'its history runs are priming runs');
+  assert.match(print, /conversationId: resumeId/, 'each run must resume the previous one');
+  // The prompt travels on the command line, which Windows caps near 32k.
+  const cap = Number((/PRINT_PROMPT_MAX_CHARS = ([\d_]+)/.exec(source)?.[1] || '').replace(/_/g, ''));
+  assert.ok(cap > 0 && cap <= 24_000, `the print cap (${cap}) must fit the command line`);
+});

@@ -161,28 +161,57 @@ export function dropAgentSession(conversationKey) {
  * disk, so a conversation can be resumed. Resuming is what saves the start
  * up: a second turn of the same conversation does not pay for it again.
  */
-async function runViaPrint({ prompt, model, systemPrompt, conversationId, effort, cwd, signal, onSent }) {
+async function runViaPrint({ prompt, model, systemPrompt, conversationId, effort, cwd, signal, onSent, promptChunks = null, fullPromptChunks = null }) {
   const startedAt = Date.now();
 
-  const result = await runAgy({
-    prompt,
-    model,
-    systemPrompt,
-    conversationId,
-    effort,
-    // The same workspace as the ACP path: the caller's folder when the
-    // request named one, the gateway's otherwise.
-    cwd,
-    signal,
-    timeoutMs: 600_000
-  });
+  // One `agy -p` run takes one prompt, and the prompt travels on the command
+  // line: Windows caps that at about 32k characters (`spawn ENAMETOOLONG` was
+  // measured at 300k). So the pieces are much smaller here than on the ACP
+  // path, and a long history costs several runs. Each run resumes the
+  // conversation the previous one started, and the last piece is the answer
+  // that comes back.
+  const selected = promptChunksFor({ promptChunks, fullPromptChunks, prompt });
+  const chunks = splitAgentPrompt(selected.join('\n\n'), PRINT_PROMPT_MAX_CHARS);
+  if (!chunks.length) chunks.push(String(prompt ?? ''));
+
+  let resumeId = conversationId;
+  let parsed = null;
+  for (let index = 0; index < chunks.length; index += 1) {
+    const last = index === chunks.length - 1;
+    const result = await runAgy({
+      prompt: last ? chunks[index] : primingPromptText(chunks[index], index + 1, chunks.length),
+      model,
+      // The instructions belong to the first run: a resumed conversation
+      // already carries them.
+      systemPrompt: index === 0 ? systemPrompt : null,
+      conversationId: resumeId,
+      effort,
+      // The same workspace as the ACP path: the caller's folder when the
+      // request named one, the gateway's otherwise.
+      cwd,
+      signal,
+      timeoutMs: 600_000
+    });
+
+    parsed = agyStreamToChunks(result.lines);
+    if (parsed.status === 'ERROR') break;
+    if (!last) {
+      const next = parsed.conversationId || resumeId;
+      if (!next) {
+        // Nothing to resume means the rest cannot be primed. The newest
+        // piece is the one worth sending on its own.
+        index = chunks.length - 2;
+        resumeId = null;
+        continue;
+      }
+      resumeId = next;
+    }
+  }
 
   // The request went out, so the rate guard measures its gap from here.
   if (typeof onSent === 'function') {
     try { onSent(); } catch { /* the send already happened */ }
   }
-
-  const parsed = agyStreamToChunks(result.lines);
 
   return normalizeAgentResult({
     ok: parsed.status !== 'ERROR',
@@ -218,6 +247,15 @@ async function runViaPrint({ prompt, model, systemPrompt, conversationId, effort
  * part only. The cap here leaves a wide margin under the measured one.
  */
 export const AGENT_PROMPT_MAX_CHARS = 150_000;
+
+/**
+ * How much text one print run may carry.
+ *
+ * The print transport puts the prompt on the command line, and Windows caps
+ * a command line at about 32k characters - a 300k prompt failed with
+ * `spawn ENAMETOOLONG`. This leaves room for the flags after it.
+ */
+export const PRINT_PROMPT_MAX_CHARS = 20_000;
 
 /**
  * Split a prompt into pieces the agent can take, keeping their order.
