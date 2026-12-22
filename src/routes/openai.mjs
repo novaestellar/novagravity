@@ -19,7 +19,7 @@ import {
 } from '../data/antigravity.mjs';
 import { appendActivity } from '../data/activity.mjs';
 import { readJsonFile } from '../data/json-io.mjs';
-import { agentRequest, dropAgentSession } from '../data/agent-runtime.mjs';
+import { agentRequest, dropAgentSession, splitAgentPrompt } from '../data/agent-runtime.mjs';
 import { cursorIsValid, deltaContents, nextCursor, textFingerprint } from '../data/agent-cursor.mjs';
 import { agentDeltaToSseFrame, agentResultToSseFrames, agentUsageToSseFrame } from '../data/agent-wire.mjs';
 import { selectTransport } from '../data/transport.mjs';
@@ -1122,6 +1122,13 @@ export function createOpenAIChatHandler(dependencies = {}) {
               // that case - it is only built when a delta is used.
               const fullPrompt = resumingAgent ? flattenForAgent(payloadReq, systemPrompt) : prompt;
 
+              // agy truncates one prompt at 192,001 characters and keeps the
+              // head, so a long history cannot travel as one piece. It is
+              // pre-split here, where the text is built; the runtime sends the
+              // pieces as priming turns and streams the last one.
+              const promptChunks = splitAgentPrompt(prompt);
+              const fullPromptChunks = resumingAgent ? splitAgentPrompt(fullPrompt) : promptChunks;
+
               // The caller's folder, named in its system prompt. The agent
               // runs there so its own file tools see the same workspace the
               // caller does; without it they see the gateway's folder.
@@ -1262,6 +1269,8 @@ export function createOpenAIChatHandler(dependencies = {}) {
                   const result = await runAgentRequest({
                     prompt,
                     fullPrompt,
+                    promptChunks,
+                    fullPromptChunks,
                     model,
                     tools: callerTools,
                     cwd: agentCwd,

@@ -186,7 +186,7 @@ test('an_unresumable_session_gets_the_full_prompt_once', async () => {
   // arrive without context. The full prompt is kept and used once.
   const agentRuntime = await fs.readFile('src/data/agent-runtime.mjs', 'utf-8');
   assert.match(openai, /const fullPrompt = resumingAgent \? flattenForAgent\(payloadReq, systemPrompt\) : prompt;/, 'the route must keep the full prompt for a delta turn');
-  assert.match(openai, /fullPrompt,/, 'the full prompt must reach the runtime');
-  assert.match(agentRuntime, /if \(session\.resumeFailed\) \{/, 'the runtime must fall back on a failed resume');
-  assert.match(agentRuntime, /promptText = fullPrompt \|\| prompt;/, 'the fallback is the full prompt');
+  assert.match(openai, /fullPromptChunks,/, 'the full prompt chunks must reach the runtime');
+  assert.match(agentRuntime, /promptChunksFor\(\{/, 'the runtime must choose between the delta and the full prompt');
+  assert.match(agentRuntime, /resumeFailed: session\.resumeFailed/, 'the choice follows the failed resume');
 });

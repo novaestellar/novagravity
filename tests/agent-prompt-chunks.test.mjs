@@ -1,0 +1,90 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { splitAgentPrompt, primingPromptText, primeSessionWithHistory, promptChunksFor } from '../src/data/agent-runtime.mjs';
+
+// agy truncates one prompt at 192,001 characters and keeps the head. A long
+// conversation flattened into one prompt therefore loses its newest messages
+// and the instruction at the end. The bridge sends the history as several
+// prompts instead, each under a safe cap.
+
+test('a short prompt stays one chunk', () => {
+  assert.deepEqual(splitAgentPrompt('hello', 100), ['hello']);
+  assert.deepEqual(splitAgentPrompt('', 100), []);
+  assert.deepEqual(splitAgentPrompt(null, 100), []);
+});
+
+test('a long prompt is split into chunks that each fit the cap', () => {
+  const paragraph = 'x'.repeat(100);
+  const text = Array.from({ length: 50 }, (_, i) => `paragraph ${i} ${paragraph}`).join('\n\n');
+  const chunks = splitAgentPrompt(text, 1000);
+  assert.ok(chunks.length > 1, 'a long text must be split');
+  for (const chunk of chunks) assert.ok(chunk.length <= 1000, `chunk of ${chunk.length} exceeds the cap`);
+  // Nothing is lost: joining the chunks gives the original text back.
+  assert.equal(chunks.join('\n\n').replace(/\n{3,}/g, '\n\n'), text.replace(/\n{3,}/g, '\n\n'));
+});
+
+test('the split prefers paragraph boundaries', () => {
+  const text = `${'a'.repeat(400)}\n\n${'b'.repeat(400)}\n\n${'c'.repeat(400)}`;
+  const chunks = splitAgentPrompt(text, 500);
+  assert.equal(chunks[0], 'a'.repeat(400), 'the first paragraph is the first chunk');
+  assert.equal(chunks[1], 'b'.repeat(400));
+});
+
+test('one paragraph longer than the cap is split anyway', () => {
+  const chunks = splitAgentPrompt('y'.repeat(2500), 1000);
+  assert.equal(chunks.length, 3);
+  for (const chunk of chunks) assert.ok(chunk.length <= 1000);
+  assert.equal(chunks.join(''), 'y'.repeat(2500));
+});
+
+test('a priming prompt says it is history and asks for nothing else', () => {
+  const text = primingPromptText('the history', 2, 5);
+  assert.match(text, /2 of 5/);
+  assert.match(text, /the history/);
+  assert.match(text, /OK/);
+});
+
+test('a session is primed with every chunk but the last', async () => {
+  const sent = [];
+  const session = { prompt: async (text, options) => { sent.push({ text, options }); return { text: 'OK', refused: false }; } };
+  const result = await primeSessionWithHistory(session, ['one', 'two', 'three'], { signal: null });
+  assert.equal(result, null);
+  assert.equal(sent.length, 2, 'the last chunk is the real turn, not a prime');
+  assert.match(sent[0].text, /1 of 3/);
+  assert.match(sent[0].text, /one/);
+  assert.match(sent[1].text, /2 of 3/);
+});
+
+test('a priming turn that is refused is returned, not ignored', async () => {
+  const session = { prompt: async () => ({ text: 'quota', refused: true }) };
+  const result = await primeSessionWithHistory(session, ['one', 'two'], {});
+  assert.equal(result.refused, true);
+});
+
+test('a single chunk is not primed', async () => {
+  let calls = 0;
+  const session = { prompt: async () => { calls += 1; return { refused: false }; } };
+  assert.equal(await primeSessionWithHistory(session, ['only'], {}), null);
+  assert.equal(calls, 0);
+});
+
+test('the full prompt is used for priming only when the resume failed', () => {
+  const delta = ['delta'];
+  const full = ['full one', 'full two'];
+  assert.deepEqual(promptChunksFor({ resumeFailed: false, promptChunks: delta, fullPromptChunks: full }), delta);
+  assert.deepEqual(promptChunksFor({ resumeFailed: true, promptChunks: delta, fullPromptChunks: full }), full);
+  // A caller that sends no chunks at all still gets a safe split.
+  const fallback = promptChunksFor({ resumeFailed: false, prompt: 'z'.repeat(2500), maxChars: 1000 });
+  assert.equal(fallback.length, 3);
+});
+
+test('the runtime primes the session and streams only the last chunk', async () => {
+  const fs = await import('node:fs/promises');
+  const source = await fs.readFile('src/data/agent-runtime.mjs', 'utf-8');
+  assert.match(source, /primeSessionWithHistory\(session, chunks/, 'the history must be primed in pieces');
+  assert.match(source, /chunks\[chunks\.length - 1\]/, 'the newest chunk is the real turn');
+  // The priming turns must not stream into the client's answer.
+  const priming = source.slice(source.indexOf('export async function primeSessionWithHistory'), source.indexOf('export function promptChunksFor'));
+  assert.doesNotMatch(priming, /onText|onReasoning/, 'a priming turn must not stream');
+});

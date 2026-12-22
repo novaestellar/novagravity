@@ -209,6 +209,84 @@ async function runViaPrint({ prompt, model, systemPrompt, conversationId, effort
 }
 
 /**
+ * How much text one agent prompt may carry.
+ *
+ * Measured on the real CLI: agy keeps the first 192,001 characters of a
+ * prompt and appends `<truncated N bytes>` - the head survives and the tail,
+ * which holds the newest messages and the instruction, is lost. A long
+ * conversation flattened into one prompt therefore answered from its oldest
+ * part only. The cap here leaves a wide margin under the measured one.
+ */
+export const AGENT_PROMPT_MAX_CHARS = 150_000;
+
+/**
+ * Split a prompt into pieces the agent can take, keeping their order.
+ *
+ * The split prefers paragraph boundaries, then line boundaries, and cuts a
+ * single oversized paragraph only when it has to. Nothing is dropped.
+ */
+export function splitAgentPrompt(text, maxChars = AGENT_PROMPT_MAX_CHARS) {
+  const value = String(text ?? '');
+  if (!value) return [];
+  const cap = Math.max(1, Math.floor(Number(maxChars) || AGENT_PROMPT_MAX_CHARS));
+  if (value.length <= cap) return [value];
+
+  const chunks = [];
+  let rest = value;
+  while (rest.length > cap) {
+    let cut = rest.lastIndexOf('\n\n', cap);
+    if (cut < cap / 2) cut = rest.lastIndexOf('\n', cap);
+    if (cut < cap / 2) cut = cap;
+    // Never split a surrogate pair.
+    if (/[\uD800-\uDBFF]/.test(rest[cut - 1] || '')) cut -= 1;
+    chunks.push(rest.slice(0, cut).replace(/\s+$/, ''));
+    rest = rest.slice(cut).replace(/^\s+/, '');
+  }
+  if (rest) chunks.push(rest);
+  return chunks;
+}
+
+/**
+ * What a priming turn says: this is history, read it, do nothing with it.
+ */
+export function primingPromptText(chunk, index, total) {
+  return `[Long conversation history, part ${index} of ${total}: read it and remember it. `
+    + 'Do not answer it and do not call any tool. Reply with exactly: OK]\n\n'
+    + chunk;
+}
+
+/**
+ * Feed every chunk but the last to the session as a quiet turn.
+ *
+ * The last chunk is the real turn, sent by the caller with its streaming and
+ * its tool-turn hooks. A refused priming turn is returned so the route can
+ * treat it exactly like a refused answer.
+ */
+export async function primeSessionWithHistory(session, chunks, { signal = null } = {}) {
+  const list = Array.isArray(chunks) ? chunks : [];
+  for (let index = 0; index < list.length - 1; index += 1) {
+    const result = await session.prompt(primingPromptText(list[index], index + 1, list.length), { signal });
+    if (result?.refused) return result;
+  }
+  return null;
+}
+
+/**
+ * Which chunks this turn sends.
+ *
+ * A resumed session already holds the earlier turns, so the delta is enough.
+ * A session that could not resume holds nothing, so the full prompt is sent
+ * once - in chunks, because one prompt over the cap is truncated.
+ */
+export function promptChunksFor({ resumeFailed = false, promptChunks = null, fullPromptChunks = null, prompt = '', maxChars = AGENT_PROMPT_MAX_CHARS } = {}) {
+  const delta = Array.isArray(promptChunks) && promptChunks.length
+    ? promptChunks
+    : splitAgentPrompt(prompt, maxChars);
+  if (!resumeFailed) return delta;
+  return Array.isArray(fullPromptChunks) && fullPromptChunks.length ? fullPromptChunks : delta;
+}
+
+/**
  * Whether an answer is only the model saying it waits for the caller.
  *
  * The MCP server answers a caller-owned tool with a marker; the model is then
@@ -244,6 +322,8 @@ export function looksLikeWaitingForCaller(text) {
 async function runViaAcp({
   prompt,
   fullPrompt,
+  promptChunks = null,
+  fullPromptChunks = null,
   model,
   systemPrompt,
   tools,
@@ -349,28 +429,44 @@ async function runViaAcp({
     // A session that could not load the conversation has no memory of it.
     // The caller may have sent only the new messages; the whole prompt goes
     // once instead, and the next turn can use the delta again.
-    let promptText = prompt;
-    if (session.resumeFailed) {
-      session.resumeFailed = false;
-      promptText = fullPrompt || prompt;
-    }
+    //
+    // agy truncates one prompt at 192,001 characters and keeps the head, so
+    // even a full prompt cannot travel as one piece when it is long: the
+    // history is sent as quiet priming turns and the newest chunk is the
+    // real turn.
+    const chunks = promptChunksFor({
+      resumeFailed: session.resumeFailed,
+      promptChunks,
+      fullPromptChunks: fullPromptChunks || (fullPrompt ? splitAgentPrompt(fullPrompt) : null),
+      prompt
+    });
+    session.resumeFailed = false;
 
     // The calls this turn asked for, filled when the turn closes. The turn
     // opens and closes inside the session's prompt queue, so a retry, a
     // cancellation or a concurrent request of the same conversation can
     // never read these calls as its own.
     let pending = [];
-    const result = await session.prompt(promptText, {
-      onText,
-      onReasoning,
-      images,
-      signal,
-      onTurnStart: conversationKey ? () => beginToolTurn(conversationKey) : null,
-      onTurnEnd: (turn) => {
-        pending = takeTurnToolCalls(turn);
-        if (conversationKey) endToolTurn(conversationKey, turn);
-      }
-    });
+    const priming = await primeSessionWithHistory(session, chunks, { signal });
+    let result;
+    if (priming?.refused) {
+      // A priming turn the account refused is the same refusal as a real
+      // turn: the route moves to another account and asks again.
+      result = priming;
+    } else {
+      const finalPrompt = chunks.length ? chunks[chunks.length - 1] : String(prompt ?? '');
+      result = await session.prompt(finalPrompt, {
+        onText,
+        onReasoning,
+        images,
+        signal,
+        onTurnStart: conversationKey ? () => beginToolTurn(conversationKey) : null,
+        onTurnEnd: (turn) => {
+          pending = takeTurnToolCalls(turn);
+          if (conversationKey) endToolTurn(conversationKey, turn);
+        }
+      });
+    }
 
     // A quota refusal is the CLI saying "this account cannot serve". It is
     // reported as a failure, so the route moves to another account and
