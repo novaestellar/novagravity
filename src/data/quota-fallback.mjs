@@ -133,6 +133,17 @@ export function forgetQuotaExhaustion(email = null) {
 }
 
 /**
+ * Is anything remembered right now? The caller uses it to avoid asking the
+ * daemon for the serving account when there is nothing to forget.
+ */
+export function hasQuotaMemory(now = Date.now()) {
+  for (const until of exhaustedUntil.values()) {
+    if (until > now) return true;
+  }
+  return false;
+}
+
+/**
  * Is the account the CLI is using out of quota for this model?
  *
  * The daemon reports every account's quota pools, so this is the structured
