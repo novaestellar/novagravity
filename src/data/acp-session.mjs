@@ -24,7 +24,40 @@ import {
   classifyAcpToolCall,
   parseAcpMessage
 } from './acp-protocol.mjs';
-import { isQuotaRefusal } from './quota-fallback.mjs';
+import { isDefiniteQuotaRefusal } from './quota-fallback.mjs';
+
+// The openings a refusal can start with. While the answer is still a prefix
+// of one of these (or already reads as a refusal), its chunks are held back:
+// streaming them and then discovering they were a refusal would show the
+// refusal to the caller as if it were answer content.
+const REFUSAL_OPENINGS = [
+  'your ai credits',
+  'your credits',
+  '5-hour third-party',
+  'third-party quota',
+  'third-party usage',
+  'quota reached',
+  'individual quota',
+  'resource_exhausted',
+  'resource has been exhausted',
+  'usage limit reached',
+  'switch to gemini models',
+  'quota exceeded',
+  'rate limit',
+  'you have reached',
+  "you've reached",
+  'too many requests',
+  '⚠ third-party',
+  '⚠'
+];
+
+function couldBeRefusalPrefix(text) {
+  const message = String(text || '').trim().toLowerCase();
+  if (!message) return true;
+  if (isDefiniteQuotaRefusal(message)) return true;
+  if (message.length > 500) return false;
+  return REFUSAL_OPENINGS.some((opening) => opening.startsWith(message));
+}
 
 /**
  * The agent's stop reason as an OpenAI finish reason.
@@ -67,6 +100,10 @@ export class AcpSession {
     this.toolCalls = [];
     this.text = '';
     this.promptDone = null;
+    // Chunks withheld while the answer could still be a quota refusal, and
+    // whether the answer has started streaming as normal content.
+    this.bufferedChunks = [];
+    this.streamingText = false;
     // One prompt at a time. The pool hands the same session to concurrent
     // requests of one conversation, and the text, the tool calls and the
     // refusal flag are fields of the session: two prompts at once would
@@ -186,16 +223,23 @@ export class AcpSession {
   handleUpdate(message) {
     if (message.sessionUpdate === 'agent_message_chunk' && message.text) {
       this.text += message.text;
+      if (this.streamingText) {
+        this.promptDone?.onText?.(message.text);
+        return;
+      }
+
       // A quota refusal is the CLI's answer when the account cannot serve
       // the model. It is not content: the caller has to see a failure so it
       // can move to another account, and streaming it would show the
-      // refusal as if it were the answer.
-      if (isQuotaRefusal(this.text)) {
-        this.refused = true;
-        return;
-      }
-      if (this.promptDone) {
-        this.promptDone.onText?.(message.text);
+      // refusal as if it were the answer. Until the answer is clearly not a
+      // refusal notice, keep the chunks here and decide from the whole text
+      // - a normal explanation that quotes "rate limit" must stream intact.
+      this.bufferedChunks.push(message.text);
+      if (!couldBeRefusalPrefix(this.text)) {
+        this.streamingText = true;
+        const pending = this.bufferedChunks;
+        this.bufferedChunks = [];
+        for (const chunk of pending) this.promptDone?.onText?.(chunk);
       }
       return;
     }
@@ -426,6 +470,8 @@ export class AcpSession {
     this.text = '';
     this.toolCalls = [];
     this.refused = false;
+    this.bufferedChunks = [];
+    this.streamingText = false;
     this.promptDone = { onText, onReasoning };
 
     let turn = null;
@@ -464,6 +510,17 @@ export class AcpSession {
     let result;
     try {
       result = await this.request(buildAcpPrompt({ sessionId: this.sessionId, prompt: text, images }));
+      if (!this.streamingText) {
+        if (isDefiniteQuotaRefusal(this.text)) {
+          this.refused = true;
+          this.bufferedChunks = [];
+        } else {
+          this.streamingText = true;
+          const pending = this.bufferedChunks;
+          this.bufferedChunks = [];
+          for (const chunk of pending) this.promptDone?.onText?.(chunk);
+        }
+      }
     } finally {
       this.promptDone = null;
       if (abortTimer) clearTimeout(abortTimer);

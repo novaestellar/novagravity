@@ -11,7 +11,7 @@ import path from 'node:path';
 // "not recognized as a known model", which means "this account will never
 // serve it" - rotating on that would waste every account in the pool.
 
-import { accountExhausted, forgetQuotaExhaustion, isQuotaExhausted, isQuotaRefusal, looksLikeQuotaNotice, quotaResetAt, rememberQuotaRefusal } from '../src/data/quota-fallback.mjs';
+import { accountExhausted, forgetQuotaExhaustion, isDefiniteQuotaRefusal, isQuotaExhausted, isQuotaRefusal, looksLikeQuotaNotice, quotaResetAt, rememberQuotaRefusal } from '../src/data/quota-fallback.mjs';
 
 test('a_used_up_window_is_a_quota_refusal', () => {
   const message =
@@ -49,6 +49,32 @@ test('an_ordinary_answer_is_not_a_refusal', () => {
   assert.equal(isQuotaRefusal('OK'), false);
   assert.equal(isQuotaRefusal(''), false);
   assert.equal(isQuotaRefusal(null), false);
+});
+
+test('an_explanation_quoting_rate_limits_is_not_a_refusal', () => {
+  const answer = [
+    '1. An API rate limit restricts how many requests a client can send within a given time window.',
+    '2. If a client goes past that threshold, the server blocks extra calls and returns a quota exceeded response such as HTTP 429.',
+    '3. This protects backend services from overload while prompting clients to wait.'
+  ].join('\n');
+  assert.equal(isQuotaRefusal(answer), false);
+});
+
+test('a_weak_limit_notice_needs_the_account_record_to_confirm_it', () => {
+  const weak = 'Quota exceeded. Try again later.';
+  assert.equal(isQuotaRefusal(weak), true);
+  assert.equal(isDefiniteQuotaRefusal(weak), false, 'a short notice alone must not cut the answer');
+  assert.equal(isDefiniteQuotaRefusal('Your AI credits balance is too low to continue.'), true);
+  assert.equal(isDefiniteQuotaRefusal('5-hour third-party usage limit reached. Resets in 2h21m25s.'), true);
+});
+
+test('the_route_confirms_a_weak_text_refusal_against_the_account_quota', () => {
+  const source = fs.readFileSync(
+    path.resolve(import.meta.dirname, '..', 'src', 'routes', 'openai.mjs'),
+    'utf8'
+  );
+  assert.match(source, /isDefiniteQuotaRefusal\(result\.error\)/, 'only a definite refusal skips the quota check');
+  assert.match(source, /servingAccountExhausted/, 'the account record confirms the rest');
 });
 
 test('the_route_retries_on_a_refusal_and_moves', () => {

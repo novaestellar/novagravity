@@ -29,7 +29,7 @@ import { summarizeSwapAccounts } from '../data/swap-summary.mjs';
 import { proxyTargetForAccount } from '../data/proxy-plan.mjs';
 import { mcpServerUrl } from '../data/server-address.mjs';
 import { resolveCallerCwd } from '../data/caller-cwd.mjs';
-import { isQuotaRefusal, looksLikeQuotaNotice, moveToStandby, quotaResetAt, rememberQuotaRefusal, servingAccount, servingAccountExhausted } from '../data/quota-fallback.mjs';
+import { isDefiniteQuotaRefusal, isQuotaRefusal, looksLikeQuotaNotice, moveToStandby, quotaResetAt, rememberQuotaRefusal, servingAccount, servingAccountExhausted } from '../data/quota-fallback.mjs';
 import {
   accountSessionScope,
   newSessionScopeSalt,
@@ -72,7 +72,9 @@ function sessionScopeFor(account) {
 // but waiting until 10s still leaves room for fast failures to arrive as real
 // status codes, while keepalives cover the rest of the thinking window.
 const DEFAULT_EARLY_HEADERS_MS = 10_000;
-const DEFAULT_KEEPALIVE_MS = 10_000;
+// A 5s gap leaves several heartbeats inside a 20s client timeout, including
+// after the 15s fast-account header window.
+const DEFAULT_KEEPALIVE_MS = 5_000;
 // An account whose EWMA is below this answers quickly, so a silence longer than
 // the normal window means it is about to return an error rather than a slow answer.
 const DEFAULT_FAST_ACCOUNT_EWMA_MS = 3_000;
@@ -893,8 +895,10 @@ export function createOpenAIChatHandler(dependencies = {}) {
       // object would corrupt it. So a non-stream turn commits an empty 200 with JSON
       // headers and then stays silent until the whole object is ready.
       const commitEarlyHeaders = (sendKeepalive = false) => {
+        let committedNow = false;
         if (!headersCommitted && !res.destroyed && !res.writableEnded) {
           headersCommitted = true;
+          committedNow = true;
           res.writeHead(200, isStream
             ? {
               'Content-Type': 'text/event-stream; charset=utf-8',
@@ -909,6 +913,19 @@ export function createOpenAIChatHandler(dependencies = {}) {
               'X-Accel-Buffering': 'no'
             });
           if (typeof res.flushHeaders === 'function') res.flushHeaders();
+        }
+        // While upstream is still thinking, send one real OpenAI chunk right
+        // after the headers. Proxies that parse SSE data events (and drop
+        // comment-only keepalives) still have a frame to forward, so the
+        // client sees the stream open instead of timing out.
+        if (sendKeepalive && isStream && committedNow && headersCommitted && !res.destroyed && !res.writableEnded) {
+          res.write(`data: ${JSON.stringify({
+            id: completionId,
+            object: 'chat.completion.chunk',
+            created,
+            model,
+            choices: [{ index: 0, delta: { role: 'assistant', content: '' }, finish_reason: null }]
+          })}\n\n`);
         }
         if (sendKeepalive && isStream && headersCommitted && !res.destroyed && !res.writableEnded) {
           res.write(': keepalive\n\n');
@@ -1314,10 +1331,11 @@ export function createOpenAIChatHandler(dependencies = {}) {
                   // answer.
                   const turnedFailure = result.ok === false;
                   const namedByText = turnedFailure && isQuotaRefusal(result.error);
+                  const definiteByText = namedByText && isDefiniteQuotaRefusal(result.error);
                   const noticeShaped = !turnedFailure && looksLikeQuotaNotice(result.text);
 
                   if (!turnedFailure && !noticeShaped) return result;
-                  if (!namedByText && !(await servingAccountExhausted(model))) return result;
+                  if (!definiteByText && !(await servingAccountExhausted(model))) return result;
 
                   // The turn is a failure even if the CLI returned the
                   // notice as ordinary text: the caller must not receive it

@@ -180,6 +180,16 @@ test('a_session_that_fails_to_start_is_closed', async () => {
   assert.match(agentRuntime, /catch \(error\) \{\s*try \{ created\.close\(\); \} catch \{\}\s*throw error;/s);
 });
 
+test('the_agent_pool_is_capped_at_four_and_swept_on_a_timer', async () => {
+  // Four processes keeps the machine from collecting a fleet of idle agents,
+  // and the timer drops them even when no new request arrives to trigger it.
+  const agentRuntime = await fs.readFile('src/data/agent-runtime.mjs', 'utf-8');
+  assert.match(agentRuntime, /NOVAGRAVITY_AGENT_MAX_SESSIONS \|\| 4/, 'the default session cap is four');
+  assert.match(agentRuntime, /sweepIntervalMs/, 'the pool sweeps on a timer');
+  const server = await fs.readFile('server.mjs', 'utf-8');
+  assert.match(server, /startAgyOrphanReaper/, 'the server reaps orphan agy acp processes');
+});
+
 test('an_unresumable_session_gets_the_full_prompt_once', async () => {
   // The load can fail (the conversation is gone, or it lives on another
   // account). The fresh session then has no memory, and a delta alone would

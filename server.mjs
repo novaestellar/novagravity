@@ -14,14 +14,16 @@ if (env.loaded) {
   console.log(`[novagravity] .env loaded (${env.applied.length} applied, ${env.skipped.length} overridden by the environment)`);
 }
 
-const [{ createApp }, { readPluginStatus }, { startQuotaAutoRefresh, startStatusAutoRefresh }, { setProxyRoutingEnabled }, { readJsonFile }, { refreshUserAgent }, { applyBudgetLimits }] = await Promise.all([
+const [{ createApp }, { readPluginStatus }, { startQuotaAutoRefresh, startStatusAutoRefresh }, { setProxyRoutingEnabled }, { readJsonFile }, { refreshUserAgent }, { applyBudgetLimits }, { startAgyOrphanReaper }, { agentPoolPids }] = await Promise.all([
   import('./src/http/app.mjs'),
   import('./src/data/plugin-status.mjs'),
   import('./src/routes/actions.mjs'),
   import('./src/data/proxy-agents.mjs'),
   import('./src/data/json-io.mjs'),
   import('./src/data/antigravity.mjs'),
-  import('./src/data/account-rate-budget.mjs')
+  import('./src/data/account-rate-budget.mjs'),
+  import('./src/data/agy-reaper.mjs'),
+  import('./src/data/agent-runtime.mjs')
 ]);
 
 // The proxy routing switch lives with the other settings. It is off unless
@@ -54,6 +56,11 @@ startQuotaAutoRefresh();
 // paid or trial. The check calls Google's metadata endpoint, which costs no
 // quota, so it can run on a timer instead of waiting for a request to fail.
 startStatusAutoRefresh();
+
+// Reap agent processes left behind by a failed start or a previous server.
+// Tracked pool sessions are kept; untracked children and dead-parent orphans
+// are cleaned up at boot and on a timer.
+startAgyOrphanReaper({ getLivePids: agentPoolPids });
 
 // The outbound client reports the official Antigravity Hub release in its
 // User-Agent. The plugin resolves that release at its own startup, so

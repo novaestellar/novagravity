@@ -38,21 +38,48 @@ import { fetchAccountSnapshot, switchAccount } from './agy-swap-client.mjs';
  *
  * So both are a quota refusal, and both are answered by moving.
  */
-export function isQuotaRefusal(text) {
-  const message = String(text || '').toLowerCase();
-  if (!message) return false;
+const REFUSAL_NOTICE_MAX_CHARS = 500;
 
-  return (
-    message.includes('usage limit reached') ||
-    message.includes('third-party quota') ||
-    message.includes('quota reached') ||
-    message.includes('switch to gemini models') ||
-    message.includes('resource_exhausted') ||
-    message.includes('credits balance is too low') ||
-    message.includes('quota exceeded') ||
-    message.includes('rate limit') ||
-    message.includes('resource has been exhausted')
-  );
+// An answer with numbered or bulleted items is explaining something, not a
+// short refusal notice. This was the shape of the answer that got cut off:
+// it quoted "rate limit" and "quota exceeded" in a numbered explanation.
+const LIST_ANSWER = /(^|\n)\s*(?:\d+[.)]|[-*•])\s+/;
+
+const STRONG_REFUSAL_MARKERS = [
+  'usage limit reached',
+  'third-party quota',
+  'quota reached',
+  'switch to gemini models',
+  'resource_exhausted',
+  'credits balance is too low',
+  'resource has been exhausted'
+];
+
+const WEAK_REFUSAL_MARKERS = [
+  'quota exceeded',
+  'rate limit exceeded',
+  'rate limit reached',
+  'too many requests'
+];
+
+export function isDefiniteQuotaRefusal(text) {
+  const message = String(text || '').toLowerCase().trim();
+  if (!message || message.length > REFUSAL_NOTICE_MAX_CHARS) return false;
+  if (LIST_ANSWER.test(message)) return false;
+  return STRONG_REFUSAL_MARKERS.some((marker) => message.includes(marker));
+}
+
+export function isQuotaRefusal(text) {
+  if (isDefiniteQuotaRefusal(text)) return true;
+
+  const message = String(text || '').toLowerCase().trim();
+  if (!message || message.length > REFUSAL_NOTICE_MAX_CHARS) return false;
+  if (LIST_ANSWER.test(message)) return false;
+
+  const noticeLead = /^(?:⚠\s*)?(?:quota|rate limit|http\s*429|error|too many|api)\b/i.test(message);
+  return noticeLead
+    && WEAK_REFUSAL_MARKERS.some((marker) => message.includes(marker))
+    && looksLikeQuotaNotice(message);
 }
 
 /**
@@ -66,10 +93,11 @@ export function isQuotaRefusal(text) {
  */
 export function looksLikeQuotaNotice(text) {
   const message = String(text || '').toLowerCase().trim();
-  if (!message || message.length > 500) return false;
+  if (!message || message.length > REFUSAL_NOTICE_MAX_CHARS) return false;
+  if (LIST_ANSWER.test(message)) return false;
 
   const namesALimit = /quota|limit|credit|exhaust|rate.?limit|429|subscription|upgrade/.test(message);
-  const soundsRefused = /reached|exhausted|too low|upgrade|switch to|try again|resets? in|ran out/.test(message);
+  const soundsRefused = /reached|exhausted|exceeded|too low|upgrade|switch to|try again|resets? in|ran out/.test(message);
 
   return namesALimit && soundsRefused;
 }

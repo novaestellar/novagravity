@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
 import http from 'node:http';
 import { PassThrough, Writable } from 'node:stream';
 import { once } from 'node:events';
@@ -522,6 +523,68 @@ test('commits stream headers during long upstream thinking to survive client con
   const data = events(text);
   assert.equal(data.filter((e) => e.choices?.[0]?.delta.content).map((e) => e.choices[0].delta.content).join(''), 'late answer');
   assert.equal(data.at(-1), '[DONE]');
+});
+
+test('sends an opening stream frame and repeated keepalives while upstream is silent', async (t) => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const handler = endpoint.createOpenAIChatHandler({
+    activeToken: async () => ({ account: {}, accessToken: 'stub' }),
+    gatewayPost: async () => {
+      await gate;
+      return new Response(sse(frame([{ text: 'late answer' }])));
+    },
+    appendActivity: async () => {},
+    earlyHeadersMs: 30,
+    keepaliveMs: 40,
+    jitterMaxMs: 0
+  });
+  const server = http.createServer(handler);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }));
+
+  const started = Date.now();
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...requestBody, stream: true })
+  });
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  const first = await reader.read();
+  const firstMs = Date.now() - started;
+  if (!first.done) text += decoder.decode(first.value, { stream: true });
+
+  const readDeadline = Date.now() + 800;
+  while ((text.match(/: keepalive/g) || []).length < 2 && Date.now() < readDeadline) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    text += decoder.decode(chunk.value, { stream: true });
+  }
+  const beforeUpstream = text;
+  release();
+  while (true) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    text += decoder.decode(chunk.value, { stream: true });
+  }
+
+  assert.equal(response.status, 200);
+  assert.ok(firstMs < 1000, `the opening bytes must arrive early, got ${firstMs}ms`);
+  assert.match(beforeUpstream, /"role":"assistant"/, 'an opening data frame travels before any upstream content');
+  assert.ok((beforeUpstream.match(/: keepalive/g) || []).length >= 2, 'keepalives repeat while upstream is silent');
+  const data = events(text);
+  assert.equal(data.filter((e) => e.choices?.[0]?.delta.content).map((e) => e.choices[0].delta.content).join(''), 'late answer');
+  assert.equal(data.at(-1), '[DONE]');
+});
+
+test('the default keepalive interval leaves headroom under a 20s client timeout', async () => {
+  const source = await fs.readFile('src/routes/openai.mjs', 'utf-8');
+  const match = source.match(/const DEFAULT_KEEPALIVE_MS = ([\d_]+);/);
+  assert.ok(match, 'the default keepalive interval must be declared');
+  const interval = Number(match[1].replace(/_/g, ''));
+  assert.ok(interval <= 5_000, `keepalive must repeat within 5s, got ${interval}ms`);
 });
 
 test('keeps the SSE protocol valid when upstream fails after early headers', async (t) => {

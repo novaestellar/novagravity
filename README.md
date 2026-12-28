@@ -129,8 +129,10 @@ cp .env.example .env
 |---|---|---|
 | `NOVAGRAVITY_AGY_PATH` | Antigravity CLI 的绝对路径 | 自动探测 |
 | `NOVAGRAVITY_AGENT_PATH` | `1`=Agent 通路（默认，凭证留在 CLI）；`0`=旧通路（凭证在网关） | `1` |
-| `NOVAGRAVITY_AGENT_MAX_SESSIONS` | 会话池同时保留的 agent 数 | `8` |
+| `NOVAGRAVITY_AGENT_MAX_SESSIONS` | 会话池同时保留的 agent 数 | `4` |
 | `NOVAGRAVITY_AGENT_SESSION_IDLE_MS` | 空闲多久丢弃会话（毫秒） | `300000` |
+| `NOVAGRAVITY_AGENT_SWEEP_INTERVAL_MS` | 会话池空闲清理周期（毫秒） | `30000` |
+| `NOVAGRAVITY_AGY_REAP_INTERVAL_MS` | 清理遗留 `agy acp` 进程的周期（毫秒） | `30000` |
 | `NOVAGRAVITY_PLUGIN_DIR` | 指定 `opencode-antigravity-auth` 插件目录 | 自动扫描 `~/.cache/opencode/npm` |
 | `NOVAGRAVITY_9ROUTER_BASE` | 9Router 管理接口地址 | `http://127.0.0.1:20128` |
 | `NOVAGRAVITY_LOCAL_V1_BASE` | 注入给 9Router 的本地上游地址 | `http://127.0.0.1:7155/v1` |
@@ -288,7 +290,8 @@ novagravity/
 │   │   ├── agent-wire.mjs           # agent 事件 → SSE 帧转换
 │   │   ├── agent-rotation.mjs       # 按模型选择可服务的账号
 │   │   ├── model-aware-rotation.mjs # 从目录读取账号 entitlement
-│   │   ├── session-pool.mjs         # 会话池（每个会话一个 agent 进程）
+│   │   ├── session-pool.mjs         # 会话池（每个会话一个 agent 进程，定时清理空闲）
+│   │   ├── agy-reaper.mjs           # 清理遗留 agy acp 进程（未跟踪子进程与孤儿）
 │   │   ├── agent-cursor.mjs         # 对话读取游标（只发送新消息，避免重复历史）
 │   │   ├── caller-cwd.mjs           # 调用方工作目录（agent 在其中运行）
 │   │   ├── server-address.mjs       # 监听地址与 MCP 回调地址（端口固定）
@@ -301,7 +304,7 @@ novagravity/
 │       ├── quota-refresh.mjs       # 配额自动刷新调度
 │       └── status.mjs              # 状态输出防泄露过滤器
 ├── scripts/                        # 运维脚本 (故障注入、模型冒烟、回归基线)
-└── tests/                          # 自动化测试套件 (((973 项测试全覆盖)))
+└── tests/                          # 自动化测试套件 (((987 项测试全覆盖)))
 ```
 
 ---
@@ -571,7 +574,7 @@ Agent 通路 + 无效凭证 → HTTP 200（凭证不在这条路上）
 
 最后一条是时区 bug：桶按 UTC 日期切，卡片问本地日，两者差一天，所以卡片永远读到空桶。
 
-**973 tests, 973 pass, 0 fail。** `impeccable detect` → `[]`。
+**987 tests, 987 pass, 0 fail。** `impeccable detect` → `[]`。
 
 ### 🎯 模型终于真的是被请求的那个
 
@@ -682,7 +685,7 @@ Playground 的发送按钮此前是个陷阱：勾选框没勾时它照样是实
 npm test
 ```
 
-预期输出：`973 tests, 973 pass, 0 fail`。
+预期输出：`987 tests, 987 pass, 0 fail`。
 
 ### 行为验证（真实模型）
 

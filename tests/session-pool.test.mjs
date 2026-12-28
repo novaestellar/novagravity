@@ -116,6 +116,29 @@ test('the_pool_never_grows_past_its_limit', async () => {
   assert.ok(pool.size <= 3, `the pool held ${pool.size} sessions`);
 });
 
+test('an_idle_session_is_swept_without_a_new_request', async () => {
+  const closed = [];
+  const pool = new SessionPool({
+    create: async () => ({ id: 's1', close: () => closed.push('s1') }),
+    maxIdleMs: 10,
+    sweepIntervalMs: 15
+  });
+  await pool.acquire('a', { tools: ['x'] });
+
+  await new Promise((resolve) => setTimeout(resolve, 90));
+
+  assert.equal(pool.size, 0, 'the periodic sweep drops the idle session');
+  assert.equal(closed.length, 1);
+  pool.closeAll();
+});
+
+test('closing_the_pool_stops_the_sweeper', () => {
+  const pool = new SessionPool({ create: async () => ({ id: 's' }), sweepIntervalMs: 10 });
+  assert.ok(pool.sweepTimer, 'the sweeper timer starts with the pool');
+  pool.closeAll();
+  assert.equal(pool.sweepTimer, null);
+});
+
 test('the_pool_reports_what_it_holds', async () => {
   const pool = new SessionPool({ create: async () => ({ id: 's1' }), maxIdleMs: 60_000 });
   await pool.acquire('a', { tools: ['x'] });

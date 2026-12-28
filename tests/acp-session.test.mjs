@@ -352,6 +352,19 @@ test('a_signal_already_aborted_cancels_before_the_prompt_is_sent', async () => {
   await prompting;
 });
 
+function deliverChunk(transport, text) {
+  transport.deliver(JSON.stringify({
+    jsonrpc: '2.0',
+    method: 'session/update',
+    params: {
+      update: {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text }
+      }
+    }
+  }));
+}
+
 test('a_quota_refusal_is_a_failure_and_is_not_streamed_as_content', async () => {
   // The CLI answers a prompt on an exhausted account with a refusal text and
   // an ordinary end_turn. If it were treated as content, the client would get
@@ -361,22 +374,87 @@ test('a_quota_refusal_is_a_failure_and_is_not_streamed_as_content', async () => 
 
   const prompting = session.prompt('do it', { onText: (text) => chunks.push(text) });
   await flush();
-  transport.deliver(JSON.stringify({
-    jsonrpc: '2.0',
-    method: 'session/update',
-    params: {
-      update: {
-        sessionUpdate: 'agent_message_chunk',
-        content: { type: 'text', text: 'Your AI credits balance is too low to continue.' }
-      }
-    }
-  }));
+  deliverChunk(transport, 'Your AI credits balance is too low to continue.');
   await flush();
   transport.deliver(JSON.stringify({ jsonrpc: '2.0', id: 3, result: { stopReason: 'end_turn', usage: {} } }));
 
   const result = await prompting;
   assert.equal(result.refused, true);
   assert.deepEqual(chunks, [], 'the refusal must not reach the client as content');
+});
+
+test('a_refusal_streamed_in_chunks_is_held_back_in_full', async () => {
+  // The CLI streamed the refusal in pieces. Holding back only from the chunk
+  // that completes the phrase would leak its opening as answer content.
+  const { transport, session } = await startedSession();
+  const chunks = [];
+
+  const prompting = session.prompt('do it', { onText: (text) => chunks.push(text) });
+  await flush();
+  deliverChunk(transport, 'Your AI credits ');
+  await flush();
+  deliverChunk(transport, 'balance is too low ');
+  await flush();
+  deliverChunk(transport, 'to continue.');
+  await flush();
+  transport.deliver(JSON.stringify({ jsonrpc: '2.0', id: 3, result: { stopReason: 'end_turn', usage: {} } }));
+
+  const result = await prompting;
+  assert.equal(result.refused, true);
+  assert.deepEqual(chunks, [], 'no part of the refusal may reach the client');
+  assert.equal(result.text, 'Your AI credits balance is too low to continue.');
+});
+
+test('a_normal_answer_quoting_rate_limits_streams_in_full', async () => {
+  // Explaining rate limits is a normal answer, not the CLI refusing the turn.
+  // Breaking the stream at the first matching phrase cut real answers off.
+  const { transport, session } = await startedSession();
+  const chunks = [];
+  const answer = [
+    '1. An API rate limit restricts how many requests a client can send within a given time window.',
+    '2. If a client goes past that threshold, the server blocks extra calls and returns a quota exceeded response such as HTTP 429.',
+    '3. This protects backend services from overload while prompting clients to wait.'
+  ].join('\n');
+
+  const prompting = session.prompt('explain rate limits', { onText: (text) => chunks.push(text) });
+  await flush();
+  for (const piece of [
+    '1. An API ',
+    'rate limit restricts how many requests a client can send within a given time window.\n',
+    '2. If a client goes past that threshold, the server blocks extra calls and returns a quota exceeded response such as HTTP 429.\n',
+    '3. This protects backend services from overload while prompting clients to wait.'
+  ]) {
+    deliverChunk(transport, piece);
+    await flush();
+  }
+  transport.deliver(JSON.stringify({ jsonrpc: '2.0', id: 3, result: { stopReason: 'end_turn', usage: {} } }));
+
+  const result = await prompting;
+  assert.equal(result.refused, false);
+  assert.equal(result.text, answer);
+  assert.equal(chunks.join(''), answer, 'the whole answer must be streamed');
+});
+
+test('a_refusal_looking_prefix_that_becomes_a_normal_answer_is_flushed', async () => {
+  // The opening looked like the credit refusal, but the sentence continued as
+  // an explanation. Nothing was refused, so the held chunks have to arrive.
+  const { transport, session } = await startedSession();
+  const chunks = [];
+
+  const prompting = session.prompt('explain credits', { onText: (text) => chunks.push(text) });
+  await flush();
+  deliverChunk(transport, 'Your AI credits ');
+  await flush();
+  deliverChunk(transport, 'balance is shown on the dashboard; here is how the number is calculated each month.');
+  await flush();
+  transport.deliver(JSON.stringify({ jsonrpc: '2.0', id: 3, result: { stopReason: 'end_turn', usage: {} } }));
+
+  const result = await prompting;
+  assert.equal(result.refused, false);
+  assert.equal(
+    chunks.join(''),
+    'Your AI credits balance is shown on the dashboard; here is how the number is calculated each month.'
+  );
 });
 
 test('the_system_prompt_append_is_sent_with_the_session_request', async () => {

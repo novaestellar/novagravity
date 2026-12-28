@@ -127,8 +127,24 @@ export function allowCallerTools({ toolName, options = [] } = {}) {
 // and one that has been idle for too long.
 const agentPool = new SessionPool({
   maxIdleMs: Number(process.env.NOVAGRAVITY_AGENT_SESSION_IDLE_MS || 5 * 60_000),
-  maxSessions: Number(process.env.NOVAGRAVITY_AGENT_MAX_SESSIONS || 8)
+  maxSessions: Number(process.env.NOVAGRAVITY_AGENT_MAX_SESSIONS || 4),
+  sweepIntervalMs: Number(process.env.NOVAGRAVITY_AGENT_SWEEP_INTERVAL_MS || 30_000)
 });
+
+/**
+ * The PIDs of the agent processes the pool currently owns.
+ *
+ * The orphan reaper uses this list so a tracked session is never mistaken
+ * for a leftover process.
+ */
+export function agentPoolPids() {
+  const pids = [];
+  for (const entry of agentPool.entries.values()) {
+    const pid = entry?.session?.transport?.process?.pid;
+    if (Number.isInteger(pid)) pids.push(pid);
+  }
+  return pids;
+}
 
 /**
  * What the pool holds, for the dashboard.

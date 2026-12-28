@@ -42,7 +42,7 @@ function signatureOf(tools, model) {
 }
 
 export class SessionPool {
-  constructor({ create, maxIdleMs = 10 * 60_000, maxSessions = 16, now = () => Date.now() } = {}) {
+  constructor({ create, maxIdleMs = 10 * 60_000, maxSessions = 16, sweepIntervalMs = 30_000, now = () => Date.now() } = {}) {
     this.create = create;
     this.maxIdleMs = maxIdleMs;
     this.maxSessions = maxSessions;
@@ -50,6 +50,16 @@ export class SessionPool {
 
     // key -> { session, signature, lastUsed }
     this.entries = new Map();
+
+    // Sweep on a timer as well: without it an idle session stays alive until
+    // the next request happens to call acquire().
+    this.sweepIntervalMs = sweepIntervalMs;
+    this.sweepTimer = null;
+    const interval = Number(sweepIntervalMs);
+    if (Number.isFinite(interval) && interval > 0) {
+      this.sweepTimer = setInterval(() => this.sweep(), interval);
+      this.sweepTimer.unref?.();
+    }
   }
 
   get size() {
@@ -115,6 +125,8 @@ export class SessionPool {
   }
 
   closeAll() {
+    if (this.sweepTimer) clearInterval(this.sweepTimer);
+    this.sweepTimer = null;
     for (const key of [...this.entries.keys()]) this.drop(key);
   }
 }
