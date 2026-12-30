@@ -48,8 +48,11 @@ export class SessionPool {
     this.maxSessions = maxSessions;
     this.now = now;
 
-    // key -> { session, signature, lastUsed }
+    // key -> { session, signature, lastUsed, inFlight, retired }
     this.entries = new Map();
+    // Sessions dropped or replaced while requests still hold them; closed
+    // once their last holder releases them.
+    this.retired = new Set();
 
     // Sweep on a timer as well: without it an idle session stays alive until
     // the next request happens to call acquire().
@@ -68,8 +71,12 @@ export class SessionPool {
 
   /**
    * The session for this key, created if there is none to reuse.
+   *
+   * Callers running a live turn pass `hold: true` and pair it with
+   * `release(session)` in `finally` so sweep, eviction and drop never kill
+   * an active turn (or queued turns sharing the session).
    */
-  async acquire(key, { tools = [], model = null, create = null } = {}) {
+  async acquire(key, { tools = [], model = null, create = null, hold = false } = {}) {
     const signature = signatureOf(tools, model);
     const existing = this.entries.get(key);
 
@@ -77,10 +84,11 @@ export class SessionPool {
       const reusable = existing.signature === signature && !existing.session?.dead;
       if (reusable) {
         existing.lastUsed = this.now();
+        if (hold) existing.inFlight += 1;
         return existing.session;
       }
-      // The session cannot serve this request. Drop it rather than keep a
-      // process alive that is not going to be used.
+      // The session cannot serve this request. Retire it rather than keep a
+      // process that will not be reused; busy holders finish before close.
       this.drop(key);
     }
 
@@ -90,44 +98,128 @@ export class SessionPool {
     }
 
     const session = await factory({ key, tools, signature });
-    this.entries.set(key, { session, signature, lastUsed: this.now() });
+    const displaced = this.entries.get(key);
+    if (displaced) this.retireEntry(displaced);
+    this.entries.set(key, {
+      session,
+      signature,
+      lastUsed: this.now(),
+      inFlight: hold ? 1 : 0,
+      retired: false
+    });
     this.sweep();
     return session;
   }
 
   /**
+   * Mark a held turn finished. Closes a retired session once its last holder
+   * is done, and lets over-cap idle sessions be swept.
+   */
+  release(session) {
+    if (!session) return;
+    let entry = null;
+    for (const candidate of this.entries.values()) {
+      if (candidate.session === session) {
+        entry = candidate;
+        break;
+      }
+    }
+    if (!entry) {
+      for (const candidate of this.retired) {
+        if (candidate.session === session) {
+          entry = candidate;
+          break;
+        }
+      }
+    }
+    if (!entry) return;
+    entry.inFlight = Math.max(0, entry.inFlight - 1);
+    entry.lastUsed = this.now();
+    if (entry.retired && entry.inFlight === 0) {
+      this.retired.delete(entry);
+      try { entry.session?.close?.(); } catch {}
+      return;
+    }
+    if (this.entries.size > this.maxSessions) this.sweep();
+  }
+
+  retireEntry(entry) {
+    if (!entry) return;
+    entry.retired = true;
+    if (entry.inFlight > 0) {
+      this.retired.add(entry);
+      return;
+    }
+    this.retired.delete(entry);
+    try { entry.session?.close?.(); } catch {}
+  }
+
+  /**
+   * PIDs of every live or draining session owned by this pool.
+   */
+  activePids() {
+    const pids = [];
+    for (const entry of this.entries.values()) {
+      const pid = entry?.session?.transport?.process?.pid;
+      if (Number.isInteger(pid)) pids.push(pid);
+    }
+    for (const entry of this.retired) {
+      const pid = entry?.session?.transport?.process?.pid;
+      if (Number.isInteger(pid)) pids.push(pid);
+    }
+    return pids;
+  }
+
+  /**
    * Drop the idle sessions, and the ones past the limit.
+   *
+   * Sessions with an in-flight turn are skipped until released.
    */
   sweep() {
     const now = this.now();
 
     for (const [key, entry] of [...this.entries]) {
+      if (entry.inFlight > 0) continue;
       if (entry.session?.dead || now - entry.lastUsed > this.maxIdleMs) {
         this.drop(key);
       }
     }
 
-    // The limit is reached: the oldest session goes.
+    // The limit is reached: drop the oldest idle session(s).
     while (this.entries.size > this.maxSessions) {
-      const oldest = [...this.entries.entries()].sort((a, b) => a[1].lastUsed - b[1].lastUsed)[0];
+      const oldest = [...this.entries.entries()]
+        .filter(([, entry]) => entry.inFlight === 0)
+        .sort((a, b) => a[1].lastUsed - b[1].lastUsed)[0];
       if (!oldest) break;
       this.drop(oldest[0]);
     }
   }
 
-  drop(key) {
+  drop(key, targetSession = null) {
     const entry = this.entries.get(key);
     if (!entry) return;
+    if (targetSession && entry.session !== targetSession) return;
     this.entries.delete(key);
-    try {
-      entry.session?.close?.();
-    } catch {}
+    this.retireEntry(entry);
   }
 
   closeAll() {
     if (this.sweepTimer) clearInterval(this.sweepTimer);
     this.sweepTimer = null;
-    for (const key of [...this.entries.keys()]) this.drop(key);
+    for (const key of [...this.entries.keys()]) {
+      const entry = this.entries.get(key);
+      this.entries.delete(key);
+      if (entry) {
+        entry.retired = true;
+        entry.inFlight = 0;
+        try { entry.session?.close?.(); } catch {}
+      }
+    }
+    for (const entry of [...this.retired]) {
+      this.retired.delete(entry);
+      entry.inFlight = 0;
+      try { entry.session?.close?.(); } catch {}
+    }
   }
 }
 

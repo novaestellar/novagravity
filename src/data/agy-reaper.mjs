@@ -107,12 +107,21 @@ function defaultListProcesses() {
 export async function reapOrphanAgyProcesses({
   selfPid = process.pid,
   livePids = [],
+  getLivePids = null,
   listProcesses = defaultListProcesses,
   isAlive = defaultIsAlive,
   kill = defaultKill
 } = {}) {
   const self = Number(selfPid);
   const tracked = new Set((Array.isArray(livePids) ? livePids : []).map(Number).filter(Number.isInteger));
+  const isTracked = (pid) => {
+    if (tracked.has(pid)) return true;
+    if (typeof getLivePids !== 'function') return false;
+    for (const live of getLivePids() || []) {
+      if (Number(live) === pid) return true;
+    }
+    return false;
+  };
   const listed = await listProcesses();
   const candidates = (Array.isArray(listed) ? listed : [])
     .filter((entry) => entry && isAgyAcpCommand(entry.commandLine));
@@ -123,7 +132,7 @@ export async function reapOrphanAgyProcesses({
     const pid = Number(entry.pid);
     const parentPid = Number(entry.parentPid);
 
-    if (!Number.isInteger(pid) || pid <= 0 || pid === self || tracked.has(pid)) {
+    if (!Number.isInteger(pid) || pid <= 0 || pid === self || isTracked(pid)) {
       result.kept.push(pid);
       continue;
     }
@@ -131,6 +140,13 @@ export async function reapOrphanAgyProcesses({
     const ownUntrackedChild = parentPid === self;
     const orphan = !ownUntrackedChild && !(await isAlive(parentPid));
     if (!ownUntrackedChild && !orphan) {
+      result.kept.push(pid);
+      continue;
+    }
+
+    // Re-check ownership right before killing: a new session may have
+    // registered this PID while listing or checking its parent.
+    if (isTracked(pid)) {
       result.kept.push(pid);
       continue;
     }
@@ -165,7 +181,7 @@ export function startAgyOrphanReaper({
     try {
       const result = await reapOrphanAgyProcesses({
         selfPid,
-        livePids: getLivePids(),
+        getLivePids,
         ...(listProcesses ? { listProcesses } : {}),
         ...(isAlive ? { isAlive } : {}),
         ...(kill ? { kill } : {})

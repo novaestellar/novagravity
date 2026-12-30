@@ -65,3 +65,28 @@ test('a_failed_kill_is_recorded_and_does_not_stop_the_sweep', async () => {
   assert.equal(result.failed.length, 1);
   assert.equal(result.failed[0].pid, 100);
 });
+
+test('a_child_spawned_during_process_listing_is_not_reaped', async () => {
+  const self = 500;
+  const live = new Set([101]);
+  const killed = [];
+
+  const result = await reapOrphanAgyProcesses({
+    selfPid: self,
+    getLivePids: () => [...live],
+    listProcesses: async () => {
+      // Simulate a new request spawning PID 102 while Get-CimInstance is running.
+      live.add(102);
+      return [
+        { pid: 101, parentPid: self, commandLine: 'C:\\agy.exe acp' },
+        { pid: 102, parentPid: self, commandLine: 'C:\\agy.exe acp' },
+        { pid: 103, parentPid: self, commandLine: 'C:\\agy.exe acp' }
+      ];
+    },
+    isAlive: () => true,
+    kill: (pid) => killed.push(pid)
+  });
+
+  assert.deepEqual(killed, [103], 'only the truly untracked child is reaped');
+  assert.ok(result.kept.includes(102), 'a child registered while listing must be kept');
+});

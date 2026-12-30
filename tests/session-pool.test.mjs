@@ -188,3 +188,97 @@ test('a_session_whose_tool_schema_changed_is_not_reused', async () => {
   assert.notEqual(second, first, 'the session with the old schema must not be reused');
   assert.equal(created, 2);
 });
+
+test('a_held_session_is_not_swept_or_evicted_while_in_flight', async () => {
+  let now = 0;
+  const closed = [];
+  let created = 0;
+  const pool = new SessionPool({
+    create: async () => {
+      const id = `s${++created}`;
+      return { id, close: () => closed.push(id) };
+    },
+    maxIdleMs: 100,
+    maxSessions: 1,
+    sweepIntervalMs: 0,
+    now: () => now
+  });
+
+  const busy = await pool.acquire('busy', { tools: ['x'], hold: true });
+  now = 1_000;
+  pool.sweep();
+  assert.equal(pool.size, 1, 'an in-flight session must survive past maxIdleMs');
+  assert.deepEqual(closed, []);
+
+  const other = await pool.acquire('other', { tools: ['x'], hold: true });
+  pool.sweep();
+  assert.equal(pool.size, 2, 'an in-flight session must not be evicted by maxSessions');
+  assert.deepEqual(closed, []);
+
+  pool.release(busy);
+  assert.equal(pool.size, 1, 'releasing one of two over-cap sessions lets the idle one be swept');
+  assert.deepEqual(closed, ['s1']);
+
+  pool.release(other);
+  assert.equal(pool.size, 1, 'the last session stays warm after finishing');
+  assert.deepEqual(closed, ['s1']);
+});
+
+test('dropping_a_busy_session_defers_close_until_release', async () => {
+  const closed = [];
+  let created = 0;
+  const pool = new SessionPool({
+    create: async () => {
+      const id = `s${++created}`;
+      return { id, transport: { process: { pid: 100 + created } }, close: () => closed.push(id) };
+    },
+    maxIdleMs: 60_000,
+    sweepIntervalMs: 0
+  });
+
+  const first = await pool.acquire('a', { tools: ['x'], hold: true });
+  await pool.acquire('a', { tools: ['x'], hold: true });
+
+  // A caller drops key 'a' (history rewrite or signature change) while two
+  // requests are still holding the old session.
+  pool.drop('a');
+  assert.deepEqual(closed, [], 'the busy session must not close while requests hold it');
+  assert.deepEqual(pool.activePids(), [101], 'retired draining session PID stays protected');
+
+  // A new request gets a fresh session immediately without disturbing the old one.
+  const replacement = await pool.acquire('a', { tools: ['x'], hold: true });
+  assert.notEqual(replacement, first);
+  assert.deepEqual(closed, []);
+  assert.deepEqual(pool.activePids().sort(), [101, 102]);
+
+  // Dropping the stale session reference must not drop the healthy replacement.
+  pool.drop('a', first);
+  assert.equal(pool.size, 1);
+
+  pool.release(first);
+  assert.deepEqual(closed, [], 'still held by the second request');
+  pool.release(first);
+  assert.deepEqual(closed, ['s1'], 'closes once the last holder releases it');
+  assert.deepEqual(pool.activePids(), [102]);
+
+  pool.release(replacement);
+  pool.closeAll();
+});
+
+test('releasing_a_long_turn_refreshes_last_used', async () => {
+  let now = 0;
+  const pool = new SessionPool({
+    create: async () => ({ id: 's1', close: () => {} }),
+    maxIdleMs: 100,
+    sweepIntervalMs: 0,
+    now: () => now
+  });
+
+  const session = await pool.acquire('a', { tools: ['x'], hold: true });
+  now = 500;
+  pool.release(session);
+  now = 550;
+  pool.sweep();
+
+  assert.equal(pool.size, 1, 'a turn that just finished must not be immediately idle');
+});

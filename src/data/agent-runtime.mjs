@@ -131,19 +131,20 @@ const agentPool = new SessionPool({
   sweepIntervalMs: Number(process.env.NOVAGRAVITY_AGENT_SWEEP_INTERVAL_MS || 30_000)
 });
 
+// PIDs spawned during session startup before SessionPool stores the entry.
+const pendingPids = new Set();
+
 /**
- * The PIDs of the agent processes the pool currently owns.
+ * The PIDs of the agent processes the pool currently owns, is starting, or is
+ * draining after a drop.
  *
  * The orphan reaper uses this list so a tracked session is never mistaken
  * for a leftover process.
  */
 export function agentPoolPids() {
-  const pids = [];
-  for (const entry of agentPool.entries.values()) {
-    const pid = entry?.session?.transport?.process?.pid;
-    if (Number.isInteger(pid)) pids.push(pid);
-  }
-  return pids;
+  const pids = new Set(pendingPids);
+  for (const pid of agentPool.activePids()) pids.add(pid);
+  return [...pids];
 }
 
 /**
@@ -421,50 +422,62 @@ async function runViaAcp({
   // process, so the second turn of a tool call does not pay for the start.
   const poolKey = conversationKey || `one-shot:${Math.random().toString(36).slice(2)}`;
 
-  const session = await agentPool.acquire(poolKey, {
-    tools: tools || [],
-    // The model is part of the session's identity: a session answers with
-    // the model it was told to use, so one started for another model cannot
-    // serve this request.
-    model: toAgyModelName(model),
-    create: async () => {
-      const transport = AcpProcessTransport.start({ cwd });
-      const created = new AcpSession({
-        transport,
-        timeoutMs: 600_000,
-        permissionHandler: decide,
-        // The tool itself is executed by the caller, so the session only has
-        // to notice the call.
-        executor: async () => null
-      });
-      created.close = () => transport.close();
-      // A session that fails to start is never handed to the pool, so
-      // nothing else would close its process: it has to be closed here, or
-      // every failed start leaves an agent process behind.
-      try {
-        await created.start({
-          cwd,
-          mcpServers: mcpServerUrl
-            ? [{ name: 'novagravity', type: 'http', url: mcpServerUrl, headers: [] }]
-            : [],
-          resumeConversationId: agentConversationId || null,
-          // The session has to be told which model to answer with. Without it
-          // the agent uses its own default, so a caller asking for one model
-          // would be answered by another, and a caller asking for a model the
-          // agent does not know would get a successful answer from the wrong
-          // model instead of a failure.
-          model: toAgyModelName(model),
-          // With the caller's tools present, the agent is steered to them:
-          // its own tools act on the gateway's folder, not the caller's.
-          systemPromptAppend: (tools || []).length ? callerToolsSteering() : null
+  let startedPid = null;
+  let session;
+  try {
+    session = await agentPool.acquire(poolKey, {
+      tools: tools || [],
+      // The model is part of the session's identity: a session answers with
+      // the model it was told to use, so one started for another model cannot
+      // serve this request.
+      model: toAgyModelName(model),
+      hold: true,
+      create: async () => {
+        const transport = AcpProcessTransport.start({ cwd });
+        const pid = transport?.process?.pid;
+        if (Number.isInteger(pid)) {
+          startedPid = pid;
+          pendingPids.add(pid);
+        }
+        const created = new AcpSession({
+          transport,
+          timeoutMs: 600_000,
+          permissionHandler: decide,
+          // The tool itself is executed by the caller, so the session only has
+          // to notice the call.
+          executor: async () => null
         });
-      } catch (error) {
-        try { created.close(); } catch {}
-        throw error;
+        created.close = () => transport.close();
+        // A session that fails to start is never handed to the pool, so
+        // nothing else would close its process: it has to be closed here, or
+        // every failed start leaves an agent process behind.
+        try {
+          await created.start({
+            cwd,
+            mcpServers: mcpServerUrl
+              ? [{ name: 'novagravity', type: 'http', url: mcpServerUrl, headers: [] }]
+              : [],
+            resumeConversationId: agentConversationId || null,
+            // The session has to be told which model to answer with. Without it
+            // the agent uses its own default, so a caller asking for one model
+            // would be answered by another, and a caller asking for a model the
+            // agent does not know would get a successful answer from the wrong
+            // model instead of a failure.
+            model: toAgyModelName(model),
+            // With the caller's tools present, the agent is steered to them:
+            // its own tools act on the gateway's folder, not the caller's.
+            systemPromptAppend: (tools || []).length ? callerToolsSteering() : null
+          });
+        } catch (error) {
+          try { created.close(); } catch {}
+          throw error;
+        }
+        return created;
       }
-      return created;
-    }
-  });
+    });
+  } finally {
+    if (Number.isInteger(startedPid)) pendingPids.delete(startedPid);
+  }
 
   try {
     if (typeof onSent === 'function') {
@@ -528,11 +541,10 @@ async function runViaAcp({
     // The turn's calls are discarded with it: the retry asks again.
     if (result.refused) {
       // The session was started under the account that refused and keeps
-      // that credential, so it would refuse again after the move. Dropping
-      // it makes the retry start a fresh process that reads the account
-      // the daemon just moved to.
-      try { session.close?.(); } catch {}
-      agentPool.drop(poolKey);
+      // that credential, so it would refuse again after the move. Retiring
+      // it makes the retry start a fresh process that reads the account the
+      // daemon just moved to, while any queued holder finishes safely.
+      agentPool.drop(poolKey, session);
       return normalizeAgentResult({
         ok: false,
         status: 429,
@@ -592,11 +604,12 @@ async function runViaAcp({
       finishReason: toolCalls.length ? 'tool_calls' : result.finishReason
     });
   } catch (error) {
-    // A session that failed is not handed out again: the next request for
-    // this conversation gets a fresh one.
-    try { session.close?.(); } catch {}
-    agentPool.drop(poolKey);
+    // A session that failed is retired so the next request for this
+    // conversation gets a fresh one without killing another holder mid-turn.
+    agentPool.drop(poolKey, session);
     throw error;
+  } finally {
+    agentPool.release(session);
   }
 }
 

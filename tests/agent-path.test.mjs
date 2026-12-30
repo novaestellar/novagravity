@@ -190,6 +190,14 @@ test('the_agent_pool_is_capped_at_four_and_swept_on_a_timer', async () => {
   assert.match(server, /startAgyOrphanReaper/, 'the server reaps orphan agy acp processes');
 });
 
+test('agent_runtime_protects_startup_pids_and_releases_held_sessions', async () => {
+  const agentRuntime = await fs.readFile('src/data/agent-runtime.mjs', 'utf-8');
+  assert.match(agentRuntime, /pendingPids/, 'startup PIDs must be tracked before session/new finishes');
+  assert.match(agentRuntime, /activePids\(\)/, 'reaper PID list must include draining retired sessions');
+  assert.match(agentRuntime, /hold:\s*true/, 'runViaAcp must hold its pooled session during the turn');
+  assert.match(agentRuntime, /agentPool\.release\(session\)/, 'runViaAcp must release its session in finally');
+});
+
 test('an_unresumable_session_gets_the_full_prompt_once', async () => {
   // The load can fail (the conversation is gone, or it lives on another
   // account). The fresh session then has no memory, and a delta alone would
