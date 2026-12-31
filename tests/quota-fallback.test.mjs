@@ -11,7 +11,7 @@ import path from 'node:path';
 // "not recognized as a known model", which means "this account will never
 // serve it" - rotating on that would waste every account in the pool.
 
-import { accountExhausted, forgetQuotaExhaustion, isDefiniteQuotaRefusal, isQuotaExhausted, isQuotaRefusal, looksLikeQuotaNotice, modelUsesPartnerQuota, quotaResetAt, rememberQuotaRefusal, REFUSAL_COOLDOWN_FLOOR_MS, REFUSAL_COOLDOWN_CAP_MS } from '../src/data/quota-fallback.mjs';
+import { accountExhausted, forgetQuotaExhaustion, isDefiniteQuotaRefusal, isQuotaExhausted, isQuotaRefusal, looksLikeQuotaNotice, selectStandbyAccounts, quotaResetAt, rememberQuotaRefusal, REFUSAL_COOLDOWN_FLOOR_MS, REFUSAL_COOLDOWN_CAP_MS } from '../src/data/quota-fallback.mjs';
 
 test('a_used_up_window_is_a_quota_refusal', () => {
   const message =
@@ -267,36 +267,73 @@ test('the_route_records_a_refusal_even_when_the_text_names_no_reset', () => {
   );
 });
 
-// The six Google accounts draw their Gemini turns from one shared project
-// bucket, so a Gemini quota refusal means every account is out at once:
-// moving cannot help, and each move re-primes the whole history (what blew
-// the first-content timeout). Partner models (Claude/GPT and their aliases)
-// keep a separate per-account pool, so those still rotate.
+// Each Google account has its own Gemini quota (same project, independent
+// per-user limits): one account can be exhausted while others are full. So a
+// Gemini quota refusal must rotate to an account that still has quota, like
+// any other refusal - there is no shared bucket that would make moving futile.
 
-test('a_gemini_model_draws_from_the_shared_quota_so_it_does_not_rotate', () => {
-  assert.equal(modelUsesPartnerQuota('gemini-4-hydrogen-high'), false, 'gemini is the shared project bucket');
-  assert.equal(modelUsesPartnerQuota('gemini-4-helium-high'), false, 'gemini is the shared project bucket');
-});
-
-test('a_partner_model_has_its_own_pool_so_it_still_rotates', () => {
-  assert.equal(modelUsesPartnerQuota('claude-opus-5-5-high'), true, 'claude is a per-account partner pool');
-  assert.equal(modelUsesPartnerQuota('gpt-6-codex'), true, 'gpt is a per-account partner pool');
-  assert.equal(modelUsesPartnerQuota('argon-high'), true, 'argon is a partner alias');
-  assert.equal(modelUsesPartnerQuota('carbon-high'), true, 'carbon is a partner alias');
-  assert.equal(modelUsesPartnerQuota('neon-high'), true, 'neon is a partner alias');
-});
-
-test('the_route_does_not_rotate_on_a_shared_gemini_refusal', () => {
+test('the_route_rotates_on_a_gemini_refusal_rather_than_pinning_an_exhausted_account', () => {
   const source = fs.readFileSync(
     path.resolve(import.meta.dirname, '..', 'src', 'routes', 'openai.mjs'),
     'utf8'
   );
-  // The refusal is still remembered and returned, but a Gemini refusal must
-  // short-circuit before the move: every account shares that bucket.
-  assert.match(source, /modelUsesPartnerQuota\(model\)/, 'rotation is gated on the model owning a per-account pool');
-  assert.match(
-    source,
-    /if \(!modelUsesPartnerQuota\(model\)\) return result;[\s\S]*?moveToStandby/,
-    'the shared-quota guard comes before the account move'
+  // The refusal is remembered and then the request moves: a per-account quota
+  // means a full account is waiting. No model-family guard short-circuits it.
+  assert.match(source, /rememberQuotaRefusal\(/, 'the refusing account is remembered');
+  assert.match(source, /moveToStandby\(model/, 'the refusal leads to a move');
+  assert.ok(
+    !/modelUsesPartnerQuota/.test(source),
+    'no shared-bucket guard: Gemini quota is per-account, so it must rotate'
   );
+});
+
+// selectStandbyAccounts turns the daemon snapshot into the accounts worth
+// moving to: the serving account and anything the process cooled are out, and
+// the fullest account comes first. A low or empty account still sorts last as
+// a last resort rather than being excluded, so recovery never strands it - the
+// only thing that holds an account out is the time-based cooldown, which
+// expires on its own.
+
+const standbySnapshot = [
+  { email: 'full-a@example.test', eligible: true, pools: [{ id: 'gemini-weekly', remaining_pct: 100 }, { id: 'gemini-5h', remaining_pct: 100 }] },
+  { email: 'low@example.test', eligible: true, pools: [{ id: 'gemini-weekly', remaining_pct: 40 }, { id: 'gemini-5h', remaining_pct: 40 }] },
+  { email: 'empty@example.test', eligible: true, pools: [{ id: 'gemini-weekly', remaining_pct: 9 }, { id: 'gemini-5h', remaining_pct: 0 }] },
+  { email: 'active@example.test', eligible: true, pools: [{ id: 'gemini-weekly', remaining_pct: 100 }] }
+];
+
+test('standby_targets_are_the_other_accounts_fullest_first_and_exclude_the_serving_one', () => {
+  const candidates = selectStandbyAccounts(standbySnapshot, 'gemini-helium-high', { activeAccount: 'active@example.test' });
+  const emails = candidates.map((c) => c.email);
+  assert.ok(!emails.includes('active@example.test'), 'the serving account is not a move target');
+  assert.deepEqual(
+    emails,
+    ['full-a@example.test', 'low@example.test', 'empty@example.test'],
+    'fullest first; a near-empty account sorts last but stays a last resort so nothing is stranded'
+  );
+});
+
+test('a_refused_account_is_skipped_until_its_cooldown_passes_then_returns', () => {
+  // The user's question: once the window refills, is the rate-limited account
+  // selectable again? Yes - the cooldown is time-based and capped at 30m, so
+  // the account comes back on its own, with no dependency on a daemon cache.
+  const now = Date.parse('2026-12-31T12:00:00Z');
+  rememberQuotaRefusal('full-a@example.test', { at: now + 5 * 3600 * 1000, precise: true }, now);
+
+  const during = selectStandbyAccounts(standbySnapshot, 'gemini-helium-high', { activeAccount: 'active@example.test', now });
+  assert.ok(!during.map((c) => c.email).includes('full-a@example.test'), 'a just-refused account is out of rotation');
+
+  const after = selectStandbyAccounts(standbySnapshot, 'gemini-helium-high', { activeAccount: 'active@example.test', now: now + REFUSAL_COOLDOWN_CAP_MS + 1 });
+  assert.ok(after.map((c) => c.email).includes('full-a@example.test'), 'it is selectable again once the capped cooldown passes');
+  forgetQuotaExhaustion();
+});
+
+test('an_account_with_no_measured_quota_is_still_a_candidate', () => {
+  // A null pool value means unknown, not empty: it must not be excluded, so a
+  // freshly added account stays reachable.
+  const candidates = selectStandbyAccounts(
+    [{ email: 'unknown@example.test', eligible: true, pools: [{ id: 'gemini-weekly', remaining_pct: null }] }],
+    'gemini-helium-high',
+    {}
+  );
+  assert.deepEqual(candidates.map((c) => c.email), ['unknown@example.test']);
 });

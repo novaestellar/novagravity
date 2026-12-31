@@ -29,7 +29,7 @@ import { summarizeSwapAccounts } from '../data/swap-summary.mjs';
 import { proxyTargetForAccount } from '../data/proxy-plan.mjs';
 import { mcpServerUrl } from '../data/server-address.mjs';
 import { resolveCallerCwd } from '../data/caller-cwd.mjs';
-import { isDefiniteQuotaRefusal, isQuotaRefusal, looksLikeQuotaNotice, modelUsesPartnerQuota, moveToStandby, quotaResetAt, rememberQuotaRefusal, servingAccount, servingAccountExhausted } from '../data/quota-fallback.mjs';
+import { isDefiniteQuotaRefusal, isQuotaRefusal, looksLikeQuotaNotice, moveToStandby, quotaResetAt, rememberQuotaRefusal, servingAccount, servingAccountExhausted } from '../data/quota-fallback.mjs';
 import {
   accountSessionScope,
   newSessionScopeSalt,
@@ -1365,15 +1365,11 @@ export function createOpenAIChatHandler(dependencies = {}) {
                   const servedBy = await servingAccount();
                   rememberQuotaRefusal(servedBy || failedOn, reset);
 
-                  // A Gemini quota is the shared project bucket: every account
-                  // is out of it at the same moment, so moving cannot help and
-                  // each move re-primes the whole history - what blew the
-                  // first-content timeout. Return the refusal as a clean
-                  // failure instead of bouncing across accounts. Partner
-                  // models keep their own per-account pool, so those still
-                  // rotate below.
-                  if (!modelUsesPartnerQuota(model)) return result;
-
+                  // Each account has its own Gemini quota (same project, but the
+                  // limits are per Google user: one account can be exhausted
+                  // while the others are full), so a refusal moves to an account
+                  // that still has quota. The refused account was just cooled, so
+                  // the move skips it and takes the fullest of the rest.
                   // A refusal costs a whole generation per account, so only
                   // a few accounts are tried; the combo above has its own
                   // fallback when this one gives up.

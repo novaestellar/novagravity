@@ -259,42 +259,31 @@ function canServe(account, model) {
 }
 
 /**
- * Does this model draw from a per-account partner pool, rather than the
- * shared Gemini project bucket?
+ * Choose the accounts to move to, from a list of the daemon's account records.
  *
- * The Google accounts share one project, so every Gemini turn draws from the
- * same quota: when it refuses, every account is out at once and moving
- * between them cannot help - it only burns another generation and re-primes
- * the history. The Claude/GPT partner models (and their aliases) keep a
- * separate pool per account, so a refusal there is worth rotating away from.
+ * Pure so the choice can be tested without the daemon. The serving account and
+ * anything excluded are out, and so is any account the process cooled after a
+ * refusal - that is the only thing that holds an account out, and it expires on
+ * its own, so a rate-limited account returns once its window passes. A low or
+ * empty account is not excluded; it sorts last as a last resort, so a stale
+ * number can never strand it.
  */
-export function modelUsesPartnerQuota(model) {
-  return /claude|gpt|argon|carbon|neon/i.test(String(model || ''));
-}
-
-/**
- * The accounts that could serve this model instead of the one that failed.
- */
-export async function standbyAccountsFor(model, { exclude = [] } = {}) {
-  const snapshot = await fetchAccountSnapshot().catch(() => null);
-  const provider = (snapshot?.providers || []).find((entry) => entry.id === 'agy');
-  const accounts = Array.isArray(provider?.accounts) ? provider.accounts : [];
-
-  // The account that is serving is the one that just refused, so it is
-  // excluded by the daemon's own record rather than by the route's idea of
-  // which account served the turn. The route's `currentAccount` comes from
-  // the latency pick, which is not always the account the CLI used.
+export function selectStandbyAccounts(accounts, model, { exclude = [], activeAccount = null, now = Date.now() } = {}) {
   const excluded = new Set(exclude.map((email) => String(email).toLowerCase()));
-  if (provider?.active_account) excluded.add(String(provider.active_account).toLowerCase());
+  if (activeAccount) excluded.add(String(activeAccount).toLowerCase());
 
-  return accounts
+  const lowest = (pools) => Math.min(
+    ...pools.map((pool) => (typeof pool.remainingPct === 'number' ? pool.remainingPct : 100))
+  );
+
+  return (Array.isArray(accounts) ? accounts : [])
     .filter((account) => {
       if (!account?.email) return false;
       if (account.eligible === false) return false;
       if (excluded.has(String(account.email).toLowerCase())) return false;
-      // An account that refused in this process is not a candidate again
-      // until the window it named has reset.
-      if (isQuotaExhausted(account.email)) return false;
+      // An account that refused in this process is not a candidate again until
+      // its cooldown passes (time-based, capped at 30m - not a daemon number).
+      if (isQuotaExhausted(account.email, now)) return false;
       return canServe(account, model);
     })
     .map((account) => ({
@@ -305,14 +294,24 @@ export async function standbyAccountsFor(model, { exclude = [] } = {}) {
         resetAt: pool.reset_at || null
       }))
     }))
-    // The one with the most left goes first: it is the one least likely to
-    // run out during the request.
-    .sort((a, b) => {
-      const lowest = (entry) => Math.min(
-        ...entry.pools.map((pool) => (typeof pool.remainingPct === 'number' ? pool.remainingPct : 100))
-      );
-      return lowest(b) - lowest(a);
-    });
+    // The one with the most left goes first: it is the one least likely to run
+    // out during the request.
+    .sort((a, b) => lowest(b.pools) - lowest(a.pools));
+}
+
+/**
+ * The accounts that could serve this model instead of the one that failed.
+ *
+ * The serving account is the one that just refused, so it is excluded by the
+ * daemon's own record rather than the route's idea of which account served -
+ * the route's `currentAccount` is a latency pick and is not always the account
+ * the CLI used.
+ */
+export async function standbyAccountsFor(model, { exclude = [] } = {}) {
+  const snapshot = await fetchAccountSnapshot().catch(() => null);
+  const provider = (snapshot?.providers || []).find((entry) => entry.id === 'agy');
+  const accounts = Array.isArray(provider?.accounts) ? provider.accounts : [];
+  return selectStandbyAccounts(accounts, model, { exclude, activeAccount: provider?.active_account || null });
 }
 
 /**
