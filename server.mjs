@@ -90,6 +90,11 @@ ipv6Server.on('error', () => {
 });
 ipv6Server.listen(PORT, '::1');
 
+// A broken log pipe (the launching terminal closed) must not reach uncaughtException:
+// its handler logs to the same pipe, which fails again, forever.
+process.stdout.on('error', () => {});
+process.stderr.on('error', () => {});
+
 process.on('uncaughtException', (err) => {
   console.error('[novagravity uncaughtException]', err);
 });
