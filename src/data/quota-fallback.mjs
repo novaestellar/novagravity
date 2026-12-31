@@ -259,6 +259,20 @@ function canServe(account, model) {
 }
 
 /**
+ * Does this model draw from a per-account partner pool, rather than the
+ * shared Gemini project bucket?
+ *
+ * The Google accounts share one project, so every Gemini turn draws from the
+ * same quota: when it refuses, every account is out at once and moving
+ * between them cannot help - it only burns another generation and re-primes
+ * the history. The Claude/GPT partner models (and their aliases) keep a
+ * separate pool per account, so a refusal there is worth rotating away from.
+ */
+export function modelUsesPartnerQuota(model) {
+  return /claude|gpt|argon|carbon|neon/i.test(String(model || ''));
+}
+
+/**
  * The accounts that could serve this model instead of the one that failed.
  */
 export async function standbyAccountsFor(model, { exclude = [] } = {}) {

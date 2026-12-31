@@ -11,7 +11,7 @@ import path from 'node:path';
 // "not recognized as a known model", which means "this account will never
 // serve it" - rotating on that would waste every account in the pool.
 
-import { accountExhausted, forgetQuotaExhaustion, isDefiniteQuotaRefusal, isQuotaExhausted, isQuotaRefusal, looksLikeQuotaNotice, quotaResetAt, rememberQuotaRefusal, REFUSAL_COOLDOWN_FLOOR_MS, REFUSAL_COOLDOWN_CAP_MS } from '../src/data/quota-fallback.mjs';
+import { accountExhausted, forgetQuotaExhaustion, isDefiniteQuotaRefusal, isQuotaExhausted, isQuotaRefusal, looksLikeQuotaNotice, modelUsesPartnerQuota, quotaResetAt, rememberQuotaRefusal, REFUSAL_COOLDOWN_FLOOR_MS, REFUSAL_COOLDOWN_CAP_MS } from '../src/data/quota-fallback.mjs';
 
 test('a_used_up_window_is_a_quota_refusal', () => {
   const message =
@@ -264,5 +264,39 @@ test('the_route_records_a_refusal_even_when_the_text_names_no_reset', () => {
   assert.ok(
     !/if \(reset\)\s*\{\s*\n\s*const servedBy/.test(source),
     'remembering a refusal must not be gated on a parsed reset: a refusal with no time still cools the account'
+  );
+});
+
+// The six Google accounts draw their Gemini turns from one shared project
+// bucket, so a Gemini quota refusal means every account is out at once:
+// moving cannot help, and each move re-primes the whole history (what blew
+// the first-content timeout). Partner models (Claude/GPT and their aliases)
+// keep a separate per-account pool, so those still rotate.
+
+test('a_gemini_model_draws_from_the_shared_quota_so_it_does_not_rotate', () => {
+  assert.equal(modelUsesPartnerQuota('gemini-4-hydrogen-high'), false, 'gemini is the shared project bucket');
+  assert.equal(modelUsesPartnerQuota('gemini-4-helium-high'), false, 'gemini is the shared project bucket');
+});
+
+test('a_partner_model_has_its_own_pool_so_it_still_rotates', () => {
+  assert.equal(modelUsesPartnerQuota('claude-opus-5-5-high'), true, 'claude is a per-account partner pool');
+  assert.equal(modelUsesPartnerQuota('gpt-6-codex'), true, 'gpt is a per-account partner pool');
+  assert.equal(modelUsesPartnerQuota('argon-high'), true, 'argon is a partner alias');
+  assert.equal(modelUsesPartnerQuota('carbon-high'), true, 'carbon is a partner alias');
+  assert.equal(modelUsesPartnerQuota('neon-high'), true, 'neon is a partner alias');
+});
+
+test('the_route_does_not_rotate_on_a_shared_gemini_refusal', () => {
+  const source = fs.readFileSync(
+    path.resolve(import.meta.dirname, '..', 'src', 'routes', 'openai.mjs'),
+    'utf8'
+  );
+  // The refusal is still remembered and returned, but a Gemini refusal must
+  // short-circuit before the move: every account shares that bucket.
+  assert.match(source, /modelUsesPartnerQuota\(model\)/, 'rotation is gated on the model owning a per-account pool');
+  assert.match(
+    source,
+    /if \(!modelUsesPartnerQuota\(model\)\) return result;[\s\S]*?moveToStandby/,
+    'the shared-quota guard comes before the account move'
   );
 });
