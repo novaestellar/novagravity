@@ -129,13 +129,32 @@ export function quotaResetAt(text, now = Date.now()) {
 // an account that just said no.
 const exhaustedUntil = new Map();
 
+// A refusal always cools the account for at least this long, even when the
+// text names no reset. Mirrors 9router's TRANSIENT_COOLDOWN_MS.
+export const REFUSAL_COOLDOWN_FLOOR_MS = 30 * 1000;
+
+// The named reset is never trusted whole. The daemon's pool numbers were
+// shown stale, and a refusal can claim hours; 9router caps a provider reset
+// at MAX_RATE_LIMIT_COOLDOWN_MS (30m) and retries rather than locking an
+// account out on one number. novagravity does the same: at worst the capped
+// account is tried again every 30m and refuses again, which is cheap next to
+// sitting out a five-hour window that may already be over.
+export const REFUSAL_COOLDOWN_CAP_MS = 30 * 60 * 1000;
+
 /**
- * Remember a refusal for an account until its named reset.
+ * Remember a refusal for an account, cooling it for a bounded window.
+ *
+ * The window is the reset the text named, floored so a refusal without a
+ * parseable time still counts, and capped so one stale or multi-hour number
+ * cannot keep an account out of rotation for hours.
  */
 export function rememberQuotaRefusal(email, reset, now = Date.now()) {
   const key = String(email || '').toLowerCase();
-  if (!key || !reset?.at || reset.at <= now) return;
-  if (reset.at > (exhaustedUntil.get(key) || 0)) exhaustedUntil.set(key, reset.at);
+  if (!key) return;
+  const named = reset?.at && reset.at > now ? reset.at - now : 0;
+  const cooldown = Math.min(REFUSAL_COOLDOWN_CAP_MS, Math.max(REFUSAL_COOLDOWN_FLOOR_MS, named));
+  const until = now + cooldown;
+  if (until > (exhaustedUntil.get(key) || 0)) exhaustedUntil.set(key, until);
 }
 
 /**

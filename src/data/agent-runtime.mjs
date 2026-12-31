@@ -317,9 +317,26 @@ export function primingPromptText(chunk, index, total) {
  * its tool-turn hooks. A refused priming turn is returned so the route can
  * treat it exactly like a refused answer.
  */
-export async function primeSessionWithHistory(session, chunks, { signal = null } = {}) {
+export async function primeSessionWithHistory(
+  session,
+  chunks,
+  {
+    signal = null,
+    budgetMs = Number(process.env.NOVAGRAVITY_PRIME_BUDGET_MS) || 120_000,
+    now = () => Date.now()
+  } = {}
+) {
   const list = Array.isArray(chunks) ? chunks : [];
+  const startedAt = now();
+  const budget = Number(budgetMs) > 0 ? Number(budgetMs) : Infinity;
   for (let index = 0; index < list.length - 1; index += 1) {
+    // Priming streams nothing to the client. A long re-prime of a big history
+    // can run for minutes, and 9router drops a combo stream whose first
+    // content never arrives (STREAM_FIRST_CHUNK_TIMEOUT_MS). So once the
+    // budget is spent the rest of the history is skipped and the real (last)
+    // turn runs: partial context with an answer beats a timeout with none.
+    // The oldest chunk (index 0) is always primed, so some context survives.
+    if (index > 0 && now() - startedAt >= budget) break;
     const result = await session.prompt(primingPromptText(list[index], index + 1, list.length), { signal });
     if (result?.refused) return result;
   }

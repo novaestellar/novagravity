@@ -69,6 +69,21 @@ test('a single chunk is not primed', async () => {
   assert.equal(calls, 0);
 });
 
+test('priming stops at the time budget so the real turn beats the client timeout', async () => {
+  // A long re-prime sends each history chunk as a silent turn, and no content
+  // reaches the client while it runs. 9router drops a combo stream whose first
+  // content never arrives (STREAM_FIRST_CHUNK_TIMEOUT_MS = 200s), so priming
+  // must yield to the real turn before that: partial context with an answer
+  // beats a timeout with no answer.
+  let primed = 0;
+  let clock = 0;
+  const session = { prompt: async () => { primed += 1; clock += 100; return { refused: false }; } };
+  const chunks = Array.from({ length: 10 }, (_, i) => `chunk ${i}`); // 9 primeable + 1 real
+  await primeSessionWithHistory(session, chunks, { budgetMs: 250, now: () => clock });
+  assert.ok(primed < 9, `priming must stop at the budget, not run all ${chunks.length - 1} chunks (ran ${primed})`);
+  assert.ok(primed >= 1, 'at least the oldest chunk is still primed');
+});
+
 test('the full prompt is used for priming only when the resume failed', () => {
   const delta = ['delta'];
   const full = ['full one', 'full two'];

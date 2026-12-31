@@ -1356,11 +1356,14 @@ export function createOpenAIChatHandler(dependencies = {}) {
                   // move (in this request or the next one) lands there again
                   // before the reset - the daemon's own pool numbers can be
                   // stale, the refusal cannot.
+                  // A refusal cools the account that served it. The text may
+                  // name a reset or none at all; rememberQuotaRefusal floors a
+                  // missing one and caps a long one, so the account is always
+                  // taken out of rotation briefly rather than hit again on the
+                  // next turn - the daemon's pool numbers were shown stale.
                   const reset = quotaResetAt(namedByText ? result.error : result.text);
-                  if (reset) {
-                    const servedBy = await servingAccount();
-                    rememberQuotaRefusal(servedBy || failedOn, reset);
-                  }
+                  const servedBy = await servingAccount();
+                  rememberQuotaRefusal(servedBy || failedOn, reset);
 
                   // A refusal costs a whole generation per account, so only
                   // a few accounts are tried; the combo above has its own

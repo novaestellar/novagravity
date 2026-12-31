@@ -11,7 +11,7 @@ import path from 'node:path';
 // "not recognized as a known model", which means "this account will never
 // serve it" - rotating on that would waste every account in the pool.
 
-import { accountExhausted, forgetQuotaExhaustion, isDefiniteQuotaRefusal, isQuotaExhausted, isQuotaRefusal, looksLikeQuotaNotice, quotaResetAt, rememberQuotaRefusal } from '../src/data/quota-fallback.mjs';
+import { accountExhausted, forgetQuotaExhaustion, isDefiniteQuotaRefusal, isQuotaExhausted, isQuotaRefusal, looksLikeQuotaNotice, quotaResetAt, rememberQuotaRefusal, REFUSAL_COOLDOWN_FLOOR_MS, REFUSAL_COOLDOWN_CAP_MS } from '../src/data/quota-fallback.mjs';
 
 test('a_used_up_window_is_a_quota_refusal', () => {
   const message =
@@ -227,4 +227,42 @@ test('a_normal_answer_about_quotas_is_not_a_notice', () => {
 test('an_empty_or_very_long_text_is_not_a_notice', () => {
   assert.equal(looksLikeQuotaNotice(''), false);
   assert.equal(looksLikeQuotaNotice('quota reached ' + 'x'.repeat(600)), false);
+});
+
+// A refusal's reset time is unreliable: the daemon's pool numbers were shown
+// stale, and the text can name hours. 9router's errorConfig caps a
+// provider-reported reset (MAX_RATE_LIMIT_COOLDOWN_MS = 30m) and always
+// applies at least a transient floor. novagravity mirrors that so one refusal
+// cools the account briefly, then tries it again instead of trusting the text.
+
+test('a_refusal_with_no_parsed_reset_still_cools_the_account_for_a_floor', () => {
+  const now = Date.parse('2026-12-31T12:00:00Z');
+  rememberQuotaRefusal('f@example.test', null, now);
+  assert.equal(isQuotaExhausted('f@example.test', now + 1000), true, 'a refusal always cools the account, even with no reset named');
+  assert.equal(isQuotaExhausted('f@example.test', now + REFUSAL_COOLDOWN_FLOOR_MS + 1), false, 'but only for the short floor, so the account comes back soon');
+  forgetQuotaExhaustion();
+});
+
+test('a_multi_hour_reset_is_capped_so_one_stale_number_cannot_lock_an_account_out', () => {
+  const now = Date.parse('2026-12-31T12:00:00Z');
+  rememberQuotaRefusal('g@example.test', { at: now + 5 * 3600 * 1000, precise: true }, now);
+  assert.equal(isQuotaExhausted('g@example.test', now), true);
+  assert.equal(
+    isQuotaExhausted('g@example.test', now + REFUSAL_COOLDOWN_CAP_MS + 1),
+    false,
+    'the cap ends the cooldown long before the 5h the text claimed'
+  );
+  forgetQuotaExhaustion();
+});
+
+test('the_route_records_a_refusal_even_when_the_text_names_no_reset', () => {
+  const source = fs.readFileSync(
+    path.resolve(import.meta.dirname, '..', 'src', 'routes', 'openai.mjs'),
+    'utf8'
+  );
+  assert.match(source, /rememberQuotaRefusal\(/, 'the route remembers the refusing account');
+  assert.ok(
+    !/if \(reset\)\s*\{\s*\n\s*const servedBy/.test(source),
+    'remembering a refusal must not be gated on a parsed reset: a refusal with no time still cools the account'
+  );
 });
