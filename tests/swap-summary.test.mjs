@@ -159,6 +159,21 @@ test('the_events_are_newest_first', () => {
   assert.equal(summary.events[0].email, 'new@example.test');
 });
 
+test('the_summary_carries_the_daemon_observed_time_so_a_stale_number_can_be_labelled', () => {
+  // The per-account quota is the daemon's cached number. The panel needs to
+  // know when the cache was taken, so a 100% from a 14h-old snapshot does not
+  // read as live.
+  const summary = summarizeSwapAccounts({
+    providers: [{ id: 'agy', observed_at: '2026-12-30T12:43:00Z', accounts: [] }]
+  });
+  assert.equal(summary.observedAt, '2026-12-30T12:43:00Z');
+});
+
+test('a_missing_observed_time_is_null_rather_than_undefined', () => {
+  const summary = summarizeSwapAccounts({ providers: [{ id: 'agy', accounts: [] }] });
+  assert.equal(summary.observedAt, null);
+});
+
 test('an_account_with_a_null_tier_does_not_break_the_summary', () => {
   // The daemon reports an empty tier for an account it cannot classify.
   const summary = summarizeSwapAccounts({

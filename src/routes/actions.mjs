@@ -62,7 +62,7 @@ import { readAllBalances } from '../data/credit-balances.mjs';
 import { describeRotation } from '../data/rotation-state.mjs';
 import { pollRotationState, rotationNotice } from '../data/rotation-notice.mjs';
 import { summarizeSwapAccounts } from '../data/swap-summary.mjs';
-import { mergeCatalogs } from '../data/catalog-merge.mjs';
+import { mergeCatalogs, isFreeTierAccount, dropUnreliablePerModelQuota } from '../data/catalog-merge.mjs';
 import { describeAgentPool } from '../data/agent-runtime.mjs';
 import {
   describeQuotaPolicy,
@@ -483,7 +483,12 @@ async function buildQuotaSnapshot() {
     throw new Error(`fetchAvailableModels gagal (${catalogResponse.status}): ${catalogResponse.text.slice(0, 200)}`);
   }
 
-  const models = mergeRateLimitBuckets(buildCatalog(catalogResponse.payload), cliQuota.payload?.buckets || []);
+  const builtModels = mergeRateLimitBuckets(buildCatalog(catalogResponse.payload), cliQuota.payload?.buckets || []);
+  // On a free-tier active account, the per-model quota fetchAvailableModels
+  // returns is misleading (a missing fraction defaults to 0, or reflects the
+  // weekly limit not a short window), so it is dropped and the weekly overlay
+  // below is the meaningful number. A paid or trial account keeps its numbers.
+  const models = isFreeTierAccount(account) ? dropUnreliablePerModelQuota(builtModels) : builtModels;
 
   // The active account comes first. mergeCatalogs keeps the first row for a
   // model, so the active account owns the quota number and the servedBy of

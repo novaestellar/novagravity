@@ -1645,6 +1645,7 @@ function accountRows(accounts) {
   // daemon knows the live quota. The row needs both, so the daemon's numbers
   // are looked up by address.
   const liveQuota = liveQuotaByEmail();
+  const quotaAge = swapQuotaAgeState();
   return accounts.map((a, i) => {
     const isActive = i === activeIdx;
     const live = liveQuota.get(a.email || '') || null;
@@ -1680,9 +1681,16 @@ function accountRows(accounts) {
     const subTitle = a.paidTier ? a.paidTier : t('subscription_unknown');
     const subBadge = `<span class="badge ${subTone}" title="${escapeHtml(subTitle)}" data-tier-class="${escapeHtml(a.tierClass || 'unknown')}">${subLabel}</span>`;
     // The live quota comes from the daemon. It may not be running, in which
-    // case only the quota is unknown.
+    // case only the quota is unknown. The number is a cached snapshot, so a
+    // stale one is shown with its age and a warn tone rather than as a fresh
+    // reading: a 100% from a 14h-old cache must not read as live.
+    const quotaTone = live && typeof live.remainingPct === 'number'
+      ? (quotaAge.stale
+          ? 'badge-warn'
+          : live.remainingPct <= 5 ? 'badge-fail' : live.remainingPct <= 25 ? 'badge-warn' : 'badge-ok')
+      : 'badge-soft';
     const quotaCell = live && typeof live.remainingPct === 'number'
-      ? `<span class="badge ${live.remainingPct <= 5 ? 'badge-fail' : live.remainingPct <= 25 ? 'badge-warn' : 'badge-ok'}">${live.remainingPct}%</span>`
+      ? `<span class="badge ${quotaTone}" title="${escapeHtml(quotaAge.text)}">${live.remainingPct}%${quotaAge.stale && quotaAge.dur ? ` · ${quotaAge.dur}` : ''}</span>`
       : `<span class="badge badge-soft">${t('swap_quota_unknown')}</span>`;
     const email = a.email || 'unknown';
     return `<tr>
@@ -2416,6 +2424,21 @@ function quotaAgeBadge() {
   const st = quotaAgeState();
   const cls = st.stale ? 'badge-warn' : 'badge-soft';
   return `<span class="badge ${cls}" data-quota-age="1">${st.text}</span>`;
+}
+
+// The per-account quota badge is the daemon's cached number, taken at
+// observed_at. The same treatment as the models-cache bars: show how old the
+// snapshot is, so a 100% from a stale cache (the daemon refreshes on its own
+// schedule) does not masquerade as live.
+function swapQuotaAgeState() {
+  const observedAt = state.swapStatus?.observedAt || null;
+  if (!observedAt) return { text: t('quota_never'), stale: true, dur: '', observedAt: null };
+  const ms = Date.now() - Date.parse(observedAt);
+  if (!Number.isFinite(ms)) return { text: t('quota_never'), stale: true, dur: '', observedAt };
+  const mins = Math.max(0, Math.floor(ms / 60000));
+  const dur = mins < 1 ? '<1m' : mins < 60 ? `${mins}m` : `${Math.floor(mins / 60)}h ${mins % 60}m`;
+  const stale = ms > 30 * 60_000;
+  return { text: `${stale ? t('quota_stale') : t('quota_synced')} · ${dur}`, stale, dur, observedAt };
 }
 
 function renderModels() {

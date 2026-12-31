@@ -77,6 +77,42 @@ function agentNameOf(id, key) {
 }
 
 /**
+ * Is the active account a free-tier one?
+ *
+ * Only a positive signal counts: the explicit "free-tier" id, or a tier name
+ * that is present and is not a Pro one. A trial is still a Pro tier, so it is
+ * not free. When the tier is unknown - the vault account has not been status
+ * checked yet, so neither the id nor the name is set - the account is NOT
+ * assumed free: assuming free there would drop a real paid account's quota.
+ * (9router's google.js treats a missing id as free, but it reads a fresh
+ * subscription record where the id is always present; the vault here is not.)
+ */
+export function isFreeTierAccount(account) {
+  const id = String(account?.paidTierId || '');
+  if (id) return id === 'free-tier';
+  const name = String(account?.paidTier || '');
+  if (name) return !/pro/i.test(name);
+  return false;
+}
+
+/**
+ * Drop the per-model quota of a free-tier catalog.
+ *
+ * On a free tier, fetchAvailableModels' per-model remainingFraction is
+ * misleading: a missing value defaults to 0, or it reflects the weekly limit
+ * rather than a short window. The weekly overlay is the only meaningful
+ * number, so the per-model fraction and reset are cleared and the row shows
+ * no made-up percentage. The row itself is kept so the model stays listed.
+ */
+export function dropUnreliablePerModelQuota(models) {
+  return (Array.isArray(models) ? models : []).map((model) => ({
+    ...model,
+    remainingFraction: null,
+    resetTime: null
+  }));
+}
+
+/**
  * Merge the catalogs of several accounts.
  *
  * The catalogs are given in the order that matters: the account whose quota

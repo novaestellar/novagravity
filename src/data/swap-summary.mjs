@@ -78,6 +78,10 @@ export function summarizeSwapAccounts(payload) {
     health: provider.health || 'unknown',
     remainingPct: typeof provider.remaining_pct === 'number' ? provider.remaining_pct : null,
     earliestResetAt: provider.earliest_reset_at || null,
+    // When the daemon last measured the quota. The per-account numbers are
+    // this snapshot, so the panel labels them with its age: a 100% from a
+    // stale cache must not read as live.
+    observedAt: provider.observed_at || null,
     accounts,
     events,
     paidCount: accounts.filter((a) => a.paid).length,

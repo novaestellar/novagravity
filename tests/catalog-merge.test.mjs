@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { mergeCatalogs, toAgyModelName } from '../src/data/catalog-merge.mjs';
+import { mergeCatalogs, toAgyModelName, isFreeTierAccount, dropUnreliablePerModelQuota } from '../src/data/catalog-merge.mjs';
 
 // The catalog is the union of what the accounts can serve.
 //
@@ -138,6 +138,46 @@ test('the_account_that_comes_first_owns_a_shared_model_quota', () => {
   assert.equal(row.servedBy, 'active@example.test', 'the active account owns the shared row');
   assert.equal(row.remainingFraction, 0.97, 'the active account quota is shown, not the peer');
   assert.equal(row.resetTime, 'ACTIVE');
+});
+
+// A free-tier account's fetchAvailableModels returns misleading per-model
+// quota: a missing remainingFraction defaults to 0, or it reflects the weekly
+// limit rather than a short window. 9router's google.js skips the per-model
+// numbers for a free tier and keeps only the weekly overlay; novagravity does
+// the same, so a free account does not show a made-up 0% or 100% per model.
+
+test('a_free_tier_account_is_recognised_from_its_tier', () => {
+  assert.equal(isFreeTierAccount({ paidTierId: 'free-tier' }), true);
+  assert.equal(isFreeTierAccount({ paidTier: 'Free' }), true, 'a named non-Pro tier is free');
+  assert.equal(isFreeTierAccount({ paidTierId: 'g1-pro-tier' }), false);
+  assert.equal(isFreeTierAccount({ paidTier: 'Google AI Pro' }), false);
+  assert.equal(isFreeTierAccount({ paidTier: 'Google AI Pro - non-paid' }), false, 'a trial is still Pro, not free');
+  // An unknown tier - a vault account not yet status checked - must NOT be
+  // assumed free, or a real paid account would lose its quota on the panel.
+  assert.equal(isFreeTierAccount({}), false, 'unknown tier keeps the numbers');
+  assert.equal(isFreeTierAccount({ paidTier: '' }), false, 'an empty tier name is unknown, not free');
+});
+
+test('the_unreliable_per_model_quota_of_a_free_tier_is_dropped', () => {
+  const models = [
+    { id: 'gemini-helium-high', disabled: false, remainingFraction: 0, resetTime: '2027-01-01T00:00:00Z' },
+    { id: 'gemini-4-hydrogen-low', disabled: false, remainingFraction: 0.5, resetTime: 'X' }
+  ];
+  const dropped = dropUnreliablePerModelQuota(models);
+  assert.equal(dropped.length, 2);
+  assert.equal(dropped[0].remainingFraction, null, 'the misleading per-model fraction is dropped');
+  assert.equal(dropped[0].resetTime, null);
+  assert.equal(dropped[0].id, 'gemini-helium-high', 'the row itself is kept, only its quota is dropped');
+  assert.equal(dropped[0].disabled, false);
+});
+
+test('buildQuotaSnapshot_skips_the_per_model_quota_on_a_free_tier', () => {
+  const source = fs.readFileSync(
+    path.resolve(import.meta.dirname, '..', 'src', 'routes', 'actions.mjs'),
+    'utf8'
+  );
+  assert.match(source, /isFreeTierAccount\(/, 'the snapshot checks whether the active account is free tier');
+  assert.match(source, /dropUnreliablePerModelQuota\(/, 'the free-tier per-model quota is dropped');
 });
 
 test('buildQuotaSnapshot_merges_the_active_account_before_the_peers', () => {

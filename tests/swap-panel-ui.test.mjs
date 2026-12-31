@@ -33,3 +33,12 @@ test('the_swap_panel_explains_that_the_daemon_may_not_be_running', () => {
 test('the_paid_accounts_are_marked_as_paid', () => {
   assert.ok(js.includes('subscription_paid'), 'the paid state must be shown');
 });
+
+test('a_stale_daemon_quota_number_is_labelled_with_its_age', () => {
+  // The per-account quota badge is the daemon's cached number. A 100% from a
+  // 14h-old cache must not read as live, so the badge shows the snapshot age
+  // and goes to a warn tone when stale - the same treatment the models-cache
+  // bars already get through quotaAgeState.
+  assert.ok(js.includes('swapQuotaAgeState'), 'the badge computes the daemon snapshot age');
+  assert.ok(js.includes('swapStatus?.observedAt'), 'the age reads the daemon observed time');
+});
