@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 
 import { mergeCatalogs, toAgyModelName } from '../src/data/catalog-merge.mjs';
 
@@ -113,4 +115,46 @@ test('the_agent_name_of_a_disabled_row_is_the_name_the_agent_knows', () => {
 test('the_agent_name_of_a_plain_row_is_unchanged', () => {
   assert.equal(toAgyModelName('gemini-4-hydrogen-low'), 'gemini-4-hydrogen-low');
   assert.equal(toAgyModelName('claude-opus-5-5-high'), 'claude-opus-5-5-high');
+});
+
+// A Gemini model every account serves: whichever catalog is first owns the
+// quota number and the servedBy, because mergeCatalogs keeps the first row.
+// The panel's quota is the active account's live fetch, so the active account
+// must be passed first - otherwise a peer account's number (and name) are what
+// the panel shows for a row the active account actually serves.
+
+test('the_account_that_comes_first_owns_a_shared_model_quota', () => {
+  const active = {
+    account: 'active@example.test',
+    models: [{ id: 'gemini-4-hydrogen-high', disabled: false, remainingFraction: 0.97, resetTime: 'ACTIVE' }]
+  };
+  const peer = {
+    account: 'peer@example.test',
+    models: [{ id: 'gemini-4-hydrogen-high', disabled: false, remainingFraction: 0.12, resetTime: 'PEER' }]
+  };
+
+  const merged = mergeCatalogs([active, peer]);
+  const row = merged.find((m) => m.id === 'gemini-4-hydrogen-high');
+  assert.equal(row.servedBy, 'active@example.test', 'the active account owns the shared row');
+  assert.equal(row.remainingFraction, 0.97, 'the active account quota is shown, not the peer');
+  assert.equal(row.resetTime, 'ACTIVE');
+});
+
+test('buildQuotaSnapshot_merges_the_active_account_before_the_peers', () => {
+  const source = fs.readFileSync(
+    path.resolve(import.meta.dirname, '..', 'src', 'routes', 'actions.mjs'),
+    'utf8'
+  );
+  const call = /mergeCatalogs\(\[([\s\S]*?)\]\)/.exec(source);
+  assert.ok(call, 'buildQuotaSnapshot calls mergeCatalogs with an array');
+
+  const body = call[1];
+  const activeIdx = body.indexOf('models }');
+  const peerIdx = body.indexOf('...extraCatalogs');
+  assert.ok(activeIdx >= 0, 'the active account catalog is in the merge');
+  assert.ok(peerIdx >= 0, 'the peer catalogs are in the merge');
+  assert.ok(
+    activeIdx < peerIdx,
+    'the active account comes first so its live quota owns the shared rows, not a peer number'
+  );
 });

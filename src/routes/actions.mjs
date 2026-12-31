@@ -485,14 +485,17 @@ async function buildQuotaSnapshot() {
 
   const models = mergeRateLimitBuckets(buildCatalog(catalogResponse.payload), cliQuota.payload?.buckets || []);
 
-  // The other accounts contribute the models the active one cannot serve.
-  // The paid accounts come first: they have the wider entitlements, so a
-  // model they can serve is listed as selectable rather than as the active
-  // account's disabled row.
+  // The active account comes first. mergeCatalogs keeps the first row for a
+  // model, so the active account owns the quota number and the servedBy of
+  // every row it can serve - the panel's quota is the active account's live
+  // fetch, and all the Gemini accounts share one project bucket, so a peer's
+  // number must not stand in for it. The other accounts come after and only
+  // fill the rows the active account cannot serve (a trial account's partner
+  // models), which mergeCatalogs folds in by flipping a disabled row enabled.
   const extraCatalogs = await collectExtraCatalogs(account);
   const merged = mergeCatalogs([
-    ...extraCatalogs,
-    { account: account.email || null, models }
+    { account: account.email || null, models },
+    ...extraCatalogs
   ]);
 
   const snapshot = {

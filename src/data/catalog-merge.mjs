@@ -79,9 +79,11 @@ function agentNameOf(id, key) {
 /**
  * Merge the catalogs of several accounts.
  *
- * The catalogs are given in the order that matters: the accounts with the
- * wider entitlements first. A model is listed as selectable when the first
- * account that can serve it can, and the account that serves it is recorded.
+ * The catalogs are given in the order that matters: the account whose quota
+ * the panel should show first. The first catalog that lists a model owns its
+ * quota number and servedBy; a later catalog only flips a disabled row
+ * enabled, so a model is selectable when any account can serve it while the
+ * leading account keeps the quota of the rows it serves.
  */
 export function mergeCatalogs(catalogs) {
   if (!Array.isArray(catalogs)) return [];
