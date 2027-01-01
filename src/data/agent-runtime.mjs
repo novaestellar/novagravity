@@ -196,7 +196,7 @@ async function runViaPrint({ prompt, model, systemPrompt, conversationId, effort
   for (let index = 0; index < chunks.length; index += 1) {
     const last = index === chunks.length - 1;
     const result = await runAgy({
-      prompt: last ? chunks[index] : primingPromptText(chunks[index], index + 1, chunks.length),
+      prompt: last ? finalPromptText(chunks[index], chunks.length) : primingPromptText(chunks[index], index + 1, chunks.length),
       model,
       // The instructions belong to the first run: a resumed conversation
       // already carries them.
@@ -306,8 +306,19 @@ export function splitAgentPrompt(text, maxChars = AGENT_PROMPT_MAX_CHARS) {
  */
 export function primingPromptText(chunk, index, total) {
   return `[Long conversation history, part ${index} of ${total}: read it and remember it. `
-    + 'Do not answer it and do not call any tool. Reply with exactly: OK]\n\n'
+    + `Do not answer it and do not call any tool. Acknowledge only with: NOTED_PART_${index}]\n\n`
     + chunk;
+}
+
+/**
+ * Wrap the final chunk after priming turns so the model knows history
+ * priming has ended and does not imitate the priming acknowledgment.
+ */
+export function finalPromptText(chunk, total) {
+  const value = String(chunk ?? '');
+  if (!(Number(total) > 1)) return value;
+  return `[End of history priming (${total} parts). Now respond to the actual request below in full — do NOT reply with NOTED_PART or OK.]\n\n`
+    + value;
 }
 
 /**
@@ -538,7 +549,9 @@ async function runViaAcp({
       // turn: the route moves to another account and asks again.
       result = priming;
     } else {
-      const finalPrompt = chunks.length ? chunks[chunks.length - 1] : String(prompt ?? '');
+      const finalPrompt = chunks.length
+        ? finalPromptText(chunks[chunks.length - 1], chunks.length)
+        : String(prompt ?? '');
       result = await session.prompt(finalPrompt, {
         onText,
         onReasoning,

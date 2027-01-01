@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { splitAgentPrompt, primingPromptText, primeSessionWithHistory, promptChunksFor } from '../src/data/agent-runtime.mjs';
+import { splitAgentPrompt, primingPromptText, finalPromptText, primeSessionWithHistory, promptChunksFor } from '../src/data/agent-runtime.mjs';
 
 // agy truncates one prompt at 192,001 characters and keeps the head. A long
 // conversation flattened into one prompt therefore loses its newest messages
@@ -38,11 +38,20 @@ test('one paragraph longer than the cap is split anyway', () => {
   assert.equal(chunks.join(''), 'y'.repeat(2500));
 });
 
-test('a priming prompt says it is history and asks for nothing else', () => {
+test('a priming prompt says it is history and avoids training a bare OK reply', () => {
   const text = primingPromptText('the history', 2, 5);
   assert.match(text, /2 of 5/);
   assert.match(text, /the history/);
-  assert.match(text, /OK/);
+  assert.match(text, /NOTED_PART_2/);
+  assert.doesNotMatch(text, /Reply with exactly: OK/);
+});
+
+test('the final chunk after priming marks the end of history and asks for a full answer', () => {
+  assert.equal(finalPromptText('only chunk', 1), 'only chunk');
+  const wrapped = finalPromptText('actual question', 4);
+  assert.match(wrapped, /4 parts/);
+  assert.match(wrapped, /actual question/);
+  assert.match(wrapped, /NOTED_PART/);
 });
 
 test('a session is primed with every chunk but the last', async () => {
