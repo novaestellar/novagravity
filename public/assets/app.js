@@ -154,6 +154,7 @@ const UI_TEXT = {
     rotation_gap: 'left before the move',
     rotation_due: 'the move is due now',
     rotation_due_none: 'no move is due',
+    rotation_keyring_stuck: 'Rotation frozen by a pinned session',
     rotation_candidates: 'In the order the daemon considers them',
     rotation_off: 'Automatic switching is off.',
     rotation_recent: 'Recent moves',
@@ -337,6 +338,7 @@ const UI_TEXT = {
     rotation_gap: '距离切换还剩',
     rotation_due: '现在就应该切换',
     rotation_due_none: '暂时不需要切换',
+    rotation_keyring_stuck: '轮换被固定的会话冻结',
     rotation_candidates: '守护进程的考虑顺序',
     rotation_off: '自动切换已关闭。',
     rotation_recent: '最近的切换',
@@ -2065,10 +2067,20 @@ function renderRotation() {
   const rotation = state.rotationState;
   if (!rotation) return '';
 
+  // A sticky keyring pin freezes rotation whatever the daemon swaps to, so the
+  // warning shows in every branch - even when the daemon itself looks healthy.
+  const keyringWarn = rotation.keyring?.stuck
+    ? `<div class="small" style="margin-top:10px; padding:8px 10px; border:1px solid var(--destructive); border-radius:8px; color:var(--destructive);">
+         <b>${escapeHtml(t('rotation_keyring_stuck'))}</b>
+         <div class="muted small" style="margin-top:4px;">${escapeHtml(rotation.keyring.hint || '')}</div>
+       </div>`
+    : '';
+
   if (rotation.ok === false) {
     return `
       <div class="panel" id="rotationPanel">
         <h2 class="with-sub"><span>${t('rotation_title')}</span></h2>
+        ${keyringWarn}
         <p class="muted small">${escapeHtml(rotation.error || t('swap_unavailable'))}</p>
       </div>
     `;
@@ -2082,6 +2094,7 @@ function renderRotation() {
     return `
       <div class="panel" id="rotationPanel">
         <h2 class="with-sub"><span>${t('rotation_title')}</span></h2>
+        ${keyringWarn}
         <p class="muted small">${escapeHtml(t('rotation_off'))}</p>
       </div>
     `;
@@ -2105,6 +2118,7 @@ function renderRotation() {
   return `
     <div class="panel" id="rotationPanel">
       <h2 class="with-sub"><span>${t('rotation_title')}</span></h2>
+      ${keyringWarn}
       <p class="muted small">${escapeHtml(t('rotation_note'))}</p>
 
       <div class="form-col" style="margin-top:12px; gap:8px;">

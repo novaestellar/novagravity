@@ -77,6 +77,25 @@ test('a_due_move_is_said_out_loud', () => {
   assert.match(notice, /previous\?\.active\?\.email/, 'the move is worked out by comparison');
 });
 
+test('a_stuck_keyring_pin_is_detected_and_carried_in_the_state', () => {
+  // A sticky unified pin freezes rotation whatever the daemon swaps to, so the
+  // state reader has to look for it and pass it through to the panel.
+  assert.match(runtime, /agy-keyring\.mjs/, 'the keyring check is imported');
+  assert.match(runtime, /checkAgyKeyring/, 'the keyring is checked');
+  assert.match(runtime, /keyring\b/, 'the result is returned in the state');
+});
+
+test('the_panel_warns_when_a_pin_freezes_rotation', () => {
+  const app = fs.readFileSync(
+    path.resolve(import.meta.dirname, '..', 'public', 'assets', 'app.js'),
+    'utf8'
+  );
+
+  assert.match(app, /keyring\?\.stuck/, 'the panel reads the stuck flag');
+  assert.match(app, /rotation_keyring_stuck/, 'it names the frozen state');
+  assert.match(app, /keyring\.hint/, 'it shows the one-line remedy');
+});
+
 test('the_banner_is_at_the_top_and_the_page_polls_for_it', () => {
   const app = fs.readFileSync(
     path.resolve(import.meta.dirname, '..', 'public', 'assets', 'app.js'),

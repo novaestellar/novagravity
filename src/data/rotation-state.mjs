@@ -25,6 +25,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { callAgySwap, fetchAccountSnapshot } from './agy-swap-client.mjs';
+import { checkAgyKeyring } from './agy-keyring.mjs';
 
 /**
  * The daemon's policy, read from its own configuration file.
@@ -100,14 +101,18 @@ function lowestQuota(account) {
 /**
  * Who is serving, who stands by, and how close the switch is.
  */
-export async function describeRotation() {
+export async function describeRotation({ keyringCheck = checkAgyKeyring } = {}) {
   const snapshot = await fetchAccountSnapshot().catch(() => null);
   const history = await callAgySwap({ path: '/v1/history' }).catch(() => null);
   const policy = await readAutoSwapPolicy();
+  // A sticky keyring pin freezes rotation regardless of the daemon's swaps, so
+  // the panel says so even when the daemon itself looks healthy. A read failure
+  // is treated as "no pin" so the check can never take the panel down.
+  const keyring = await keyringCheck().catch(() => ({ stuck: false, target: null, hint: null }));
 
   const provider = (snapshot?.providers || []).find((entry) => entry.id === 'agy');
   if (!provider) {
-    return { ok: false, error: 'the swap daemon is not running', policy };
+    return { ok: false, error: 'the swap daemon is not running', policy, keyring };
   }
 
   const accounts = (provider.accounts || []).filter((account) => account?.email);
@@ -148,6 +153,7 @@ export async function describeRotation() {
   return {
     ok: true,
     policy,
+    keyring,
     active: activeEmail
       ? {
           email: activeEmail,
